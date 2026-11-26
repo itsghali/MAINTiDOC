@@ -1,0 +1,194 @@
+"""Streamlit controls for the real local documentary assistant."""
+import streamlit as st
+from assistant_service import authorize_result
+from image_import import registered_images
+from manual_import import ManualImportError
+from maintidoc.ingestion.model import IngestionError
+from presentation_data import render_page
+
+
+def ask(document,question,visual,photo,pages,images,context,progress):
+    from maintidoc.assistant.live_workflow import ask_workflow
+    return ask_workflow(document,question,visual,photo,pages,images,context,progress,
+                        equipment_id=None,
+                        documentary_only=True,corpus_mode=True)
+
+
+def automatic_settings(question, photo=None):
+    """Server-owned resource profile; no inherited browser knobs or model choice."""
+    import re
+    from maintidoc.assistant.issue_catalogue import requested, fold
+    visual = bool(re.search(r'\b(figures?|schemas?|diagrams?|illustrations?|voyants?|etiquettes?|nameplates?|schematics?)\b',fold(question)))
+    return dict(context=4096,pages=3,images=0 if requested(question) and not photo else 1,
+                visual=question.strip()[:500] if visual else '')
+
+
+def panel(document):
+    from maintidoc.assistant.live_workflow import saved_sessions,load_session
+    with st.expander('Questions enregistrées'):
+        try:
+            sessions=saved_sessions(document,corpus_mode=True)
+            if sessions:
+                selected=st.selectbox('Session enregistrée',[None]+[s['id'] for s in sessions],
+                    format_func=lambda value:'Choisir une session' if value is None else
+                        value[:8]+' · '+next(s['status'] for s in sessions if s['id']==value),key='assistant_saved_session')
+                if st.button('Reprendre la session',disabled=selected is None):
+                    st.session_state.pop('assistant_result',None)
+                    try:st.session_state['assistant_result']=load_session(document,selected)
+                    except IngestionError as error:
+                        st.error('Session non récupérable sous les droits et versions actuels. Une nouvelle demande est nécessaire. ('+error.code+')')
+        except IngestionError:
+            st.warning('Les sessions enregistrées sont indisponibles.')
+    try:
+        photos=registered_images()
+    except ManualImportError:
+        photos=[]
+        st.warning("Le registre des photos ne peut pas être vérifié.")
+    st.caption('Recherche dans tous les documents autorisés et prêts.')
+    from maintenance_ui import request_options
+    maintenance=request_options()
+    with st.form('assistant_question'):
+        question=st.text_area("Votre question",placeholder="Quelle est la plage d’alimentation électrique du Searchline Excel ?",key='assistant_question_text')
+        photo_sha=None
+        if photos:
+            photo_sha=st.selectbox("Photo à joindre à la question (facultatif)",[None]+[p['sha256'] for p in photos],
+                                  format_func=lambda value:'Aucune photo' if value is None else next(p['original_filename'] for p in photos if p['sha256']==value),key='assistant_photo')
+        submitted=st.form_submit_button("Poser la question",type='primary')
+    if submitted:
+        st.session_state.pop('assistant_result',None)
+        if not question.strip():
+            st.warning("Saisis une question avant de lancer la recherche.")
+        else:
+            try:
+                settings=automatic_settings(question,photo_sha)
+                with st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
+                    if maintenance is not None:
+                        from maintenance_ui import ask_maintenance
+                        result=ask_maintenance(document,question,settings,photo_sha,
+                            lambda message:status.update(label=message),maintenance)
+                    else:
+                        result=ask(document,question,settings['visual'],photo_sha,settings['pages'],settings['images'],settings['context'],
+                                   progress=lambda message:status.update(label=message))
+                    status.update(label="Recherche et contrôles terminés",state='complete',expanded=False)
+                st.session_state['assistant_result']=result
+            except (IngestionError,ManualImportError) as error:
+                code=error.code if isinstance(error,IngestionError) else str(error)
+                messages={'MODEL_UNAVAILABLE':'Modèle local ou GPU indisponible. Vérifie Ollama et les modèles existants.',
+                          'CPU_FALLBACK_REFUSED':'La mémoire graphique disponible ne suffit pas. Ferme les autres applications utilisant le GPU puis réessaie.',
+                          'RESOURCE_LIMIT':'Le traitement a dépassé sa limite de ressources ou le GPU est occupé.',
+                          'ACCESS_DENIED':'Les droits ou la génération du document ont changé. Relance sous les droits actuels.',
+                          'STORAGE_UNAVAILABLE':'Les magasins sont indisponibles. Vérifie Docker Desktop.'}
+                messages['HISTORY_UNAVAILABLE']='Historique de maintenance indisponible. La réponse et le brouillon restent bloqués jusqu’à sa consultation.'
+                messages['DOCUMENT_NOT_INDEXED']='La préparation du manuel n’est pas terminée. Vérifie son état ou réessaie sa préparation.'
+                messages['EQUIPMENT_CONFIRMATION_REQUIRED']='Saisis et confirme l’identifiant d’équipement avant de consulter la maintenance.'
+                messages['MAINTENANCE_UNAVAILABLE']='Le service de maintenance de démonstration est indisponible.'
+                messages['MAINTENANCE_ACCESS_DENIED']='Accès maintenance refusé : choisis un équipement autorisé dans le catalogue maintenance, puis confirme son identifiant.'
+                st.error(messages.get(code,'Le traitement n’a pas abouti : '+code))
+    result=st.session_state.get('assistant_result')
+    if not result or ('corpus_sources' not in result and (document is None or result['source_sha256']!=document['sha256'])):
+        return
+    if not result.get('orchestration'):
+        st.error('Relance la question pour vérifier la réponse avec les sources actuelles.')
+        return
+    try:
+        session_id=result.get('orchestration',{}).get('session_id')
+        if session_id:
+            # Cached browser state cannot bypass current ownership, runtime,
+            # source authority or a newer committed draft revision.
+            result=load_session(document,session_id)
+            st.session_state['assistant_result']=result
+        source=authorize_result(document,result)
+    except (IngestionError,ManualImportError):
+        st.error("La réponse précédente doit être régénérée : les preuves, les droits ou leur vérification ne sont plus valides.")
+        return
+    if result.get('corpus_status',{}).get('pending'):
+        st.info('Certains documents attendent leur préparation et n’ont pas été recherchés.')
+    answer=result['answer']
+    notice=st.session_state.pop('assistant_session_notice',None)
+    if notice:st.info(notice)
+    st.markdown("**Réponse documentaire**")
+    st.badge({'answer':'Réponse sourcée','clarify':'Clarification nécessaire','abstain':'Sources insuffisantes'}[answer['decision']])
+    listing=result.get('listing',{})
+    if listing.get('items'):
+        st.markdown('**Problèmes documentés — '+listing['title']+'**')
+        st.dataframe([{'Problème':i['label'],'Page':i['page'],'Source':i['source_id']} for i in listing['items']],
+                     hide_index=True,width='stretch')
+        st.caption('Lignes repérées dans la colonne Erreur/problème des tableaux, pages '+
+                   ', '.join(map(str,listing['pages']))+'. Les causes ne sont pas présentées comme des problèmes distincts.')
+        st.info('Couverture limitée aux lignes structurées identifiées dans ces tableaux ; aucune exhaustivité sur tous les documents n’est garantie.')
+        if listing['truncated']:st.warning('Liste limitée à 64 entrées. Précise une page pour poursuivre.')
+    else:
+        for claim in answer['claims']:
+            st.write(claim['statement']+' ['+claim['source_id']+']')
+    if listing.get('reason') and listing.get('options'):
+        st.info('Documents possibles : '+' ; '.join(listing['options']))
+    if answer['clarification']:st.info(answer['clarification'])
+    if answer['observations']:
+        st.markdown('**Observations sur la photo**')
+        for value in answer['observations']:st.write(value)
+    if answer['hypotheses']:
+        st.markdown('**Hypothèses non confirmées**')
+        for value in answer['hypotheses']:st.write(value)
+    workflow=result.get('orchestration',{})
+    if workflow.get('history_mode')=='TEST_ONLY':
+        st.warning('Démonstration : historique fictif, équipement de test. Aucun ticket créé.')
+    draft=workflow.get('ticket_draft')
+    if workflow.get('history_mode')=='REAL_MCP_DEMO':
+        from maintenance_ui import show_history,ticket_panel
+        show_history(workflow)
+        if draft:ticket_panel(workflow['session_id'])
+    elif draft:
+        st.markdown('**Brouillon de ticket — à valider**')
+        st.text('Équipement : '+draft['equipment_id'])
+        st.text(draft['title'])
+        st.text(draft['description'])
+        session_id=workflow.get('session_id')
+        if session_id:
+            from maintidoc.assistant.live_workflow import edit_session,approve_session
+            from maintidoc.assistant.sessions import draft_digest
+            from assistant_service import SUBJECT
+            revision=workflow['draft_revision']
+            if workflow.get('approval_status')=='approved':
+                st.success('Ce contenu exact est approuvé localement. Aucun ticket créé ; connexion MCP à livrer.')
+            else:st.info('Création suspendue. Relis le contenu exact avant de l’approuver.')
+            with st.form('ticket_'+session_id+'_'+str(revision)):
+                title=st.text_input('Titre du brouillon',value=draft['title'],max_chars=250)
+                description=st.text_area('Description du brouillon',value=draft['description'],max_chars=4000)
+                save=st.form_submit_button('Enregistrer les modifications')
+                approve=st.form_submit_button('Approuver ce contenu exact')
+            if save or approve:
+                try:
+                    edited=dict(equipment_id=draft['equipment_id'],title=title,description=description)
+                    if edited!=draft:
+                        result=edit_session(document,session_id,revision,edited)
+                        st.session_state['assistant_result']=result
+                        st.session_state['assistant_session_notice']='Brouillon modifié : approbation annulée. Relis la nouvelle révision avant de l’approuver.'
+                        st.rerun()
+                    elif approve:
+                        result=approve_session(document,session_id,revision,draft_digest(SUBJECT,result))
+                        st.session_state['assistant_result']=result
+                        st.session_state['assistant_session_notice']='Contenu exact approuvé localement. Aucun ticket créé.'
+                        st.rerun()
+                    else:st.info('Le brouillon est inchangé.')
+                except IngestionError:
+                    st.session_state.pop('assistant_result',None)
+                    st.error('Opération refusée : session modifiée, droits ou versions périmés. Recharge la session ou régénère la réponse.')
+        else:st.info('Session historique : régénère la réponse pour modifier ou approuver le brouillon. Aucun ticket créé.')
+    visible_evidence=result['evidence']
+    if listing.get('items'):
+        selected_source=st.selectbox('Consulter une source de la liste',
+            [e['evidence_id'] for e in listing['evidence']],key='listing_source_'+result['orchestration']['session_id'])
+        visible_evidence=[e for e in listing['evidence'] if e['evidence_id']==selected_source]
+    for item in visible_evidence:
+        claims=[c for c in answer['claims'] if c['source_id']==item['evidence_id']]
+        with st.expander(f'Source {item["evidence_id"]} · page {item["page"]}'):
+            if claims:
+                for claim in claims:st.text(claim['quote'])
+            elif item['text']:st.text(item['text'])
+            raw=source[item['source_sha256']] if 'corpus_sources' in result else source
+            st.image(render_page(raw,item['page']),width=480,alt=f'Page source {item["page"]} de la réponse')
+            names={s['source_sha256']:s['profile']['title'] for s in result.get('corpus_sources',[])}
+            st.caption('Document : '+names.get(item.get('source_sha256'),item['document_id'])+' · version : '+item['version'])
+    st.caption('Vérifie les sources avant toute intervention.')
+    with st.expander('Détails de cette exécution'):
+        st.json({key:result[key] for key in ['index_id','trace','request','execution'] if key in result})

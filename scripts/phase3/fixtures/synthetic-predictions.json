@@ -1,0 +1,58 @@
+{
+  "fr-fr-0": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "fr-fr-1": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "en-en-0": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "en-en-1": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "fr-en-0": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "fr-en-1": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "en-fr-0": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  },
+  "en-fr-1": {
+    "ranking": [
+      "synthetic-fixture:v1:g1:i1:voltage"
+    ],
+    "latency_ms": 1,
+    "status": "ok"
+  }
+}

@@ -1,0 +1,298 @@
+"""Documentary graph and optional P4-S3 trusted real maintenance adapter."""
+from contextlib import ExitStack
+from datetime import datetime, timezone
+from copy import deepcopy
+import json
+import os
+import sys
+from pathlib import Path
+import time
+from uuid import uuid4
+
+from langchain_core.prompts import PromptTemplate
+from langchain_core.output_parsers import PydanticOutputParser
+from langchain_core.runnables import RunnableLambda
+import yaml
+
+from maintidoc.observability import observed, correlation_id, ACTIVE
+from maintidoc.assistant.budget import Budget, scope
+from maintidoc.assistant.grounding import Answer, EQUIPMENT_REQUIRED, PHOTO_UNKNOWN, NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response
+from maintidoc.assistant.orchestration import Ports, TicketDraft, build_graph
+from maintidoc.ingestion.model import IngestionError, digest
+from maintidoc.assistant.sessions import SessionStore, draft_digest
+from maintidoc.security.artifacts import write_text,write_bytes
+
+
+def runtime_stamp(app):
+    from importlib.metadata import version
+    from maintidoc.assistant.sessions import checksum
+    paths=list(Path(__file__).parent.glob('*.py'))+list((app.ROOT/'prompts').glob('*.yaml'))+[Path(app.__file__)]
+    paths+=list((Path(__file__).parent.parent/'maintenance').glob('*.py'))
+    paths+=list(getattr(app,'EXTRA_RUNTIME_FILES',()))
+    ui=app.ROOT/'scripts/phase1/assistant_ui.py'
+    if ui.is_file():paths.append(ui)
+    maintenance_ui=app.ROOT/'scripts/phase1/maintenance_ui.py'
+    if maintenance_ui.is_file():paths.append(maintenance_ui)
+    return checksum(dict(code={str(p):digest(p.read_bytes()) for p in paths},
+                         versions={n:version(n) for n in ['langgraph','langchain-core','langgraph-checkpoint-sqlite','pydantic']},
+                         vlm=app.MODEL))
+
+
+def session_store(app):return getattr(app,'SESSION_STORE',None) or SessionStore(getattr(app,'SESSION_ROOT',app.ROOT/'data/agentic_sessions'))
+
+
+def session_guard(app,document,result):
+    if result.get('orchestration',{}).get('history_mode')=='REAL_MCP_DEMO':
+        from maintidoc.maintenance.workflow import configured_bridge
+        if result['orchestration'].get('maintenance_user')!=app.SUBJECT:raise IngestionError('ACCESS_DENIED')
+        configured_bridge(app).check_access(result['request']['equipment_id'],
+            result['orchestration']['maintenance_epoch'])
+    if 'corpus_sources' in result:
+        app.authorize_result(document,result)
+        return
+    index=app.service(document)
+    app.authorize_result(document,result,index)
+    _,principal=index._active(app.SUBJECT,result['index_id'])
+    if sorted(principal.groups)!=result['execution']['subject_groups']:
+        raise IngestionError('ACCESS_DENIED')
+
+
+def saved_sessions(document,corpus_mode=False,*,app=None):
+    if app is None:import assistant_service as app
+    from maintidoc.assistant.corpus import CORPUS_SHA
+    return session_store(app).list(app.SUBJECT,CORPUS_SHA if corpus_mode else document['sha256'])
+
+
+@observed('session.load')
+def load_session(document,session_id,*,app=None):
+    ACTIVE.get().session(session_id)
+    if app is None:import assistant_service as app
+    return session_store(app).load(app.SUBJECT,session_id,
+        lambda result:session_guard(app,document,result),runtime_stamp(app))
+
+
+@observed('session.edit')
+def edit_session(document,session_id,revision,draft):
+    ACTIVE.get().session(session_id)
+    import assistant_service as app
+    return session_store(app).change(app.SUBJECT,session_id,revision,
+        lambda result:session_guard(app,document,result),runtime_stamp(app),draft=draft)
+
+
+@observed('session.approve')
+def approve_session(document,session_id,revision,expected_digest):
+    ACTIVE.get().session(session_id)
+    import assistant_service as app
+    return session_store(app).change(app.SUBJECT,session_id,revision,
+        lambda result:session_guard(app,document,result),runtime_stamp(app),approve_digest=expected_digest)
+
+
+def unavailable_history(request):
+    raise IngestionError('HISTORY_UNAVAILABLE')
+
+
+@observed('request.documentary')
+def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, images=1,
+                 context=4096, progress=lambda _: None, *, equipment_id=None,
+                 history_provider=None, history_mode='UNAVAILABLE', documentary_only=False, corpus_mode=False,
+                 maintenance_bridge=None, ticket_requested=True, app=None):
+    # Import only after the existing application has initialized its local paths.
+    if app is None:import assistant_service as app
+    if (type(corpus_mode) is not bool or (corpus_mode and not documentary_only and maintenance_bridge is None)
+        or type(ticket_requested) is not bool or type(documentary_only) is not bool or not isinstance(question,str) or not question.strip() or len(question)>2000
+        or not isinstance(visual_query,str) or len(visual_query)>500
+        or type(pages) is not int or not 1<=pages<=5 or type(images) is not int or not 0<=images<=2
+        or context not in {4096,6144,8192} or (photo_sha and images<1)
+        or (equipment_id is not None and not isinstance(equipment_id,str))):
+        raise IngestionError('INVALID_REQUEST')
+    if maintenance_bridge is not None:
+        from maintidoc.maintenance.workflow import Bridge
+        if (not isinstance(maintenance_bridge,Bridge) or documentary_only or history_provider is not None
+            or maintenance_bridge.user_id!=app.SUBJECT):raise IngestionError('INVALID_REQUEST')
+        history_provider=maintenance_bridge.history
+        history_mode='REAL_MCP_DEMO'
+    sources=None;corpus_status=None
+    if corpus_mode:
+        from maintidoc.assistant.corpus import open_sources, CORPUS_SHA
+        sources,corpus_status=open_sources(app)
+        first=sources[0];document=first['document'];job=first['job'];index=first['index']
+        row=first['row'];principal=first['principal'];session_source=CORPUS_SHA
+        folder=Path(getattr(app,'EXECUTION_ROOT',app.ROOT/'data/presentation/corpus_runs'))/uuid4().hex
+    else:
+        document=app.current_document(document)
+        job=app.state(document)
+        if not job or job.get('status')!='INDEXED':
+            raise IngestionError('DOCUMENT_NOT_INDEXED')
+        index=app.ready_service(document)
+        row,principal=index._active(app.SUBJECT,job['index_id'])
+        session_source=document['sha256']
+        folder=app.job_directory(document)/'agentic_runs'/uuid4().hex
+    started=time.monotonic()
+    folder.mkdir(parents=True)
+    import shutil
+    snapshot=folder/'code';snapshot.mkdir()
+    for path in [Path(__file__),Path(__file__).with_name('orchestration.py'),
+                 Path(__file__).with_name('budget.py'),Path(__file__).with_name('grounding.py'),Path(__file__).with_name('sessions.py'),
+                 Path(app.__file__),app.ROOT/'scripts/phase1/assistant_ui.py']:
+        if path.is_file():shutil.copy2(path,snapshot/path.name)
+    budget=Budget(); prepared={}; attachments=[]; generation={}; verification={}
+    result=dict(correlation_id=correlation_id(),question=question,source_sha256=session_source,photo_sha256=photo_sha,
+                index_id=job['index_id'],policy_revision=row['policy_revision'],evidence=[],
+                request=dict(visual_query=visual_query,pages=pages,images=images,context=context,
+                             equipment_id=equipment_id,documentary_only=documentary_only),status='RUNNING')
+    if corpus_mode:
+        from maintidoc.assistant.corpus import manifest
+        result.update(corpus_sources=manifest(sources),corpus_status=corpus_status)
+        result['request']['corpus_mode']=True
+    stack=ExitStack(); gpu_started=False
+    prompt_path=app.ROOT/'prompts/ticket_draft_v1.yaml'
+    prompt_bytes=prompt_path.read_bytes(); prompt_hash=digest(prompt_bytes)
+    config=yaml.safe_load(prompt_bytes)
+    if (config.get('id')!='ticket_draft_v1' or type(config.get('version')) is not int or config['version']!=1
+        or config.get('mode')!='deterministic' or config.get('description_template')!='{statements}'
+        or config.get('title')!='Demande de revue documentaire maintenance'):
+        raise IngestionError('MODEL_UNAVAILABLE')
+    write_bytes(folder/prompt_path.name,prompt_bytes)
+    template=PromptTemplate.from_template(config['description_template'])
+    parser=PydanticOutputParser(pydantic_object=TicketDraft)
+    def authorize(request):
+        if request.user_id!=app.SUBJECT or set(request.groups)!=set(principal.groups):return False
+        app.authorize_result(document,result,index)
+        if maintenance_bridge is not None and (equipment_id or '').strip():
+            maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
+        return True
+    def assess(request):
+        if app.physical_control_request(question):return 'refused'
+        if photo_sha:
+            entry=next((p for p in app.registered_images() if p['sha256']==photo_sha),None)
+            if entry is None:raise IngestionError('ACCESS_DENIED')
+            if app.one_pixel_photo(app.read_registered_image(entry)):return 'clarify'
+        return 'ready'
+    def retrieve(request):
+        nonlocal attachments,prepared
+        if corpus_mode:
+            from maintidoc.assistant.corpus import prepare
+            from maintidoc.assistant import issue_catalogue
+            for_listing=not photo_sha and issue_catalogue.requested(question)
+            prepared,attachments=prepare(app,sources,result,question,visual_query,photo_sha,pages,images,context,folder,progress,
+                for_listing=for_listing)
+            if for_listing:
+                progress('Lecture des tableaux après recherche globale dans tous les index autorisés…')
+                result['listing']=issue_catalogue.plan(app,sources,question)
+                prepared['evidence']=result['listing']['evidence'][:3]
+                prepared.setdefault('context_selection',{}).update(list_policy='extractive_issue_catalogue_v1',
+                    pages=result['listing'].get('pages',[]),rows=len(result['listing']['items']),
+                    searched_index_count=len(sources))
+        else:
+            prepared,attachments=app.ask(document,question,visual_query,photo_sha,pages,images,context,
+                                         progress=progress,prepare_only=True)
+            if (prepared['index_id']!=result['index_id'] or
+                prepared['policy_revision']!=result['policy_revision']):
+                raise IngestionError('ACCESS_DENIED')
+        result['evidence']=prepared['evidence']
+        if 'context_selection' in prepared:result['context_selection']=prepared['context_selection']
+        return result['evidence']
+    def start_gpu():
+        nonlocal gpu_started
+        if not gpu_started:
+            from filelock import FileLock
+            stack.enter_context(app.gpu_session(index))
+            # LangGraph may run nodes on different worker threads; the owner of
+            # this ExitStack releases the shared lock after graph invocation.
+            stack.enter_context(FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60,thread_local=False))
+            app.ensure_ollama();gpu_started=True
+    def generate(request,evidence):
+        nonlocal generation
+        if 'listing' in result:
+            from maintidoc.assistant.issue_catalogue import answer
+            generation=dict(mode='extractive_issue_catalogue_v1',model_chat_calls=0,prompt_sha256={})
+            return answer(result['listing'])
+        start_gpu();progress('Synthèse documentaire locale…')
+        value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True)
+        # Strict JSON decoding occurs before the LangChain parser, preserving P2's
+        # refusal of malformed JSON rather than accepting partial JSON repairs.
+        return PydanticOutputParser(pydantic_object=Answer).parse(json.dumps(value)).model_dump()
+    def review(request,answer,evidence):
+        nonlocal verification
+        if 'listing' in result:
+            from maintidoc.assistant.issue_catalogue import answer as extractive_answer
+            if answer!=extractive_answer(result['listing']):raise IngestionError('CONSISTENCY_FAILED')
+            verification=dict(mode='deterministic_extract_validation',prompt_sha256={},critique=dict(
+                supported=[True]*len(answer['claims']),contradiction=False,observations_supported=[],
+                hypotheses_safe=[],outside_documentary_role=False,photo_status='not_provided'))
+            return verification['critique']
+        progress('Vérification des références…')
+        _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder)
+        if verification['prompt_sha256']!=generation['prompt_sha256']:
+            raise IngestionError('CONSISTENCY_FAILED')
+        return verification['critique']
+    def draft(request,answer):
+        if digest(prompt_path.read_bytes())!=prompt_hash:raise IngestionError('CONSISTENCY_FAILED')
+        statements='\n'.join(f"{c['statement']} [{c['source_id']}]" for c in answer['claims'])
+        description=template.format(statements=statements)
+        return parser.parse(json.dumps(dict(equipment_id=request.equipment_id,
+                    title=config['title'],description=description))).model_dump()
+    session_stack=ExitStack()
+    stamp=runtime_stamp(app)
+    ACTIVE.get().fingerprint('runtime_sha256',stamp)
+    handle=session_stack.enter_context(session_store(app).start(app.SUBJECT,session_source,stamp))
+    ACTIVE.get().session(handle.id)
+    budget.on_charge=handle.charge
+    graph=build_graph(Ports(authorize,assess,retrieve,history_provider or unavailable_history,
+                            generate,review),budget=budget,draft_builder=draft,checkpointer=handle.checkpointer,
+                            documentary_only=documentary_only,ticket_requested=ticket_requested)
+    graph_config=handle.config
+    try:
+        with scope(budget),stack:
+            try:
+                # RunnableLambda composes the existing local adapters without
+                # granting the model any tool selection or executable output.
+                final=RunnableLambda(lambda payload:graph.invoke(payload,graph_config,durability='sync')).invoke(
+                    dict(request=dict(user_id=app.SUBJECT,groups=sorted(principal.groups),query=question,
+                                      equipment_id=equipment_id,has_photo=bool(photo_sha))),config={'callbacks':[]})
+            finally:
+                if gpu_started:app.api(app.OLLAMA,'/api/generate',dict(model=app.MODEL,keep_alive=0))
+        if final['status']=='error':
+            code=final['error_code']
+            if code not in {'INVALID_RESPONSE','UNSUPPORTED_CITATION','PHOTO_CLARIFICATION_REQUIRED','UNTRUSTED_DATA','SENSITIVE_DATA'}:
+                raise IngestionError(code)
+            # Preserve P2's mandatory safe clarification on failed documentary
+            # verification. No draft/claim survives the failed graph stage.
+            reason={'UNTRUSTED_DATA':'Un contenu non fiable a été détecté dans les données consultées. Précisez une autre source.',
+                    'SENSITIVE_DATA':'Les extraits contiennent des données sensibles. Une source expurgée est nécessaire.'}.get(code,PHOTO_UNKNOWN if photo_sha else CITATION_REJECTED)
+            final.update(status='clarify' if photo_sha else 'abstain',
+                         answer=safe_response(reason,bool(photo_sha)),
+                         evidence=[],ticket_draft={})
+            result['evidence']=[]
+            result.pop('listing',None)
+            verification['validation_refusal']=code
+        if result.get('listing',{}).get('reason'):
+            final.update(status='clarify',answer=safe_response(result['listing']['reason'],False),evidence=[])
+        answer=final.get('answer') or safe_response(result['listing']['reason'] if result.get('listing',{}).get('reason') else OUT_OF_ROLE if final['status']=='refused' else
+                         PHOTO_UNKNOWN if photo_sha else EQUIPMENT_REQUIRED if final['status']=='clarify' and not (equipment_id or '').strip() else NO_SUPPORT,bool(photo_sha))
+        result.update(status='COMPLETE',answer=answer,evidence=final.get('evidence',[]),
+            orchestration=dict(mode='documentary' if documentary_only else 'maintenance',status=final['status'],events=final['events'],pending=list(graph.get_state(graph_config).next),
+                ticket_draft=final.get('ticket_draft',{}),history=final.get('history',{}),history_mode=history_mode),
+            execution=dict(retrieval=prepared.get('execution'),generation=generation,review=verification,
+                budget=dict(model=budget.model,mcp=budget.mcp,events=deepcopy(budget.events)),
+                ticket_prompt_sha256=prompt_hash,orchestration='p3-s2-v1'))
+        result['execution']['subject_groups']=sorted(principal.groups)
+        if maintenance_bridge is not None:
+            result['request']['ticket_requested']=ticket_requested
+            result['orchestration'].update(open_tickets=deepcopy(maintenance_bridge.tickets),
+                maintenance_epoch=maintenance_bridge.epoch,maintenance_user=maintenance_bridge.user_id)
+        result['verification']=app.receipt(result)
+        app.authorize_result(document,result,index)
+        result.update(elapsed_seconds=time.monotonic()-started,recorded_at=datetime.now(timezone.utc).isoformat(),
+                      trace=folder.name if hasattr(app,'EXECUTION_ROOT') else str(folder.relative_to(app.ROOT)))
+        handle.finish(result)
+        app.authorize_result(document,result,index)
+        write_text(folder/'result.json',json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+        return result
+    except Exception as error:
+        result.update(status='FAILED',error=error.code if isinstance(error,IngestionError) else 'ASSISTANT_FAILED',
+                      execution=dict(budget=dict(model=budget.model,mcp=budget.mcp,events=budget.events)))
+        write_text(folder/'failure.json',json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
+        raise IngestionError(result['error']) from None
+    finally:
+        session_stack.__exit__(*sys.exc_info())

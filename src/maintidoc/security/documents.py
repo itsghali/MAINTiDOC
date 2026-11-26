@@ -1,0 +1,217 @@
+"""Request-owned adapters around existing documentary services and graph."""
+import hashlib
+import io
+import secrets
+import sqlite3
+import hmac
+from contextlib import contextmanager
+from pathlib import Path
+import time
+
+from cryptography.fernet import Fernet
+from PIL import Image, ImageOps, UnidentifiedImageError
+import pymupdf
+
+from maintidoc.assistant import corpus
+from maintidoc.assistant.live_workflow import ask_workflow,load_session,saved_sessions
+from maintidoc.ingestion.model import IngestionError,Principal
+from .identity import SecurityError
+
+
+class Photos:
+    """Owner-bound, encrypted, metadata-stripped temporary photographs."""
+    def __init__(self,root,key,*,retention=3600):
+        self.path=Path(root)/'photos.sqlite3';self.path.parent.mkdir(parents=True,exist_ok=True)
+        self.key=key.encode();self.cipher=Fernet(self.key);self.retention=retention
+        with self.db() as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,owner TEXT NOT NULL,sha TEXT NOT NULL,payload BLOB NOT NULL,expires INTEGER NOT NULL)')
+
+    @contextmanager
+    def db(self):
+        try:
+            conn=sqlite3.connect(self.path,timeout=5)
+            conn.execute('PRAGMA secure_delete=ON');conn.execute('PRAGMA max_page_count=16384')
+            try:
+                with conn:yield conn
+            finally:conn.close()
+        except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
+    def owner(self,subject):return hmac.new(self.key,('photo-owner:'+subject).encode(),hashlib.sha256).hexdigest()
+
+    def put(self,owner,raw):
+        if not isinstance(raw,bytes) or not 1<=len(raw)<=8_000_000:raise IngestionError('RESOURCE_LIMIT')
+        try:
+            with Image.open(io.BytesIO(raw)) as source:
+                if source.width*source.height>20_000_000 or getattr(source,'n_frames',1)!=1:
+                    raise IngestionError('RESOURCE_LIMIT')
+                image=ImageOps.exif_transpose(source).convert('RGB');image.thumbnail((1600,1600))
+                output=io.BytesIO();image.save(output,format='JPEG',quality=90)
+                clean=output.getvalue()
+        except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
+            raise IngestionError('INVALID_IMAGE') from None
+        pid=secrets.token_hex(16);sha=hashlib.sha256(clean).hexdigest()
+        with self.db() as conn:
+            conn.execute('DELETE FROM photos WHERE expires<?',(int(time.time()),))
+            conn.execute('INSERT INTO photos VALUES (?,?,?,?,?)',(pid,self.owner(owner),sha,self.cipher.encrypt(clean),int(time.time())+self.retention))
+        return dict(id=pid,sha256=sha)
+
+    def entries(self,owner):
+        with self.db() as conn:
+            return [dict(id=r[0],sha256=r[1]) for r in conn.execute('SELECT id,sha FROM photos WHERE owner=? AND expires>?',(self.owner(owner),int(time.time())))]
+
+    def read(self,owner,sha):
+        with self.db() as conn:
+            row=conn.execute('SELECT payload FROM photos WHERE owner=? AND sha=? AND expires>?',(self.owner(owner),sha,int(time.time()))).fetchone()
+        if row is None:raise IngestionError('ACCESS_DENIED')
+        return self.cipher.decrypt(row[0])
+
+    def purge_expired(self):
+        with self.db() as conn:return conn.execute('DELETE FROM photos WHERE expires<=?',(int(time.time()),)).rowcount
+
+
+class ScopedApp:
+    def __init__(self,base,identity,guard,private_root,photos,governance=None):
+        import manual_processing
+        self.base=base;self.identity=identity;self.guard=guard;self.processing=manual_processing
+        self.SUBJECT=identity.subject;self.ROOT=base.ROOT;self.__file__=__file__
+        self.SESSION_ROOT=Path(private_root)/'documentary-sessions'
+        self.photos=photos
+        self.governance=governance
+        if governance is not None:self.SESSION_STORE=governance.store
+        self.EXTRA_RUNTIME_FILES=tuple(p for p in Path(__file__).parent.iterdir() if p.suffix in {'.py','.html','.js','.css'})
+
+    def __getattr__(self,name):return getattr(self.base,name)
+    def check(self):
+        from .jobs import checkpoint
+        checkpoint();self.guard()
+    def documents(self):self.check();return self.processing.documents()
+
+    def service(self,document):
+        self.check()
+        index=self.processing.service(document)
+        # Each service() already creates a fresh instance. Never edit the module,
+        # cached local-owner adapter, or a principal belonging to another request.
+        index.ingestion.principals={self.SUBJECT:Principal(self.identity.groups,False)}
+        index.ingestion.known_groups=index.ingestion.known_groups|self.identity.groups
+        return index
+
+    def ready_service(self,document):return self.service(document)
+
+    def current_document(self,document):
+        job=self.state(document)
+        if not job or job.get('status')!='INDEXED':raise IngestionError('ACCESS_DENIED')
+        self.service(document)._active(self.SUBJECT,job['index_id'])
+        result=self.processing.current_document(document)
+        self.check();return result
+
+    def registered_images(self):self.check();return self.photos.entries(self.SUBJECT)
+    def read_registered_image(self,entry):self.check();return self.photos.read(self.SUBJECT,entry['sha256'])
+
+    def authorize_result(self,document,result,index=None):
+        self.check()
+        if 'corpus_sources' not in result:raise IngestionError('ACCESS_DENIED')
+        value=corpus.authorize(self,result)
+        if self.governance:
+            self.governance.guard.inspect(result.get('evidence',[]))
+            self.governance.guard.inspect(result.get('answer',{}))
+        self.check();return value
+
+    @contextmanager
+    def gpu_session(self,index):
+        if self.governance:self.governance.reserve(self.SUBJECT,'gpu')
+        with self.base.gpu_session(index):yield
+
+    def worker(self,index,folder,phase,**values):
+        self.check()
+        if self.governance:
+            for name in ('question','visual_query'):
+                if isinstance(values.get(name),str):values[name]=self.governance.guard.minimize(values[name])
+            if 'texts' in values:values['texts']=[self.governance.guard.minimize(x) for x in values['texts']]
+        result=self.base.worker(index,folder,phase,**values);self.check();return result
+
+    def generate(self,question,evidence,*args,**kwargs):
+        self.check()
+        if self.governance:self.governance.guard.inspect(evidence)
+        value,metadata=self.base.generate(question,evidence,*args,**kwargs)
+        if self.governance:self.governance.guard.inspect(value)
+        self.check();return value,metadata
+
+    def review_value(self,question,value,evidence,*args,**kwargs):
+        self.check()
+        if self.governance:self.governance.guard.inspect([value,evidence])
+        result=self.base.review_value(question,value,evidence,*args,**kwargs);self.check();return result
+
+
+def public_result(result):
+    """Approved display data only; no local paths/runtime requests/checkpoints."""
+    return dict(session_id=result['orchestration']['session_id'],answer=result['answer'],
+                evidence=[{k:e[k] for k in ('evidence_id','page','document_id','source_sha256','kind','text') if k in e}
+                          for e in result['evidence']],
+                budget=result['execution']['budget'])
+
+
+class Documentary:
+    def __init__(self,base,private_root,photos,governance=None):
+        self.base=base;self.private_root=Path(private_root);self.photos=photos;self.governance=governance
+    def scoped(self,identity,guard):return ScopedApp(self.base,identity,guard,self.private_root,self.photos,self.governance)
+
+    def listing(self,app):
+        allowed=[]
+        for document in app.documents():
+            job=app.state(document)
+            if not job or job.get('status')!='INDEXED':continue
+            try:
+                index=app.service(document);index._active(app.SUBJECT,job['index_id'])
+            except IngestionError as error:
+                if error.code=='ACCESS_DENIED':continue
+                raise
+            name=document.get('original_filename') or Path(document['path']).name
+            allowed.append(dict(source_sha256=document['sha256'],name=self.governance.guard.minimize(name) if self.governance else name))
+        app.check();return allowed
+
+    def source(self,app,sha,page=None):
+        if len(sha)!=64 or any(x not in '0123456789abcdef' for x in sha):raise IngestionError('ACCESS_DENIED')
+        document=next((d for d in app.documents() if d['sha256']==sha),None)
+        if document is None:raise IngestionError('ACCESS_DENIED')
+        document=app.current_document(document);job=app.state(document);index=app.service(document)
+        data=index.ingestion.source(app.SUBJECT,job['generation_id'])
+        if hashlib.sha256(data).hexdigest()!=sha:raise IngestionError('CONSISTENCY_FAILED')
+        if page is not None:
+            with pymupdf.open(stream=data,filetype='pdf') as pdf:
+                if type(page) is not int or not 1<=page<=len(pdf):raise IngestionError('ACCESS_DENIED')
+                p=pdf[page-1];scale=min(2,1800/max(p.rect.width,p.rect.height))
+                data=p.get_pixmap(matrix=pymupdf.Matrix(scale,scale),alpha=False).tobytes('png')
+        index._active(app.SUBJECT,job['index_id']);app.check()
+        return data
+
+    def ask(self,app,question,photo_id=None):
+        if self.governance:
+            with self.governance.question(app.SUBJECT) as folder:
+                app.EXECUTION_ROOT=folder
+                question=self.governance.guard.minimize(question)
+                self.governance.guard.inspect(question)
+                return self._ask(app,question,photo_id)
+        return self._ask(app,question,photo_id)
+
+    def _ask(self,app,question,photo_id=None):
+        photo_sha=None
+        if photo_id:
+            photo=next((p for p in app.registered_images() if p['id']==photo_id),None)
+            if photo is None:raise IngestionError('ACCESS_DENIED')
+            photo_sha=photo['sha256']
+        result=ask_workflow(None,question,photo_sha=photo_sha,documentary_only=True,corpus_mode=True,app=app)
+        app.check();return public_result(result)
+
+    def load(self,app,sid):
+        value=load_session(None,sid,app=app)
+        app.check();return public_result(value)
+
+    def sessions(self,app):
+        visible=[]
+        for row in saved_sessions(None,corpus_mode=True,app=app):
+            if row['status'] in {'RUNNING','FAILED'}:continue
+            try:self.load(app,row['id'])
+            except IngestionError as error:
+                if error.code in {'ACCESS_DENIED','SESSION_INCOMPLETE','CONSISTENCY_FAILED','RESOURCE_LIMIT'}:continue
+                raise
+            visible.append(row)
+        app.check();return visible

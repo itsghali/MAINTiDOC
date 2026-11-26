@@ -1,0 +1,32 @@
+{
+  "status": "PROPOSED / BENCHMARK_HYPOTHESIS",
+  "scope": "Offline text first-stage screening; no architecture selection or production validation",
+  "candidate_depth_per_branch": 20,
+  "final_candidate_budget": 20,
+  "bm25": {
+    "k1": 1.2,
+    "b": 0.75,
+    "idf": "log(1 + (N - df + 0.5) / (df + 0.5))",
+    "tokenization": "NFKC + casefold; Unicode alphanumeric tokens with internal hyphen/dot/slash; no stemming, stopwords, translation or metadata",
+    "exclude_zero_score_results": true
+  },
+  "rrf": {
+    "constant": 60,
+    "rank_origin": 1,
+    "weights": [1, 1],
+    "formula": "sum(1 / (60 + rank)); missing branch contributes zero",
+    "tie_break": "unit_id ascending",
+    "scope": "Dense and lexical rankings of the SAME text units only; no text/visual fusion"
+  },
+  "evaluation": {
+    "metrics": ["ndcg@5", "mrr@10", "recall@5", "recall@20", "hit@5"],
+    "reuse_original_metric_functions": true,
+    "paired_bootstrap_resamples": 2000,
+    "seed": 42,
+    "confidence_level": 0.95,
+    "no_parameter_search_on_155_queries": true
+  },
+  "decision_gate": "First-stage results alone cannot select final retrieval. Compare equal-budget candidate pools after the same BGE-v2-m3 reranker; audit French, FR-to-EN, references, OCR, ACL, latency/resources and generalization. Retain incumbent pending evidence.",
+  "not_measured": ["BGE-M3 learned sparse", "new reranker scores", "Qdrant serving or ANN", "ACL integration", "VLM answer quality", "whole-stack GPU coexistence"],
+  "training": false
+}

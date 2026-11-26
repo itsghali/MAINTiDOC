@@ -1,0 +1,2 @@
+# Official Python SDK; isolated optional maintenance dependency.
+mcp==2.3.0

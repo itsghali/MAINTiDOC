@@ -1,0 +1,99 @@
+"""Persistent admission quotas, bounded technical audit and expiry policy."""
+from contextlib import contextmanager
+from dataclasses import dataclass
+import hashlib,hmac,json,sqlite3,time,uuid
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from filelock import FileLock,Timeout
+from pydantic import BaseModel,ConfigDict,Field
+from maintidoc.ingestion.model import IngestionError
+from maintidoc.assistant.sessions import SessionStore
+from .identity import SecurityError
+from .content import ContentGuard
+from .storage import StorageCodec
+from .artifacts import private_execution
+
+
+class Policy(BaseModel):
+    model_config=ConfigDict(strict=True,extra='forbid')
+    retention_seconds:int=Field(default=3600,ge=60,le=86400)
+    audit_seconds:int=Field(default=86400,ge=3600,le=604800)
+    window_seconds:int=Field(default=3600,ge=60,le=86400)
+    requests:int=Field(default=12,ge=1,le=1000)
+    models:int=Field(default=96,ge=1,le=10000)
+    mcp:int=Field(default=60,ge=1,le=10000)
+    gpu:int=Field(default=24,ge=1,le=1000)
+    photos:int=Field(default=12,ge=1,le=1000)
+    logins:int=Field(default=30,ge=1,le=1000)
+    max_http:int=Field(default=16,ge=1,le=64)
+    max_payload_bytes:int=Field(default=2_000_000,ge=10000,le=8_000_000)
+    max_store_bytes:int=Field(default=268_435_456,ge=4_194_304,le=1_073_741_824)
+
+
+class Governance:
+    def __init__(self,root,key,policy=Policy()):
+        self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
+        self.policy=policy;self.key=key.encode();self.guard=ContentGuard.from_environment()
+        self.path=self.root/'governance.sqlite3';self.locks=self.root/'admission-locks';self.locks.mkdir(exist_ok=True)
+        self.runtime=self.root/'runtime';self.runtime.mkdir(exist_ok=True)
+        with self.db() as conn:
+            conn.execute('CREATE TABLE IF NOT EXISTS usage(actor TEXT,kind TEXT,window INTEGER,amount INTEGER NOT NULL,PRIMARY KEY(actor,kind,window))')
+            conn.execute('CREATE TABLE IF NOT EXISTS reservations(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)')
+            conn.execute('CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,ts INTEGER NOT NULL,actor TEXT,operation TEXT NOT NULL,status INTEGER NOT NULL)')
+        self.codec=StorageCodec(key,retention=policy.retention_seconds,max_bytes=policy.max_payload_bytes,
+            max_store_bytes=policy.max_store_bytes,charger=self.charge_model)
+        self.store=SessionStore(self.root/'documentary-v3',codec=self.codec)
+
+    @contextmanager
+    def db(self):
+        try:
+            conn=sqlite3.connect(self.path,timeout=5);conn.execute('PRAGMA secure_delete=ON');conn.execute('PRAGMA max_page_count=16384')
+            try:
+                conn.execute('BEGIN IMMEDIATE');yield conn;conn.commit()
+            finally:conn.close()
+        except sqlite3.Error:raise SecurityError('GOVERNANCE_UNAVAILABLE',503) from None
+    def actor(self,subject):return hmac.new(self.key,('quota:'+subject).encode(),hashlib.sha256).hexdigest()
+    def reserve(self,subject,kind,count=1,*,reservation=None):
+        if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
+            raise SecurityError('INVALID_ARGUMENTS',422)
+        with self.db() as conn:self._reserve(conn,subject,kind,count,reservation=reservation)
+    def _reserve(self,conn,subject,kind,count=1,*,reservation=None):
+        if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
+            raise SecurityError('INVALID_ARGUMENTS',422)
+        now=int(time.time());window=now//self.policy.window_seconds;actor=self.actor(subject)
+        if reservation and conn.execute('SELECT 1 FROM reservations WHERE id=?',(reservation,)).fetchone():return
+        row=conn.execute('SELECT amount FROM usage WHERE actor=? AND kind=? AND window=?',(actor,kind,window)).fetchone()
+        if (row[0] if row else 0)+count>getattr(self.policy,kind):raise SecurityError('USER_QUOTA_EXCEEDED',429)
+        conn.execute('INSERT INTO usage VALUES (?,?,?,?) ON CONFLICT(actor,kind,window) DO UPDATE SET amount=amount+excluded.amount',(actor,kind,window,count))
+        if reservation:conn.execute('INSERT INTO reservations VALUES (?,?)',(reservation,now+self.policy.audit_seconds))
+    def charge_model(self,owner,kind,count,reservation):
+        try:self.reserve(owner,'models' if kind=='model' else 'mcp',count,reservation=reservation)
+        except SecurityError:raise IngestionError('RESOURCE_LIMIT') from None
+    @contextmanager
+    def question(self,subject):
+        try:
+            with FileLock(self.locks/(self.actor(subject)+'.lock'),timeout=0,thread_local=False):
+                from .jobs import reservation
+                self.reserve(subject,'requests',reservation=reservation())
+                # Resolve the workspace before its recursive cleanup on Windows.
+                with TemporaryDirectory(prefix='execution-',dir=self.runtime) as folder:
+                    target=Path(folder).resolve();root=self.runtime.resolve()
+                    if not target.is_relative_to(root) or target==root:
+                        raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
+                    with private_execution():yield target
+        except Timeout:raise SecurityError('USER_REQUEST_ACTIVE',429) from None
+    def audit(self,subject,operation,status):
+        operations={'profile','documents','source','question','photo','sessions','maintenance','login','logout','static','unknown'}
+        if operation not in operations or type(status) is not int or not 100<=status<=599:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
+        with self.db() as conn:
+            if conn.execute('SELECT count(*) FROM audit').fetchone()[0]>=10000:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
+            conn.execute('INSERT INTO audit VALUES (?,?,?,?,?)',(uuid.uuid4().hex,int(time.time()),self.actor(subject) if subject else None,operation,status))
+    def purge(self):
+        now=int(time.time())
+        with self.db() as conn:
+            if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone():conn.execute('DELETE FROM jobs WHERE expires<=?',(now,))
+            conn.execute('DELETE FROM audit WHERE ts<=?',(now-self.policy.audit_seconds,))
+            conn.execute('DELETE FROM usage WHERE (window+1)*?<=?',(self.policy.window_seconds,now-self.policy.audit_seconds))
+            conn.execute('DELETE FROM reservations WHERE expires<=?',(now,))
+        return self.store.purge_expired(now)

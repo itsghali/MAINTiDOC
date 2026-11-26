@@ -1,0 +1,241 @@
+"""Live local-owner demo adapter; reuse the existing phase1 services unchanged."""
+from maintidoc.observability import observed, span
+from datetime import datetime
+import json
+import os
+from pathlib import Path
+import subprocess
+import sys
+import tempfile
+import time
+import uuid
+from zoneinfo import ZoneInfo
+
+from manual_import import ROOT, MAINTENANCE, ManualImportError, catalogue_lock, read_registered_source
+from presentation_data import COLLECTIONS, SOURCE_SHA, counts, digest
+
+sys.path.insert(0, str(ROOT / "src"))
+from maintidoc.ingestion import Config, Principal, Request, IngestionService
+from maintidoc.ingestion.model import IngestionError
+from maintidoc.ingestion.storage import Postgres, Objects
+from maintidoc.indexing.service import IndexService
+from maintidoc.indexing.model import modality
+from maintidoc.indexing.vectors import VectorStore
+
+SUBJECT = "local_owner"
+GROUP = "local_owner_demo"
+FAMILY = "local_maintenance_validation"
+PROJECT = "maintidoc-ui-local"
+LIVE = Path("data/presentation/live")
+PORTS = {"MAINTIDOC_S4_PG_PORT": "15490", "MAINTIDOC_S4_MINIO_PORT": "19190",
+         "MAINTIDOC_S4_CONSOLE_PORT": "19191", "MAINTIDOC_S4_QDRANT_PORT": "16390"}
+
+
+def documents(root=ROOT):
+    try:
+        value = json.loads((root / MAINTENANCE / "catalogue.json").read_text(encoding="utf-8"))
+        result = value["documents"]
+        if not result or any(len(d["sha256"]) != 64 or any(c not in "0123456789abcdef" for c in d["sha256"]) for d in result):
+            raise ValueError()
+        return result
+    except Exception:
+        raise ManualImportError("INVALID_CATALOGUE") from None
+
+
+def current_document(document, root=ROOT):
+    found = next((d for d in documents(root) if d["sha256"] == document["sha256"]), None)
+    if found is None:
+        raise ManualImportError("INVALID_CATALOGUE")
+    read_registered_source(found, root)
+    return found
+
+
+def job_directory(document, root=ROOT):
+    sha = document["sha256"]
+    if len(sha) != 64 or any(c not in "0123456789abcdef" for c in sha):
+        raise ManualImportError("INVALID_CATALOGUE")
+    return root / LIVE / sha
+
+
+def state(document, root=ROOT):
+    path = job_directory(document, root) / "state.json"
+    if not path.exists():
+        return None
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+        if value["source_sha256"] != document["sha256"]:
+            raise ValueError()
+        return value
+    except Exception:
+        raise ManualImportError("INVALID_PROCESSING_STATE") from None
+
+
+def publish_state(directory, value):
+    value = dict(value, updated_at=datetime.now(ZoneInfo("Africa/Casablanca")).isoformat())
+    directory.mkdir(parents=True, exist_ok=True)
+    events = directory / "events"
+    events.mkdir(exist_ok=True)
+    raw = (json.dumps(value, ensure_ascii=False, indent=2) + "\n").encode("utf-8")
+    with (events / (uuid.uuid4().hex + ".json")).open("xb") as output:
+        output.write(raw)
+    with tempfile.NamedTemporaryFile(dir=directory, delete=False, suffix=".tmp") as output:
+        output.write(raw)
+        output.flush()
+        os.fsync(output.fileno())
+        temporary = output.name
+    os.replace(temporary, directory / "state.json")
+
+
+def start_services():
+    command = ["docker", "compose", "-p", PROJECT, "--env-file", str(ROOT / ".env.s1"),
+               "-f", str(ROOT / "docker/s4.yaml"), "-f", str(ROOT / "docker/presentation.override.yaml"),
+               "up", "-d", "--wait", "--pull", "never"]
+    try:
+        result = subprocess.run(command, cwd=ROOT, env=dict(os.environ, **PORTS),
+                                capture_output=True, timeout=120)
+        if result.returncode:
+            raise IngestionError("STORAGE_UNAVAILABLE")
+    except (OSError, subprocess.TimeoutExpired):
+        raise IngestionError("STORAGE_UNAVAILABLE") from None
+
+
+def service(document, initialize=False):
+    """Fixed local-owner profile; no roles or permissions come from uploaded data."""
+    try:
+        env = dict(line.split("=", 1) for line in (ROOT / ".env.s1").read_text().splitlines() if "=" in line)
+        runtime = json.loads((ROOT / "data/phase1/s1/environment.json").read_text(encoding="utf-8"))
+        database = Postgres("host=127.0.0.1 port=15490 dbname=maintidoc user=maintidoc password=" + env["POSTGRES_PASSWORD"])
+        objects = Objects("127.0.0.1:19190", env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], bucket="maintidoc-ui")
+        principals = {SUBJECT: Principal(frozenset({GROUP}), True), "denied": Principal(frozenset({"other"}))}
+        # Explicit per-document allowance; original Config default and historical runs stay intact.
+        config = Config(max_pages=int(document["pages"]), **runtime)
+        ingestion = IngestionService(database, objects, principals, {GROUP, "other"}, {FAMILY}, config)
+        index = IndexService(ingestion, VectorStore("http://127.0.0.1:16390"))
+        if initialize:
+            ingestion.initialize()
+            index.initialize()
+        return index
+    except IngestionError:
+        raise
+    except Exception:
+        raise IngestionError("STORAGE_UNAVAILABLE") from None
+
+
+def ready_service(document):
+    start_services()
+    for attempt in range(20):
+        try:
+            return service(document, initialize=True)
+        except IngestionError as error:
+            if error.code != "STORAGE_UNAVAILABLE" or attempt == 19:
+                raise
+            time.sleep(1)
+
+
+def record_catalogue(document, record, root=ROOT):
+    """Project the verified job result; preserve the previous source catalogue."""
+    directory = root / MAINTENANCE
+    with catalogue_lock(directory):
+        path = directory / "catalogue.json"
+        previous = path.read_bytes()
+        catalogue = json.loads(previous)
+        entry = next(d for d in catalogue["documents"] if d["sha256"] == document["sha256"])
+        entry.update(status="INGESTED_AND_INDEXED_LOCAL_DEMO" if record["status"] == "INDEXED" else "INGESTED_LOCAL_DEMO",
+                     authorized_groups=[GROUP], equipment_type=FAMILY,
+                     authorization_status="Fixed local owner demonstration profile; not production IAM or final taxonomy.",
+                     processing={key: record[key] for key in ("generation_id", "index_id", "index_counts", "namespace", "per_run_max_pages", "updated_at") if key in record},
+                     processing_evidence=(LIVE / document["sha256"] / "state.json").as_posix(),
+                     streamlit_status="CURRENT_SERVICE_VIEW", configuration_note="Exact per-source page allowance recorded in processing evidence; original defaults unchanged.")
+        catalogue.update(updated_at=datetime.now(ZoneInfo("Africa/Casablanca")).isoformat(), change="CHG-0086")
+        history = directory / "catalogue_history"
+        history.mkdir(exist_ok=True)
+        (history / (uuid.uuid4().hex + ".json")).write_bytes(previous)
+        with tempfile.NamedTemporaryFile(dir=directory, delete=False, suffix=".tmp") as output:
+            output.write((json.dumps(catalogue, ensure_ascii=False, indent=2) + "\n").encode("utf-8"))
+            output.flush()
+            os.fsync(output.fileno())
+            temporary = output.name
+        os.replace(temporary, path)
+
+
+@observed('ingestion.process')
+def process(document, with_index=True, root=ROOT):
+    document = current_document(document, root)
+    directory = job_directory(document, root)
+    with catalogue_lock(directory):
+        previous = state(document, root) or {}
+        record = dict(previous, source_sha256=document["sha256"], source_pages=document["pages"],
+                      namespace=PROJECT, subject=SUBJECT, authorized_groups=[GROUP],
+                      equipment_type=FAMILY, per_run_max_pages=int(document["pages"]), status="RUNNING")
+        record.pop("error", None)
+        publish_state(directory, record)
+        try:
+            index = ready_service(document)
+            request = Request(document_id="ui-" + document["sha256"], version="local-source-1",
+                              equipment_type=FAMILY, authorized_groups=(GROUP,),
+                              usage_authorization=document.get("usage_authorization", "Owner-authorized local maintenance demonstration"))
+            with span('ingestion.extract_and_persist') as observation:
+                report = index.ingestion.ingest(SUBJECT, request, read_registered_source(document, root))
+                observation.count(result_count=len(report['elements']))
+                observation.reference('generation_ref',report['generation_id'])
+            retain_index = previous.get("status") == "INDEXED" and previous.get("generation_id") == report["generation_id"]
+            if not retain_index:
+                record.pop("index_id", None)
+                record.pop("index_counts", None)
+            record.update(generation_id=report["generation_id"], status="INDEXED" if retain_index else "INGESTED",
+                          extracted_elements=len(report["elements"]), ingestion_manifest=report["manifest"])
+            publish_state(directory, record)
+            if with_index:
+                with span('index.prepare') as index_observation:
+                    index_observation.reference('generation_ref',report['generation_id'])
+                    manifest = index.build(SUBJECT, report["generation_id"])
+                    index_observation.reference('index_ref',manifest["index_id"])
+                record.update(index_id=manifest["index_id"], status="INDEXED", index_counts=manifest["counts"])
+                publish_state(directory, record)
+            record_catalogue(document, state(document, root), root)
+            return record
+        except Exception as error:
+            code = error.code if isinstance(error, IngestionError) else str(error) if isinstance(error, ManualImportError) else "PROCESSING_FAILED"
+            record.update(status="FAILED", error=code)
+            publish_state(directory, record)
+            raise IngestionError(code) from None
+
+
+def load_live(document, root=ROOT):
+    """Always consult current service authority; a saved job is not an ACL cache."""
+    document = current_document(document, root)
+    job = state(document, root)
+    if not job or not job.get("generation_id"):
+        return None
+    index = service(document)
+    report = index.ingestion.report(SUBJECT, job["generation_id"])
+    source = index.ingestion.source(SUBJECT, job["generation_id"])
+    if digest(source) != document["sha256"]:
+        raise IngestionError("CONSISTENCY_FAILED")
+    elements = []
+    records = {}
+    indexed = job.get("status") == "INDEXED" and bool(job.get("index_id"))
+    if indexed:
+        for kind in COLLECTIONS:
+            for point in index.read(SUBJECT, job["index_id"], kind):
+                if point.payload["generation_id"] != job["generation_id"] or point.payload["source_sha256"] != document["sha256"]:
+                    raise IngestionError("CONSISTENCY_FAILED")
+                records[point.payload["element_id"]] = {"point_id": str(point.id), "vector_sha256": point.payload["vector_sha256"]}
+    for original in report["elements"]:
+        kind = modality(original)
+        if kind is None:
+            continue
+        element = dict(original, kind=kind)
+        if indexed:
+            if element["element_id"] not in records:
+                raise IngestionError("CONSISTENCY_FAILED")
+            element.update(records[element["element_id"]])
+        elements.append(element)
+    # Check current authority again after building the page's read model.
+    index.ingestion.source(SUBJECT, job["generation_id"])
+    bundle = dict(source_name=document.get("original_filename", Path(document["path"]).name),
+                  source_sha256=document["sha256"], counts=counts(elements), elements=elements,
+                  index_id=job.get("index_id"), indexed=indexed, live=True,
+                  recorded_date=job["updated_at"][:10], document_id=report["elements"][0]["document_id"],
+                  ingestion_manifest=report["manifest"])
+    return bundle, source

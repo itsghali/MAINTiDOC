@@ -1,0 +1,260 @@
+"""Read-only authenticated API increment. It does not expose the local-owner UI."""
+from dataclasses import dataclass,field
+import logging
+from typing import Annotated
+
+import anyio
+from fastapi import Depends, FastAPI, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse,Response,RedirectResponse,HTMLResponse
+
+from maintidoc.maintenance.client import connect, read
+from maintidoc.maintenance.contracts import MaintenanceError, ReadArguments
+from pydantic import ValidationError,BaseModel,ConfigDict,Field
+from maintidoc.ingestion.model import IngestionError
+from .identity import Authenticator, SecurityError, Settings
+
+log = logging.getLogger('maintidoc.security')
+
+
+class MCPReads:
+    def __init__(self, database):
+        self.database = database
+
+    async def read(self, identity, tool, equipment_id):
+        try:
+            # Identity mapping is host-controlled. MCP repeats its own authorization.
+            async with connect(self.database, identity.maintenance_user) as client:
+                return await read(client, tool, equipment_id)
+        except Exception as error:
+            def denied(exc):
+                if isinstance(exc, ExceptionGroup):
+                    return all(denied(child) for child in exc.exceptions)
+                return isinstance(exc, MaintenanceError) and exc.code == 'ACCESS_DENIED'
+            if denied(error):
+                raise SecurityError('ACCESS_DENIED', 403) from None
+            raise SecurityError('MAINTENANCE_UNAVAILABLE', 503) from None
+
+
+@dataclass(frozen=True)
+class Access:
+    token: str = field(repr=False)
+    identity: object
+    cookie: str = field(default='',repr=False)
+    csrf: str = field(default='',repr=False)
+
+
+def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None):
+    auth = Authenticator(settings)
+    reader = reader or MCPReads(settings.maintenance_database)
+    app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
+
+    @app.middleware('http')
+    async def no_cache(request, call_next):
+        try:response = await call_next(request)
+        except Exception:
+            log.info('access_result status=503 code=SERVICE_UNAVAILABLE')
+            response=JSONResponse({'error':{'code':'SERVICE_UNAVAILABLE'}},status_code=503)
+        response.headers['Cache-Control'] = 'no-store'
+        response.headers['Pragma'] = 'no-cache'
+        response.headers['X-Content-Type-Options'] = 'nosniff'
+        return response
+
+    @app.exception_handler(SecurityError)
+    async def security_error(request, error):
+        # Fixed codes only: never URL, identity, exception text, JWT or content.
+        log.info('access_result status=%s code=%s', error.status, error.code)
+        return JSONResponse({'error': {'code': error.code}}, status_code=error.status,
+                            headers={'WWW-Authenticate': 'Bearer'} if error.status == 401 else {})
+
+    @app.exception_handler(RequestValidationError)
+    async def invalid_request(request, error):
+        return JSONResponse({'error': {'code': 'INVALID_ARGUMENTS'}}, status_code=422)
+
+    @app.exception_handler(IngestionError)
+    async def documentary_error(request,error):
+        known={'ACCESS_DENIED','RESOURCE_LIMIT','INVALID_REQUEST','INVALID_IMAGE','MODEL_UNAVAILABLE',
+               'DOCUMENT_NOT_INDEXED','STORAGE_UNAVAILABLE','CONSISTENCY_FAILED','SESSION_INCOMPLETE','UNVERIFIED_RESPONSE',
+               'UNTRUSTED_DATA','SENSITIVE_DATA'}
+        code=error.code if error.code in known else 'DOCUMENTARY_UNAVAILABLE'
+        return JSONResponse({'error':{'code':code}},status_code=403 if code=='ACCESS_DENIED' else 422 if code in {'UNTRUSTED_DATA','SENSITIVE_DATA'} else 503)
+
+    async def access(request: Request):
+        values = request.headers.getlist('authorization')
+        if sessions is not None and request.cookies.get('maintidoc_session'):
+            if values:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+            cookie=request.cookies['maintidoc_session']
+            token,identity,csrf=await anyio.to_thread.run_sync(sessions.resolve,cookie)
+            request.state.audit_subject=identity.subject
+            return Access(token,identity,cookie,csrf)
+        if len(values) != 1:
+            raise SecurityError('AUTHENTICATION_REQUIRED', 401)
+        parts = values[0].split(' ')
+        if len(parts) != 2 or parts[0].lower() != 'bearer' or not parts[1]:
+            raise SecurityError('AUTHENTICATION_REQUIRED', 401)
+        # No caller headers, query fields or body can select the internal identity.
+        identity=await anyio.to_thread.run_sync(auth.verify,parts[1])
+        if sessions is not None:await anyio.to_thread.run_sync(sessions.provider.active,parts[1])
+        request.state.audit_subject=identity.subject
+        return Access(parts[1],identity)
+
+    dependency = Annotated[Access, Depends(access)]
+
+    def guard(current):
+        if sessions is not None and current.cookie:
+            sessions.guard(current.cookie,current.token,current.identity)
+        else:
+            if sessions is not None:sessions.provider.active(current.token)
+            auth.revalidate(current.token,current.identity)
+
+    @app.get('/api/v1/me')
+    async def me(current: dependency):
+        await anyio.to_thread.run_sync(guard,current)
+        log.info('access_result status=200 code=AUTHENTICATED')
+        return dict(subject=current.identity.subject, roles=sorted(current.identity.roles),
+                    groups=sorted(current.identity.groups))
+
+    async def equipment(current, equipment_id, tool):
+        try:
+            ReadArguments(equipment_id=equipment_id)
+        except ValidationError:
+            raise SecurityError('INVALID_ARGUMENTS', 422) from None
+        if governance:await anyio.to_thread.run_sync(governance.reserve,current.identity.subject,'mcp')
+        data = await reader.read(current.identity, tool, equipment_id)
+        if governance:governance.guard.inspect(data)
+        await anyio.to_thread.run_sync(guard,current)
+        log.info('access_result status=200 code=READ_SUCCEEDED')
+        return data
+
+    @app.get('/api/v1/equipment/{equipment_id}/history')
+    async def history(equipment_id: str, current: dependency):
+        return await equipment(current, equipment_id, 'get_equipment_history')
+
+    @app.get('/api/v1/equipment/{equipment_id}/tickets')
+    async def tickets(equipment_id: str, current: dependency):
+        return await equipment(current, equipment_id, 'get_open_tickets')
+
+    if sessions is not None:
+        from pathlib import Path
+        from .oidc import COOKIE,STATE_COOKIE
+
+        @app.get('/')
+        async def home():
+            html=(Path(__file__).parent/'web.html').read_text(encoding='utf-8')
+            return HTMLResponse(html,headers={'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+
+        @app.get('/assets/{name}')
+        async def asset(name:str):
+            if name not in {'web.js','web.css'}:return Response(status_code=404)
+            return Response((Path(__file__).parent/name).read_bytes(),media_type='text/javascript' if name.endswith('.js') else 'text/css')
+
+        @app.get('/auth/login')
+        async def login():
+            handle,url=await anyio.to_thread.run_sync(sessions.begin)
+            response=RedirectResponse(url,status_code=303)
+            response.set_cookie(STATE_COOKIE,handle,max_age=300,httponly=True,secure=sessions.config.secure_cookie,samesite='lax',path='/auth')
+            return response
+
+        @app.get('/auth/callback')
+        async def callback(request:Request):
+            # Explicit cardinality checks prevent duplicate parameter ambiguity.
+            for name in ('state','code'):
+                if len(request.query_params.getlist(name))!=1:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+            cookie=await anyio.to_thread.run_sync(sessions.finish,request.cookies.get(STATE_COOKIE),request.query_params['state'],request.query_params['code'])
+            response=RedirectResponse('/',status_code=303)
+            response.delete_cookie(STATE_COOKIE,path='/auth')
+            response.set_cookie(COOKIE,cookie,max_age=sessions.config.session_seconds,httponly=True,secure=sessions.config.secure_cookie,samesite='lax',path='/')
+            return response
+
+        @app.get('/auth/session')
+        async def session(current:dependency):
+            await anyio.to_thread.run_sync(guard,current)
+            return dict(subject=current.identity.subject,csrf=current.csrf)
+
+        @app.post('/auth/logout')
+        async def logout(request:Request):
+            done=await anyio.to_thread.run_sync(sessions.logout,request.cookies.get(COOKIE),request.headers.get('X-CSRF-Token'),request.headers.get('Origin'))
+            response=JSONResponse(dict(logged_out=True,provider_logout=done))
+            response.delete_cookie(COOKIE,path='/')
+            return response
+
+    if documentary is not None:
+        def scoped(current):return documentary.scoped(current.identity,lambda:guard(current))
+        def csrf_check(request,current):
+            import secrets
+            if current.cookie and (request.headers.get('Origin')!=sessions.config.origin
+                or not secrets.compare_digest(request.headers.get('X-CSRF-Token',''),current.csrf)):
+                raise SecurityError('ACCESS_DENIED',403)
+
+        class Question(BaseModel):
+            model_config=ConfigDict(extra='forbid',strict=True)
+            question:str=Field(min_length=1,max_length=2000)
+            photo_id:str|None=Field(default=None,max_length=32)
+
+        @app.get('/api/v1/documents')
+        async def documents(current:dependency):
+            return await anyio.to_thread.run_sync(documentary.listing,scoped(current))
+
+        @app.get('/api/v1/documents/{sha}/pdf')
+        async def pdf(sha:str,current:dependency):
+            data=await anyio.to_thread.run_sync(documentary.source,scoped(current),sha)
+            return Response(data,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="source.pdf"'})
+
+        @app.get('/api/v1/documents/{sha}/pages/{page}')
+        async def page(sha:str,page:int,current:dependency):
+            data=await anyio.to_thread.run_sync(documentary.source,scoped(current),sha,page)
+            return Response(data,media_type='image/png')
+
+        @app.post('/api/v1/questions')
+        async def question(payload:Question,request:Request,current:dependency):
+            csrf_check(request,current)
+            return await anyio.to_thread.run_sync(documentary.ask,scoped(current),payload.question,payload.photo_id)
+
+        @app.get('/api/v1/sessions')
+        async def saved(current:dependency):
+            return await anyio.to_thread.run_sync(documentary.sessions,scoped(current))
+
+        if jobs is not None:
+            @app.post('/api/v1/jobs',status_code=202)
+            async def submit_job(payload:Question,request:Request,current:dependency):
+                csrf_check(request,current)
+                return await anyio.to_thread.run_sync(jobs.submit,scoped(current),payload.question,payload.photo_id)
+
+            @app.get('/api/v1/jobs')
+            async def list_jobs(current:dependency):
+                return await anyio.to_thread.run_sync(jobs.listing,scoped(current))
+
+            @app.get('/api/v1/jobs/{jid}')
+            async def view_job(jid:str,current:dependency):
+                return await anyio.to_thread.run_sync(jobs.view,scoped(current),jid)
+
+            @app.post('/api/v1/jobs/{jid}/cancel')
+            async def cancel_job(jid:str,request:Request,current:dependency):
+                csrf_check(request,current)
+                return await anyio.to_thread.run_sync(jobs.cancel,scoped(current),jid)
+
+        @app.get('/api/v1/sessions/{sid}')
+        async def restored(sid:str,current:dependency):
+            return await anyio.to_thread.run_sync(documentary.load,scoped(current),sid)
+
+        @app.post('/api/v1/photos')
+        async def photo(request:Request,current:dependency):
+            csrf_check(request,current)
+            if governance:await anyio.to_thread.run_sync(governance.reserve,current.identity.subject,'photos')
+            data=bytearray()
+            async for chunk in request.stream():
+                data.extend(chunk)
+                if len(data)>8_000_000:raise SecurityError('RESOURCE_LIMIT',413)
+            value=await anyio.to_thread.run_sync(documentary.photos.put,current.identity.subject,bytes(data))
+            await anyio.to_thread.run_sync(guard,current)
+            return value
+
+    if governance:
+        from .http import GovernedHTTP
+        app.add_middleware(GovernedHTTP,governance=governance)
+    return app
+
+
+def from_environment():
+    """Uvicorn factory; missing config fails startup rather than enabling a demo user."""
+    return create_app(Settings.from_environment())

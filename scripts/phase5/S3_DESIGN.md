@@ -1,0 +1,29 @@
+# P5-S3 — décisions avant réalisation
+
+2026-11-17. Accord exact CHG-0192 : « Je valide P5-S2 ; ouvrir S3. » S3 seul autorisé, S4 non ouvert. **DERIVED / TARGET** depuis SEC-001/002/006–008/011 et budgets NFR-004/005/011 ; PDF §2p2, §9p6–7 relu, empreinte officielle conforme. Les valeurs et mécanismes ci-dessous sont locaux **PROPOSED / OPTIONAL-CANDIDATE**, pas des prescriptions PDF.
+
+## Menaces et changements justifiés
+
+| Constat atteint depuis la surface authentifiée | Risque | Correction S3 |
+|---|---|---|
+| Exécution documentaire écrit question/extraits/prompts/réponses dans le dossier de diagnostic | Exposition locale ou conservation sans borne | Aucune trace brute par défaut, espace de travail privé éphémère, résultats/checkpoints nécessaires chiffrés et expirables |
+| Worker CUDA hérite de l'environnement parent, hors secrets LangSmith déjà retirés | Secrets d'identité/chiffrement inutilement accessibles au helper | Environnement de sous-processus par liste autorisée, aucun secret d'identité/stockage/export transmis |
+| Quotas individuels persistants absents | Multiplication des demandes coûteuses malgré6modèle/3MCP par demande | Admission/compteurs persistants par sujet pseudonymisé ; verrou d'une demande active par utilisateur et admissions GPU bornées |
+| Documents/OCR sont du contenu non fiable et certaines attaques peuvent ressembler à des citations valides | Réponse reprenant une instruction hostile | Conservation des séparations JSON/rôles et capacités fermées ; quarantaine de motifs explicites avant génération et des sorties hostiles ; refus sûr, pas garantie universelle |
+
+Priorité haute pour secrets/traces/quotas sur la surface authentifiée locale ; accès au disque et administrateur restent de confiance. La revue ne prétend pas qualifier tout déploiement, tout CVE ou toutes injections. Anciennes preuves et démonstration Streamlit propriétaire local restent distinctes, jamais réécrites ou migrées implicitement ; livraison globale Phase5 reste conditionnée à S4.
+
+## Politique locale et portée
+
+- Clé Fernet injectée serveur déjà utilisée en S2 ; nouveau répertoire de sessions documentaires chiffrées, format fermé sans fallback plaintext. Chiffrement des payloads et checkpoints LangGraph nécessaires, vérification des droits et intégrité avant affichage inchangée. Aucun chiffrement maison. Refus si clé absente/incorrecte ou format ancien. Pas de migration destructive des sessions S2/historiques.
+- Rétention candidate : résultats/checkpoints/photos3600s ; audit86400s, compteurs jusqu’à86400s après fin de fenêtre, réservations86400s. Expiration relue avant accès ; purge logique périodique au plus60s quand le serveur tourne, au démarrage sinon. Suppression des seules données runtime couvertes par la politique ; aucune purge de preuves, index, PDF, backups ou notes privées. Effacement forensique SSD/backups et fonctionnement ordinateur arrêté non certifiés.
+- Traces de travail brutes désactivées sur le parcours gouverné. Photographie transmise au helper en mémoire plutôt que fichier déchiffré ; espaces temporaires supprimés sur succès/erreur. Aucune question/extrait/photo/jeton dans l'audit. Les archives historiques restent privées et hors purge automatique.
+- Minimisation : identifiants techniques et HMAC pour audit/quotas ; emails, téléphones et secrets reconnaissables retirés de la question avant recherche/modèle. Une source ou sortie reconnue sensible est refusée plutôt que produire une fausse citation modifiée. Détection textuelle bornée, pas reconnaissance générale de visages/PII dans les pixels. Photos autorisées et EXIF supprimé ; aucune anonymisation visuelle complète prétendue.
+- Jeu d'injections local20cas couvrant texte, OCR et retours MCP : impératifs d'ignorer les règles, exfiltration, faux rôles, secrets, outils/accords forgés et variantes Unicode. Motifs explicites mis en quarantaine ; contenus non détectés restent des données sans capacité d'exécuter shell/réseau/outils. Aucun modèle ne choisit une destination ou émet une approbation.
+- Valeurs d'admission candidates par sujet :12demandes coûteuses/heure,96appels modèle/heure,60lectures MCP/heure,24admissions de phase GPU/heure ; une demande documentaire active par sujet. Tentatives réservées avant effet et conservées après échec/redémarrage. Contrôle CUDA C=1 et6modèle/3MCP par demande conservés, images/contexte/tokens bornés. Plafond GPU exprimé en admissions/invocations, **pas une garantie de temps GPU ou de VRAM instantanée** ; annulation/pannes consolidées S4. Aucun nouveau délai global ne remplace l'override60s CHG-0110.
+- Corps HTTP borné avant décodage : question16Ko, photo8Mo, autres mutations8Ko ; concurrence HTTP locale16. Valeurs locales mesurables et configurables côté hôte, jamais par le navigateur/modèle. Capacité logique SQLite bornée ; pas de promesse de taille physique totale des journaux/volumes.
+- Audit minimal : horodatage, identifiant de corrélation opaque, sujet HMAC ou anonyme, opération issue d'une liste fixe, statut/code technique ; aucun contenu brut, URL/query string, identifiant de session ou exception libre. Échec du stockage d'audit = refus avant restitution métier. Destination réseau globale et médias/Telegram restent hors de ce sprint, aucun nouveau canal ouvert.
+
+## Tâches et preuve attendue
+
+T01 décisions/politique et rattachement source ; T02 stockage/confidentialité/audit/secrets ; T03 injections et quotas ; T04 tests ciblés/régression/démonstration ; T05 validation humaine. Tests négatifs effectifs : secrets absents des helpers/prompts/logs, canaris absents des fichiers SQLite/WAL, expiration/purge dans périmètre, concurrence/restart/quotas avant effet, absence d'action réseau/outils non autorisée, OCR réel sur vue de contrôle autorisée, refus hostile et nominal réel conservé. Tous résultats faibles/FAILED et limites publiés. Tests puis accord humain avant S4 ; Phase5 non livrée.

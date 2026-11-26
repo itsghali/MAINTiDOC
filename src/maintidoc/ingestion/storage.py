@@ -1,0 +1,155 @@
+from contextlib import contextmanager
+import time
+import io
+import psycopg
+from psycopg.rows import dict_row
+from psycopg.types.json import Jsonb
+from minio import Minio
+from minio.error import S3Error
+from urllib3 import PoolManager, Timeout
+from .model import IngestionError, canonical, digest
+
+
+DDL = """
+CREATE TABLE IF NOT EXISTS s4_recovery_guard (
+ singleton integer PRIMARY KEY CHECK(singleton=1), blocked boolean NOT NULL);
+INSERT INTO s4_recovery_guard VALUES (1,false) ON CONFLICT DO NOTHING;
+CREATE TABLE IF NOT EXISTS s3_document_policy (
+ document_id text PRIMARY KEY, blocked boolean NOT NULL DEFAULT false,
+ revision bigint NOT NULL DEFAULT 0);
+CREATE TABLE IF NOT EXISTS s1_documents (
+ document_id text NOT NULL, version text NOT NULL, source_sha256 text NOT NULL,
+ equipment_type text NOT NULL, authorized_groups text[] NOT NULL,
+ usage_authorization text NOT NULL, PRIMARY KEY(document_id,version),
+ CHECK(cardinality(authorized_groups)>0));
+CREATE TABLE IF NOT EXISTS s1_generations (
+ generation_id text PRIMARY KEY, document_id text NOT NULL, version text NOT NULL,
+ status text NOT NULL CHECK(status IN ('EXTRACTING','EXTRACTED','FAILED')),
+ manifest jsonb NOT NULL, source_key text NOT NULL,
+ FOREIGN KEY(document_id,version) REFERENCES s1_documents(document_id,version));
+CREATE TABLE IF NOT EXISTS s1_pages (
+ generation_id text REFERENCES s1_generations(generation_id), page integer CHECK(page>0),
+ width double precision NOT NULL, height double precision NOT NULL,
+ PRIMARY KEY(generation_id,page));
+CREATE TABLE IF NOT EXISTS s1_elements (
+ generation_id text NOT NULL, page integer NOT NULL, element_id text NOT NULL,
+ metadata jsonb NOT NULL, PRIMARY KEY(generation_id,element_id),
+ FOREIGN KEY(generation_id,page) REFERENCES s1_pages(generation_id,page));
+"""
+
+
+class Postgres:
+    def __init__(self, dsn):
+        self._dsn = dsn
+
+    def connection(self):
+        from maintidoc.security.outbound import postgres
+        postgres(self._dsn)
+        return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
+                               options="-c statement_timeout=10000")
+
+    def initialize(self):
+        with self.connection() as c:
+            c.execute(DDL)
+
+    @contextmanager
+    def lock(self, scope, timeout=600, *, shared=False):
+        # Session locks survive individual metadata transactions and release on crash.
+        with self.connection() as c:
+            c.autocommit=True
+            acquire='pg_try_advisory_lock_shared' if shared else 'pg_try_advisory_lock'
+            release='pg_advisory_unlock_shared' if shared else 'pg_advisory_unlock'
+            deadline=time.monotonic()+timeout
+            while not c.execute('SELECT '+acquire+'(hashtextextended(%s,0)) AS ok',
+                                (scope,)).fetchone()['ok']:
+                if time.monotonic()>=deadline:raise IngestionError('RESOURCE_LIMIT')
+                time.sleep(0.05)
+            try:yield
+            finally:c.execute('SELECT '+release+'(hashtextextended(%s,0))',(scope,))
+
+    def reserve(self, req, sha, generation, source_key, manifest):
+        with self.connection() as c:
+            if c.execute("SELECT blocked AND COALESCE(current_setting('maintidoc.recovery',true),'off')!='on' AS blocked FROM s4_recovery_guard WHERE singleton=1").fetchone()['blocked']:raise IngestionError('ACCESS_DENIED')
+            policy=c.execute('SELECT blocked FROM s3_document_policy WHERE document_id=%s',(req.document_id,)).fetchone()
+            if policy and policy['blocked']:raise IngestionError('ACCESS_DENIED')
+            c.execute("INSERT INTO s1_documents VALUES (%s,%s,%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                      (req.document_id, req.version, sha, req.equipment_type, list(req.authorized_groups), req.usage_authorization))
+            row = c.execute("SELECT * FROM s1_documents WHERE document_id=%s AND version=%s FOR UPDATE",
+                            (req.document_id, req.version)).fetchone()
+            if row['source_sha256'] != sha:
+                raise IngestionError("VERSION_CONFLICT")
+            if set(row['authorized_groups']) != set(req.authorized_groups) or row['equipment_type'] != req.equipment_type:
+                raise IngestionError("METADATA_CONFLICT")
+            c.execute("INSERT INTO s1_generations VALUES (%s,%s,%s,'EXTRACTING',%s,%s) ON CONFLICT DO NOTHING",
+                      (generation, req.document_id, req.version, Jsonb(manifest), source_key))
+            return c.execute("SELECT status FROM s1_generations WHERE generation_id=%s", (generation,)).fetchone()['status']
+
+    def finish(self, generation, pages, elements, manifest):
+        with self.connection() as c:
+            for page in pages:
+                c.execute("INSERT INTO s1_pages VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                          (generation,page['page'],page['width'],page['height']))
+            for e in elements:
+                c.execute("INSERT INTO s1_elements VALUES (%s,%s,%s,%s) ON CONFLICT DO NOTHING",
+                          (generation,e['page'],e['element_id'],Jsonb(e)))
+            c.execute("UPDATE s1_generations SET status='EXTRACTED',manifest=%s WHERE generation_id=%s",
+                      (Jsonb(manifest),generation))
+
+    def fail(self, generation):
+        with self.connection() as c:
+            c.execute("UPDATE s1_generations SET status='FAILED' WHERE generation_id=%s AND status!='EXTRACTED'",(generation,))
+
+    def authorized(self, generation, groups):
+        # Authoritative database filter BEFORE metadata or object retrieval.
+        with self.connection() as c:
+            row=c.execute("""SELECT g.*,d.source_sha256,d.authorized_groups,COALESCE(p.revision,0) AS policy_revision FROM s1_generations g
+                JOIN s1_documents d USING(document_id,version) LEFT JOIN s3_document_policy p ON p.document_id=g.document_id
+                WHERE g.generation_id=%s AND g.status='EXTRACTED'
+                AND (COALESCE(current_setting('maintidoc.recovery',true),'off')='on' OR NOT EXISTS (SELECT 1 FROM s4_recovery_guard WHERE blocked)) AND NOT COALESCE(p.blocked,false) AND d.authorized_groups && %s::text[]""",
+                (generation,list(groups))).fetchone()
+            if row is None:
+                raise IngestionError("ACCESS_DENIED")
+            return row
+
+    def elements(self, generation):
+        with self.connection() as c:
+            return [r['metadata'] for r in c.execute("SELECT metadata FROM s1_elements WHERE generation_id=%s ORDER BY page,element_id",(generation,))]
+
+
+class Objects:
+    def __init__(self, endpoint, access_key, secret_key, bucket='maintidoc-s1', secure=False):
+        self.endpoint=endpoint
+        self.bucket=bucket
+        from maintidoc.security import outbound
+        outbound.url(('https://' if secure else 'http://')+endpoint)
+        manager=outbound.pool if outbound.enabled() else PoolManager
+        self.client=Minio(endpoint,access_key=access_key,secret_key=secret_key,secure=secure,
+                          http_client=manager(timeout=Timeout(connect=3,read=10),retries=False))
+
+    def initialize(self):
+        if not self.client.bucket_exists(self.bucket):
+            self.client.make_bucket(self.bucket)
+
+    def get(self, key, sha):
+        response=self.client.get_object(self.bucket,key)
+        try:
+            data=response.read()
+        finally:
+            response.close(); response.release_conn()
+        if digest(data)!=sha:
+            raise IngestionError("CONSISTENCY_FAILED")
+        return data
+
+    def put(self, key, data):
+        sha=digest(data)
+        try:
+            self.client.stat_object(self.bucket,key)
+        except S3Error as e:
+            if e.code not in ('NoSuchKey','NoSuchObject'):
+                raise
+        else:
+            self.get(key,sha)  # Never overwrite an object, even on a hash mismatch.
+            return sha
+        self.client.put_object(self.bucket,key,io.BytesIO(data),len(data))
+        self.get(key,sha)
+        return sha

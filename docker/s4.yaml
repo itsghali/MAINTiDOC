@@ -1,0 +1,33 @@
+services:
+  postgres:
+    image: postgres@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+    environment:
+      POSTGRES_USER: maintidoc
+      POSTGRES_DB: maintidoc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    ports: ["127.0.0.1:${MAINTIDOC_S4_PG_PORT:-15441}:5432"]
+    volumes: ["pgdata:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maintidoc -d maintidoc"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  minio:
+    image: maintidoc-minio:s1-20251015
+    user: "0:0"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    ports: ["127.0.0.1:${MAINTIDOC_S4_MINIO_PORT:-19101}:9000", "127.0.0.1:${MAINTIDOC_S4_CONSOLE_PORT:-19102}:9001"]
+    volumes: ["objects:/data"]
+  qdrant:
+    image: qdrant/qdrant@sha256:9bfc89f9914fc14876a88c05270685921a55b8877b254a98bcc1cc2f0a424cd2
+    environment:
+      QDRANT__CLUSTER__ENABLED: "false"
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports: ["127.0.0.1:${MAINTIDOC_S4_QDRANT_PORT:-16347}:6333"]
+    volumes: ["vectors:/qdrant/storage"]
+volumes:
+  pgdata:
+  objects:
+  vectors:

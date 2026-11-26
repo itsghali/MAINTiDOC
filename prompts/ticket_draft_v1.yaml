@@ -1,0 +1,5 @@
+id: ticket_draft_v1
+version: 1
+mode: deterministic
+title: Demande de revue documentaire maintenance
+description_template: '{statements}'

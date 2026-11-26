@@ -1,0 +1,73 @@
+from dataclasses import asdict, dataclass
+from pathlib import Path
+import hashlib
+import json
+import sys
+
+
+class IngestionError(Exception):
+    """Sanitized public error: no document content, credentials or backend details."""
+    def __init__(self, code):
+        self.code = code
+        super().__init__(code)
+
+
+def digest(data):
+    return hashlib.sha256(data).hexdigest()
+
+
+def canonical(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
+@dataclass(frozen=True)
+class Principal:
+    groups: frozenset[str]
+    ingest: bool = False
+
+
+@dataclass(frozen=True)
+class Request:
+    document_id: str
+    version: str
+    equipment_type: str
+    authorized_groups: tuple[str, ...]
+    usage_authorization: str
+
+    def validate(self, groups, families):
+        fields = (self.document_id, self.version, self.equipment_type, self.usage_authorization)
+        if any(not isinstance(v, str) or not v.strip() or len(v) > 512 for v in fields):
+            raise IngestionError("INVALID_METADATA")
+        if (not isinstance(self.authorized_groups, (tuple, list)) or not self.authorized_groups
+            or any(not isinstance(g, str) or g not in groups for g in self.authorized_groups)
+            or len(set(self.authorized_groups)) != len(self.authorized_groups)
+            or self.equipment_type not in families):
+            raise IngestionError("INVALID_METADATA")
+
+
+@dataclass(frozen=True)
+class Config:
+    # Local prototype choices; source PDF imposes no values for these limits.
+    max_bytes: int = 50_000_000
+    max_pages: int = 50
+    max_pixels: int = 25_000_000
+    timeout_seconds: int = 300
+    render_dpi: int = 150
+    native_min_chars: int = 20
+    chunk_chars: int = 2500
+    worker_python: str = sys.executable
+    worker_pythonpath: str = ""
+    model_dir: str = "D:/models/ocr/doctr"
+    schema_revision: str = "s1-v1"
+
+    def validate(self):
+        for k in ("max_bytes", "max_pages", "max_pixels", "timeout_seconds", "render_dpi", "native_min_chars", "chunk_chars"):
+            v = getattr(self, k)
+            if type(v) is not int or v <= 0:
+                raise IngestionError("INVALID_CONFIG")
+        if self.render_dpi > 300 or self.chunk_chars < 32:
+            raise IngestionError("INVALID_CONFIG")
+
+    def manifest(self):
+        # Environment paths are evidence, never persisted credentials.
+        return asdict(self)

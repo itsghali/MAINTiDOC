@@ -1,0 +1,8 @@
+# Host-loopback clients only. Reuse Docker's bridge without allocating another test subnet.
+services:
+  postgres:
+    network_mode: bridge
+  minio:
+    network_mode: bridge
+  qdrant:
+    network_mode: bridge
