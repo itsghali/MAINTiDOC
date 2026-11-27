@@ -157,6 +157,37 @@ def _workflow_run_state(event, required_workflows, default_branch, current_sha):
     return True, "Required CI succeeded on the current default-branch revision.", url
 
 
+def _verify_owner_transition(root, config, state, allow_snapshot_only):
+    path = config.get("owner_transition_path")
+    if not path:
+        return False
+    transition = state.get("owner_transition", {})
+    if (transition.get("closed_sprint"), transition.get("opened_sprint")) != ("P6-S1", "P6-S2"):
+        raise SyncError("The recorded owner transition does not match the Phase 6 sprints.")
+    approval_path = root / path
+    report_path = root / transition["regression_path"]
+    if allow_snapshot_only and not approval_path.exists() and not report_path.exists():
+        return True
+    if not approval_path.is_file() or not report_path.is_file():
+        raise SyncError("The local owner-transition evidence is incomplete.")
+    approval = _read_json(approval_path)
+    regression = approval.get("reference_regression", {})
+    expected = next(sprint["expected_regression_tests"] for sprint in config["sprints"]
+                    if sprint["sprint_id"] == transition["closed_sprint"])
+    if (
+        hashlib.sha256(approval_path.read_bytes()).hexdigest() != transition["approval_sha256"]
+        or any(approval.get(key) != transition[key] for key in ("change", "closed_sprint", "opened_sprint"))
+        or approval.get("sprint_closure") != "APPROVED"
+        or approval.get("progression_explicitly_authorized") is not True
+        or regression.get("path") != transition["regression_path"]
+        or regression.get("sha256") != transition["regression_sha256"]
+        or hashlib.sha256(report_path.read_bytes()).hexdigest() != regression["sha256"]
+        or _regression_counts(report_path) != dict(tests=expected, failures=0, errors=0, skipped=0)
+    ):
+        raise SyncError("Owner-transition approval or regression does not match the versioned record.")
+    return True
+
+
 def _reference_ci_event(config, current_sha, token):
     workflow = config.get("reference_ci_workflow_file")
     if not workflow or not current_sha:
@@ -219,18 +250,28 @@ def derive_sprint_statuses(
     root, config, event, current_sha, live_statuses, allow_snapshot_only=False
 ):
     state, evidence_mode = _load_sync_state(root, config, allow_snapshot_only)
+    transition = _verify_owner_transition(root, config, state, allow_snapshot_only)
     proposals = []
     for sprint in config["sprints"]:
         sprint_id = sprint["sprint_id"]
         current = live_statuses[sprint_id]
         if sprint_id == "P6-S1":
-            proposed, reason = _s1_status(sprint, state, config, event, current_sha, current)
+            if transition:
+                proposed = current
+                reason = "Owner approved closure. The Project status is maintained by manual action."
+            else:
+                proposed, reason = _s1_status(sprint, state, config, event, current_sha, current)
         elif sprint_id == "P6-S2":
             state_s2 = state.get("p6_s2", {})
             if state_s2.get("predecessor") != "P6-S1":
                 raise SyncError("P6-S2 predecessor approval record is missing or mismatched.")
             if current == "Done":
                 proposed, reason = "Done", "Preserving the manually recorded Done status."
+            elif transition:
+                if live_statuses["P6-S1"] == "Done":
+                    proposed, reason = "In Progress", "Owner approved closure and progression."
+                else:
+                    proposed, reason = "Blocked", "Waiting for the manual P6-S1 Project closure."
             elif (
                 state["p6_s1"].get(sprint["progression_field"]) is True
                 and state["p6_s1"].get("next_sprint") != "BLOCKED"
@@ -256,6 +297,7 @@ def derive_sprint_statuses(
                 "current": current,
                 "proposed": proposed,
                 "reason": reason,
+                "closure_approved": transition and sprint_id == "P6-S1",
             }
         )
     return proposals
@@ -339,17 +381,18 @@ def read_live_project(config, token):
     return project, validate_live_project(config, project, fields, {"items": items})
 
 
-def validate_live_issues(config, token=None):
+def validate_live_issues(config, token=None, approved_closed_sprints=()):
     for sprint in config["sprints"]:
         issue = _gh_json(
             "api",
             f"repos/{config['repository']}/issues/{sprint['issue_number']}",
             token=token,
         )
+        allowed_states = {"open", "closed"} if sprint["sprint_id"] in approved_closed_sprints else {"open"}
         if (
             issue.get("number") != sprint["issue_number"]
             or issue.get("title") != sprint["title"]
-            or issue.get("state") != "open"
+            or issue.get("state") not in allowed_states
             or issue.get("html_url") != f"https://github.com/{config['repository']}/issues/{sprint['issue_number']}"
         ):
             raise SyncError(f"Linked issue mapping or state mismatch for {sprint['sprint_id']}.")
@@ -410,7 +453,6 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
     current_sha = environ.get("GITHUB_SHA", "")
     event = _reference_ci_event(config, current_sha, environ.get("GITHUB_TOKEN"))
     project, live_statuses = read_live_project(config, project_token)
-    validate_live_issues(config, token=environ.get("GITHUB_TOKEN"))
     proposals = derive_sprint_statuses(
         root,
         config,
@@ -419,6 +461,10 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
         live_statuses,
         allow_snapshot_only=environ.get("PROJECT_SYNC_ALLOW_SNAPSHOT_ONLY", "").lower() == "true",
     )
+    approved_closed_sprints = {
+        row["sprint_id"] for row in proposals if row["closure_approved"] and row["current"] == "Done"
+    }
+    validate_live_issues(config, token=environ.get("GITHUB_TOKEN"), approved_closed_sprints=approved_closed_sprints)
     mode = "write enabled" if write_enabled else "read-only preview"
     _write_summary(_summary(proposals, project["url"], mode))
 

@@ -10,6 +10,7 @@ from scripts.project_sync.reconcile import (
     _reference_ci_event,
     changes_to_apply,
     derive_sprint_statuses,
+    validate_live_issues,
     validate_live_project,
 )
 
@@ -52,6 +53,8 @@ def write_fixture_state(root, approval, report):
 class ProjectSyncTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        self.transition_config = self.config.copy()
+        self.config.pop("owner_transition_path", None)
         self.event = {}
         self.current_sha = "current-main-sha"
         self.live_statuses = {"P6-S1": "Awaiting Validation", "P6-S2": "Blocked"}
@@ -148,6 +151,39 @@ class ProjectSyncTests(unittest.TestCase):
 
     def test_matching_board_status_is_a_no_op(self):
         self.assertEqual(changes_to_apply([{"current": "Blocked", "proposed": "Blocked"}]), [])
+
+    def test_approved_transition_preserves_manual_closure_and_opens_s2(self):
+        statuses = {"P6-S1": "Done", "P6-S2": "Blocked"}
+        proposals = derive_sprint_statuses(ROOT, self.transition_config, {}, self.current_sha, statuses)
+        self.assertTrue(proposals[0]["closure_approved"])
+        self.assertEqual(proposals[0]["proposed"], "Done")
+        self.assertEqual([row["sprint_id"] for row in changes_to_apply(proposals)], ["P6-S2"])
+        self.assertEqual(proposals[1]["proposed"], "In Progress")
+
+    def test_approved_transition_still_leaves_project_closure_manual(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_path = root / self.config["state_path"]
+            state_path.parent.mkdir(parents=True, exist_ok=True)
+            state_path.write_bytes((ROOT / self.config["state_path"]).read_bytes())
+            proposals = derive_sprint_statuses(
+                root, self.transition_config, {}, self.current_sha,
+                {"P6-S1": "Testing", "P6-S2": "Blocked"}, allow_snapshot_only=True,
+            )
+        self.assertEqual(changes_to_apply(proposals), [])
+
+    def test_live_issue_closure_requires_matching_approval_scope(self):
+        issues = [
+            {"number": sprint["issue_number"], "title": sprint["title"],
+             "state": "closed" if sprint["sprint_id"] == "P6-S1" else "open",
+             "html_url": f"https://github.com/itsghali/MAINTiDOC/issues/{sprint['issue_number']}"}
+            for sprint in self.config["sprints"]
+        ]
+        with patch("scripts.project_sync.reconcile._gh_json", side_effect=issues):
+            with self.assertRaisesRegex(SyncError, "state mismatch"):
+                validate_live_issues(self.config)
+        with patch("scripts.project_sync.reconcile._gh_json", side_effect=issues):
+            validate_live_issues(self.config, approved_closed_sprints={"P6-S1"})
 
     def test_missing_project_item_mapping_fails_closed(self):
         project = {

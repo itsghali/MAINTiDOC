@@ -1,5 +1,13 @@
 {
   "last_local_change": "CHG-0209",
+  "owner_transition": {
+    "change": "CHG-0214",
+    "approval_sha256": "401760baf96e85f07cf56eab1f45f49749a679d6995bef5be0384906b2ae9f54",
+    "closed_sprint": "P6-S1",
+    "opened_sprint": "P6-S2",
+    "regression_path": "data/phase6/s1/regression-reference-20261127-142159.xml",
+    "regression_sha256": "caeab9db8f6ceae61eae0ea5c7c5d1de81878b69e3828ee8040d40749b75ac83"
+  },
   "p6_s1": {
     "approval_change": "CHG-0208",
     "approval_sha256": "cc8c1e6513b9cf7dcb64b87ce552834de5a6232c2eedebba1da08a17bc5aa2ba",

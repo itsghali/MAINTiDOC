@@ -5,6 +5,7 @@
   "project_id": "PVT_kwHOCDUQ8M4BtYu_",
   "status_field_id": "PVTSSF_lAHOCDUQ8M4BtYu_zhridQc",
   "state_path": "scripts/project_sync/state.json",
+  "owner_transition_path": "data/phase6/s1/closure-approval.json",
   "status_options": {
     "Backlog": "6e9a439b",
     "In Progress": "47fc9ee4",
