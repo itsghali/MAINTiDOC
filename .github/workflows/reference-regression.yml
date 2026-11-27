@@ -1,0 +1,42 @@
+name: MAINTiDOC Reference Regression
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  reference-regression:
+    runs-on: windows-2025
+    timeout-minutes: 20
+    env:
+      PYTHONPATH: src
+    steps:
+      - uses: actions/checkout@c6903cd8c0fde910a37f88322edcfb5dd907a8
+        with:
+          persist-credentials: false
+      - uses: actions/setup-python@e797f83bcb11b83ae66e0230d6156d7c80228e7c
+        with:
+          python-version: '3.11'
+      - name: Install reference test dependencies
+        run: python -m pip install -r scripts/phase6/reference-regression-requirements.txt
+      - name: Run the Phase 6 reference suite
+        shell: pwsh
+        run: |
+          $suite = Get-Content scripts/phase6/reference-regression-tests.txt
+          $report = Join-Path $env:RUNNER_TEMP 'maintidoc-reference-regression.xml'
+          python -B -X utf8 -m pytest @suite -q -p no:cacheprovider --junitxml $report
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+
+          [xml]$results = Get-Content $report -Raw
+          $summary = $results.testsuites.testsuite
+          $mapping = Get-Content scripts/project_sync/mapping.json -Raw | ConvertFrom-Json
+          $expected = ($mapping.sprints | Where-Object sprint_id -eq 'P6-S1').expected_regression_tests
+          if ([int]$summary.tests -ne $expected -or $summary.failures -ne '0' -or
+              $summary.errors -ne '0' -or $summary.skipped -ne '0') {
+            throw "Expected $expected tests with zero failures, errors and skips."
+          }
+          "Reference regression: $expected passed, 0 failures, 0 errors, 0 skipped." >> $env:GITHUB_STEP_SUMMARY

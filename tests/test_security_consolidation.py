@@ -81,19 +81,37 @@ def test_redirect_and_environment_proxy_never_reach_sentinel(local_profile,monke
 
 def test_ollama_launch_has_no_parent_credentials(tmp_path,monkeypatch):
     import assistant_service as base
-    monkeypatch.setattr(base,'ROOT',tmp_path)
-    fake=tmp_path/'Programs/Ollama/ollama.exe';fake.parent.mkdir(parents=True);fake.touch()
-    monkeypatch.setenv('LOCALAPPDATA',str(tmp_path));monkeypatch.setenv('MAINTIDOC_OIDC_CLIENT_SECRET','CANARY_SECRET_ENV')
-    monkeypatch.setenv('POSTGRES_PASSWORD','CANARY_SECRET_ENV');monkeypatch.setenv('CUSTOM_SECRET','CANARY_SECRET_ENV')
-    attempts=[];launch=[]
-    def api(host,path,*a,**kw):
+    models_path = 'D:/models/vlm_ollama'
+    fixture_models = tmp_path / 'models'
+    fixture_models.mkdir()
+    # Exercise the startup branch without depending on the workstation's drive.
+    monkeypatch.setattr(base, 'Path', lambda value: fixture_models if value == models_path else Path(value))
+    monkeypatch.setattr(base, 'ROOT', tmp_path)
+    executable = tmp_path / 'Programs/Ollama/ollama.exe'
+    executable.parent.mkdir(parents=True)
+    executable.touch()
+    monkeypatch.setenv('LOCALAPPDATA', str(tmp_path))
+    secret_keys = ('MAINTIDOC_OIDC_CLIENT_SECRET', 'POSTGRES_PASSWORD', 'CUSTOM_SECRET')
+    for key in secret_keys:
+        monkeypatch.setenv(key, 'CANARY_SECRET_ENV')
+    attempts = []
+    launch = []
+
+    def api(host, path, *args, **kwargs):
         attempts.append(path)
-        if len(attempts)==1:raise IngestionError('MODEL_UNAVAILABLE')
-        return {'models':[{'name':base.MODEL}]} if path=='/api/tags' else {'version':'controlled'}
-    monkeypatch.setattr(base,'api',api);monkeypatch.setattr(base.subprocess,'Popen',lambda *a,**kw:launch.append(kw))
+        if len(attempts) == 1:
+            raise IngestionError('MODEL_UNAVAILABLE')
+        return {'models': [{'name': base.MODEL}]} if path == '/api/tags' else {'version': 'controlled'}
+
+    monkeypatch.setattr(base, 'api', api)
+    monkeypatch.setattr(base.subprocess, 'Popen', lambda *args, **kwargs: launch.append(kwargs))
     base.ensure_ollama()
-    assert len(launch)==1 and 'CANARY_SECRET_ENV' not in repr(launch[0]['env'])
-    assert launch[0]['env']['OLLAMA_NO_CLOUD']=='1' and launch[0]['env']['OLLAMA_MODELS'].startswith('D:/models')
+    assert len(launch) == 1
+    environment = launch[0]['env']
+    assert all(key not in environment for key in secret_keys)
+    assert 'CANARY_SECRET_ENV' not in environment.values()
+    assert environment['OLLAMA_NO_CLOUD'] == '1'
+    assert environment['OLLAMA_MODELS'] == models_path
 
 @pytest.fixture
 def gov(tmp_path):return Governance(tmp_path/'governed',Fernet.generate_key().decode(),Policy(requests=2))
