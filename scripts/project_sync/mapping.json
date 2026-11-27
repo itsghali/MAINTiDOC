@@ -13,7 +13,8 @@
     "Done": "98236657",
     "Blocked": "d6d8a654"
   },
-  "required_ci_workflows": [],
+  "required_ci_workflows": ["MAINTiDOC Reference Regression"],
+  "reference_ci_workflow_file": "reference-regression.yml",
   "sprints": [
     {
       "sprint_id": "P6-S1",

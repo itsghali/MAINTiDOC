@@ -3,9 +3,11 @@ import json
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from scripts.project_sync.reconcile import (
     SyncError,
+    _reference_ci_event,
     changes_to_apply,
     derive_sprint_statuses,
     validate_live_project,
@@ -99,6 +101,31 @@ class ProjectSyncTests(unittest.TestCase):
         )
         self.assertEqual(proposals[0]["proposed"], "Testing")
         self.assertIn("actions/runs/11", proposals[0]["reason"])
+
+    def test_reference_ci_supersedes_historical_failure_for_same_revision(self):
+        run = {
+            "name": "MAINTiDOC Reference Regression",
+            "head_branch": "main",
+            "head_sha": self.current_sha,
+            "event": "push",
+            "head_repository": {"full_name": "itsghali/MAINTiDOC"},
+            "conclusion": "success",
+            "html_url": "https://github.com/itsghali/MAINTiDOC/actions/runs/14",
+        }
+        with patch("scripts.project_sync.reconcile._gh_json", return_value={"workflow_runs": [run]}) as gh:
+            event = _reference_ci_event(self.config, self.current_sha, "repo-read-token")
+        gh.assert_called_once_with(
+            "api",
+            "repos/itsghali/MAINTiDOC/actions/workflows/reference-regression.yml/runs"
+            f"?head_sha={self.current_sha}&branch=main&status=completed&per_page=1",
+            token="repo-read-token",
+        )
+        proposals = derive_sprint_statuses(
+            ROOT, self.config, event, self.current_sha, self.live_statuses
+        )
+        self.assertEqual(proposals[0]["proposed"], "Awaiting Validation")
+        self.assertIn(run["html_url"], proposals[0]["reason"])
+        self.assertEqual(proposals[1]["proposed"], "Blocked")
 
     def test_unapproved_progression_keeps_p6_s2_blocked(self):
         self.config["required_ci_workflows"] = ["MAINTiDOC Regression"]

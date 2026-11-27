@@ -157,6 +157,18 @@ def _workflow_run_state(event, required_workflows, default_branch, current_sha):
     return True, "Required CI succeeded on the current default-branch revision.", url
 
 
+def _reference_ci_event(config, current_sha, token):
+    workflow = config.get("reference_ci_workflow_file")
+    if not workflow or not current_sha:
+        return {}
+    endpoint = (
+        f"repos/{config['repository']}/actions/workflows/{workflow}/runs"
+        f"?head_sha={current_sha}&branch={config['default_branch']}&status=completed&per_page=1"
+    )
+    runs = _gh_json("api", endpoint, token=token).get("workflow_runs", [])
+    return {"name": "workflow_run", "workflow_run": runs[0]} if runs else {}
+
+
 def _s1_status(sprint, state, config, event, current_sha, current_status):
     approval = state["p6_s1"]
     if (
@@ -183,6 +195,9 @@ def _s1_status(sprint, state, config, event, current_sha, current_status):
         ci_detail = f" {ci_reason}{run_detail}" if not ci_ok else ""
         return "Testing", "The recorded P6-S1 owner review is missing or not approved." + ci_detail
 
+    if ci_ok and config.get("reference_ci_workflow_file"):
+        return "Awaiting Validation", ci_reason + run_detail
+
     counts = approval["regression"]
     expected = sprint["expected_regression_tests"]
     if counts["tests"] != expected or any(
@@ -197,7 +212,7 @@ def _s1_status(sprint, state, config, event, current_sha, current_status):
         return "Testing", detail + (f" {ci_reason}" if not ci_ok else "") + run_detail
     if not ci_ok:
         return "Testing", ci_reason + run_detail
-    return "Awaiting Validation", ci_reason
+    return "Awaiting Validation", ci_reason + run_detail
 
 
 def derive_sprint_statuses(
@@ -392,11 +407,10 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
     if environ.get("GITHUB_ACTIONS") == "true" and not project_token:
         raise SyncError("MaintiDocSync is not configured as the GH_TOKEN secret.")
 
-    event_path = environ.get("GITHUB_EVENT_PATH")
-    event = _read_json(Path(event_path)) if event_path else {}
+    current_sha = environ.get("GITHUB_SHA", "")
+    event = _reference_ci_event(config, current_sha, environ.get("GITHUB_TOKEN"))
     project, live_statuses = read_live_project(config, project_token)
     validate_live_issues(config, token=environ.get("GITHUB_TOKEN"))
-    current_sha = environ.get("GITHUB_SHA", "")
     proposals = derive_sprint_statuses(
         root,
         config,

@@ -14,9 +14,14 @@ on:
   pull_request_target:
     branches: [main]
     types: [opened, reopened, synchronize, ready_for_review, review_requested, closed, edited]
+  workflow_run:
+    workflows: [MAINTiDOC Reference Regression]
+    branches: [main]
+    types: [completed]
   workflow_dispatch:
 
 permissions:
+  actions: read
   contents: read
   issues: read
 
@@ -31,9 +36,9 @@ jobs:
     timeout-minutes: 5
     steps:
       - name: Check out trusted default-branch code
-        uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        uses: actions/checkout@08c6903cd8c0fde910a37f88322edcfb5dd907a8
         with:
-          ref: main
+          ref: ${{ github.sha }}
           persist-credentials: false
 
       - name: Preview or reconcile the verified Phase 6 mapping
