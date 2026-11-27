@@ -334,15 +334,24 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
     if environ.get("PROJECT_SYNC_ENABLED", "").lower() != "true":
         _write_summary("MAINTiDOC Project sync is disabled; no Project data was read or written.\n")
         return
-    if environ.get("GITHUB_ACTIONS") == "true" and not environ.get("GH_TOKEN"):
-        raise SyncError("MaintiDocSync is not configured as the GH_TOKEN secret.")
-
     config = _read_json(config_path)
+    project_token = environ.get("GH_TOKEN")
+    project_owner = config["repository"].split("/", 1)[0]
+    if environ.get("GITHUB_ACTIONS") == "true":
+        if not project_token:
+            raise SyncError("MaintiDocSync is not configured as the GH_TOKEN secret.")
+        identity = _gh_json("api", "user", token=project_token)
+        if identity.get("login", "").casefold() != project_owner.casefold():
+            raise SyncError("MaintiDocSync must authenticate as the owner of the personal Project.")
+        project_owner = "@me"
+
     event_path = environ.get("GITHUB_EVENT_PATH")
     event = _read_json(Path(event_path)) if event_path else {}
-    project = _gh_json("project", "view", str(config["project_number"]), "--owner", "itsghali", "--format", "json")
-    fields = _gh_json("project", "field-list", str(config["project_number"]), "--owner", "itsghali", "--format", "json")
-    items = _gh_json("project", "item-list", str(config["project_number"]), "--owner", "itsghali", "--limit", "100", "--format", "json")
+    project_number = str(config["project_number"])
+    project_args = (project_number, "--owner", project_owner, "--format", "json")
+    project = _gh_json("project", "view", *project_args, token=project_token)
+    fields = _gh_json("project", "field-list", *project_args, token=project_token)
+    items = _gh_json("project", "item-list", *project_args, "--limit", "100", token=project_token)
     live_statuses = validate_live_project(config, project, fields, items)
     validate_live_issues(config, token=environ.get("GITHUB_TOKEN"))
     current_sha = environ.get("GITHUB_SHA", "")
@@ -374,6 +383,7 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
             config["status_field_id"],
             "--single-select-option-id",
             option_id,
+            token=project_token,
         )
     if not changes:
         _write_summary("No-op: the live board already matches the local records.\n")
@@ -382,13 +392,10 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
     updated_items = _gh_json(
         "project",
         "item-list",
-        str(config["project_number"]),
-        "--owner",
-        "itsghali",
+        *project_args,
         "--limit",
         "100",
-        "--format",
-        "json",
+        token=project_token,
     )
     updated_statuses = validate_live_project(config, project, fields, updated_items)
     for proposal in changes:
