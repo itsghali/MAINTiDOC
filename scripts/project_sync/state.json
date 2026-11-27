@@ -1,0 +1,28 @@
+{
+  "last_local_change": "CHG-0209",
+  "p6_s1": {
+    "approval_change": "CHG-0208",
+    "approval_sha256": "cc8c1e6513b9cf7dcb64b87ce552834de5a6232c2eedebba1da08a17bc5aa2ba",
+    "human_acceptance": "APPROVED_WITH_RECORDED_LIMITATIONS",
+    "sprint_closure": "PENDING_REFERENCE_REGRESSION",
+    "progression_explicitly_authorized": false,
+    "next_sprint": "BLOCKED",
+    "review_change": "CHG-0207",
+    "review_sha256": "348049d714766c0556fe2236ae258020bda26f59ba4001791d60cbc64d909af8",
+    "regression_change": "CHG-0209",
+    "regression_path": "data/phase6/s1/regression-reference-20261127.xml",
+    "regression_sha256": "36cb1145dd7111e4f29479182d7234307b1e61bffdd5595ecc0d1d87bc165cbe",
+    "regression": {
+      "tests": 611,
+      "failures": 1,
+      "errors": 0,
+      "skipped": 0
+    }
+  },
+  "p6_s2": {
+    "predecessor": "P6-S1",
+    "status": "Blocked",
+    "progression_explicitly_authorized": false,
+    "blocker": "P6-S1 reference regression and sprint closure remain pending."
+  }
+}

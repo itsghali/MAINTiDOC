@@ -1,0 +1,222 @@
+import hashlib
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from scripts.project_sync.reconcile import (
+    SyncError,
+    changes_to_apply,
+    derive_sprint_statuses,
+    validate_live_project,
+)
+
+
+ROOT = Path(__file__).resolve().parents[1]
+CONFIG_PATH = ROOT / "scripts/project_sync/mapping.json"
+
+
+def write_fixture_state(root, approval, report):
+    review_path = root / "data/phase6/s1/review.json"
+    review_bytes = (ROOT / "data/phase6/s1/review.json").read_bytes()
+    review_path.parent.mkdir(parents=True, exist_ok=True)
+    review_path.write_bytes(review_bytes)
+    approval_path = root / "data/phase6/s1/human-approval.json"
+    approval_bytes = json.dumps(approval).encode("utf-8")
+    approval_path.write_bytes(approval_bytes)
+    report_path = root / "data/phase6/s1/regression-reference-20261127.xml"
+    report_path.write_bytes(report)
+
+    state = json.loads(
+        (ROOT / "scripts/project_sync/state.json").read_text(encoding="utf-8")
+    )
+    state["p6_s1"].update(
+        {
+            "approval_sha256": hashlib.sha256(approval_bytes).hexdigest(),
+            "human_acceptance": approval["human_acceptance"],
+            "sprint_closure": approval["sprint_closure"],
+            "progression_explicitly_authorized": approval["progression_explicitly_authorized"],
+            "next_sprint": approval["next_sprint"],
+            "review_sha256": hashlib.sha256(review_bytes).hexdigest(),
+            "regression_sha256": hashlib.sha256(report).hexdigest(),
+            "regression": {"tests": 611, "failures": 0, "errors": 0, "skipped": 0},
+        }
+    )
+    state_path = root / "scripts/project_sync/state.json"
+    state_path.parent.mkdir(parents=True, exist_ok=True)
+    state_path.write_text(json.dumps(state), encoding="utf-8")
+
+
+class ProjectSyncTests(unittest.TestCase):
+    def setUp(self):
+        self.config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        self.event = {}
+        self.current_sha = "current-main-sha"
+        self.live_statuses = {"P6-S1": "Awaiting Validation", "P6-S2": "Blocked"}
+
+    def test_failed_reference_regression_stays_testing(self):
+        proposals = derive_sprint_statuses(
+            ROOT, self.config, self.event, self.current_sha, self.live_statuses
+        )
+        self.assertEqual(proposals[0]["proposed"], "Testing")
+        self.assertIn("1 failures", proposals[0]["reason"])
+
+    def test_stale_successful_ci_cannot_advance_sprint(self):
+        event = {
+            "name": "workflow_run",
+            "workflow_run": {
+                "name": "MAINTiDOC Regression",
+                "head_branch": "main",
+                "head_sha": "older-main-sha",
+                "event": "push",
+                "head_repository": {"full_name": "itsghali/MAINTiDOC"},
+                "conclusion": "success",
+                "html_url": "https://github.com/itsghali/MAINTiDOC/actions/runs/10",
+            },
+        }
+        proposals = derive_sprint_statuses(
+            ROOT, self.config, event, self.current_sha, self.live_statuses
+        )
+        self.assertEqual(proposals[0]["proposed"], "Testing")
+        self.assertIn("stale", proposals[0]["reason"])
+
+    def test_required_ci_failure_reports_run_url_and_stays_testing(self):
+        config = dict(self.config, required_ci_workflows=["MAINTiDOC Regression"])
+        event = {
+            "name": "workflow_run",
+            "workflow_run": {
+                "name": "MAINTiDOC Regression",
+                "head_branch": "main",
+                "head_sha": self.current_sha,
+                "event": "push",
+                "head_repository": {"full_name": "itsghali/MAINTiDOC"},
+                "conclusion": "failure",
+                "html_url": "https://github.com/itsghali/MAINTiDOC/actions/runs/11",
+            },
+        }
+        proposals = derive_sprint_statuses(
+            ROOT, config, event, self.current_sha, self.live_statuses
+        )
+        self.assertEqual(proposals[0]["proposed"], "Testing")
+        self.assertIn("actions/runs/11", proposals[0]["reason"])
+
+    def test_unapproved_progression_keeps_p6_s2_blocked(self):
+        self.config["required_ci_workflows"] = ["MAINTiDOC Regression"]
+        self.event = {
+            "name": "workflow_run",
+            "workflow_run": {
+                "name": "MAINTiDOC Regression",
+                "head_branch": "main",
+                "head_sha": self.current_sha,
+                "event": "push",
+                "head_repository": {"full_name": "itsghali/MAINTiDOC"},
+                "conclusion": "success",
+                "html_url": "https://github.com/itsghali/MAINTiDOC/actions/runs/13",
+            },
+        }
+        proposals = derive_sprint_statuses(
+            ROOT, self.config, self.event, self.current_sha, self.live_statuses
+        )
+        self.assertEqual(proposals[1]["proposed"], "Blocked")
+
+    def test_matching_board_status_is_a_no_op(self):
+        self.assertEqual(changes_to_apply([{"current": "Blocked", "proposed": "Blocked"}]), [])
+
+    def test_missing_project_item_mapping_fails_closed(self):
+        project = {
+            "number": 5,
+            "id": self.config["project_id"],
+            "closed": False,
+            "owner": {"login": "itsghali"},
+        }
+        fields = {
+            "fields": [
+                {
+                    "id": self.config["status_field_id"],
+                    "name": "Status",
+                    "options": [
+                        {"name": name, "id": option_id}
+                        for name, option_id in self.config["status_options"].items()
+                    ],
+                }
+            ]
+        }
+        with self.assertRaisesRegex(SyncError, "Project item mapping is missing"):
+            validate_live_project(self.config, project, fields, {"items": []})
+
+    def test_actions_snapshot_mode_is_explicit_when_raw_evidence_is_unpublished(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_path = root / self.config["state_path"]
+            state_path.parent.mkdir(parents=True)
+            state_path.write_bytes(
+                (ROOT / self.config["state_path"]).read_bytes()
+            )
+            proposals = derive_sprint_statuses(
+                root,
+                self.config,
+                self.event,
+                self.current_sha,
+                self.live_statuses,
+                allow_snapshot_only=True,
+            )
+        self.assertEqual(proposals[0]["proposed"], "Testing")
+        self.assertIn("Versioned CHG-0209 snapshot", proposals[0]["reason"])
+
+    def test_owner_review_does_not_make_sprint_done_automatically(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            approval = json.loads(
+                (ROOT / "data/phase6/s1/human-approval.json").read_text(encoding="utf-8")
+            )
+            approval["sprint_closure"] = "PENDING_OWNER_VALIDATION"
+            report = b'<testsuite tests="611" failures="0" errors="0" skipped="0"/>'
+            write_fixture_state(root, approval, report)
+            config = json.loads(json.dumps(self.config))
+            config["required_ci_workflows"] = ["MAINTiDOC Regression"]
+            config["sprints"][0]["regression_sha256"] = hashlib.sha256(report).hexdigest()
+            event = {
+                "name": "workflow_run",
+                "workflow_run": {
+                    "name": "MAINTiDOC Regression",
+                    "head_branch": "main",
+                    "head_sha": self.current_sha,
+                    "event": "push",
+                    "head_repository": {"full_name": "itsghali/MAINTiDOC"},
+                    "conclusion": "success",
+                    "html_url": "https://github.com/itsghali/MAINTiDOC/actions/runs/12",
+                },
+            }
+            proposals = derive_sprint_statuses(
+                root, config, event, self.current_sha, self.live_statuses
+            )
+        self.assertEqual(proposals[0]["proposed"], "Awaiting Validation")
+        self.assertNotEqual(proposals[0]["proposed"], "Done")
+
+    def test_manually_recorded_done_status_is_preserved(self):
+        statuses = dict(self.live_statuses, **{"P6-S1": "Done"})
+        proposals = derive_sprint_statuses(
+            ROOT, self.config, self.event, self.current_sha, statuses
+        )
+        self.assertEqual(proposals[0]["proposed"], "Done")
+        self.assertEqual(changes_to_apply(proposals), [])
+
+    def test_missing_owner_acceptance_cannot_advance_to_validation(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            approval = json.loads(
+                (ROOT / "data/phase6/s1/human-approval.json").read_text(encoding="utf-8")
+            )
+            approval["human_acceptance"] = "PENDING"
+            report = b'<testsuite tests="611" failures="0" errors="0" skipped="0"/>'
+            write_fixture_state(root, approval, report)
+            config = json.loads(json.dumps(self.config))
+            config["sprints"][0]["regression_sha256"] = hashlib.sha256(report).hexdigest()
+            proposals = derive_sprint_statuses(
+                root, config, self.event, self.current_sha, self.live_statuses
+            )
+        self.assertEqual(proposals[0]["proposed"], "Testing")
+
+
+if __name__ == "__main__":
+    unittest.main()

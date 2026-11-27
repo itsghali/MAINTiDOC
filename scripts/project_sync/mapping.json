@@ -1,0 +1,39 @@
+{
+  "repository": "itsghali/MAINTiDOC",
+  "default_branch": "main",
+  "project_number": 5,
+  "project_id": "PVT_kwHOCDUQ8M4BtYu_",
+  "status_field_id": "PVTSSF_lAHOCDUQ8M4BtYu_zhridQc",
+  "state_path": "scripts/project_sync/state.json",
+  "status_options": {
+    "Backlog": "6e9a439b",
+    "In Progress": "47fc9ee4",
+    "Testing": "559aa264",
+    "Awaiting Validation": "0dec3e2e",
+    "Done": "98236657",
+    "Blocked": "d6d8a654"
+  },
+  "required_ci_workflows": [],
+  "sprints": [
+    {
+      "sprint_id": "P6-S1",
+      "issue_number": 2,
+      "project_item_id": "PVTI_lAHOCDUQ8M4BtYu_zhMO-gw",
+      "title": "P6-S1 — Data feasibility and evaluation protocol",
+      "approval_path": "data/phase6/s1/human-approval.json",
+      "review_path": "data/phase6/s1/review.json",
+      "regression_sha256": "36cb1145dd7111e4f29479182d7234307b1e61bffdd5595ecc0d1d87bc165cbe",
+      "regression_path": "data/phase6/s1/regression-reference-20261127.xml",
+      "expected_regression_tests": 611
+    },
+    {
+      "sprint_id": "P6-S2",
+      "issue_number": 3,
+      "project_item_id": "PVTI_lAHOCDUQ8M4BtYu_zhMO-7w",
+      "title": "P6-S2 — Datasets and baselines",
+      "approval_path": "data/phase6/s1/human-approval.json",
+      "predecessor": "P6-S1",
+      "progression_field": "progression_explicitly_authorized"
+    }
+  ]
+}
