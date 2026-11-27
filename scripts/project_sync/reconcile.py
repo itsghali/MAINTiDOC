@@ -12,6 +12,31 @@ import xml.etree.ElementTree as ET
 ROOT = Path(__file__).resolve().parents[2]
 CONFIG_PATH = Path(__file__).with_name("mapping.json")
 ACTIVE_STATUSES = {"In Progress", "Testing", "Awaiting Validation", "Blocked"}
+PROJECT_QUERY = """
+query($project: ID!, $items: [ID!]!) {
+  project: node(id: $project) {
+    ... on ProjectV2 {
+      id number closed url
+      owner { ... on User { login } }
+      statusField: field(name: "Status") {
+        ... on ProjectV2SingleSelectField { id name options { id name } }
+      }
+    }
+  }
+  items: nodes(ids: $items) {
+    ... on ProjectV2Item {
+      id
+      project { id }
+      status: fieldValueByName(name: "Status") {
+        ... on ProjectV2ItemFieldSingleSelectValue { name }
+      }
+      content {
+        ... on Issue { number title repository { nameWithOwner } }
+      }
+    }
+  }
+}
+"""
 
 
 class SyncError(RuntimeError):
@@ -266,23 +291,51 @@ def validate_live_project(config, project, fields, items):
     return resolved
 
 
+def read_live_project(config, token):
+    item_args = [
+        arg
+        for sprint in config["sprints"]
+        for arg in ("-f", f"items[]={sprint['project_item_id']}")
+    ]
+    result = _gh_json(
+        "api", "graphql", "-f", f"query={PROJECT_QUERY}",
+        "-f", f"project={config['project_id']}", *item_args, token=token,
+    )
+    data = result.get("data") or {}
+    project = data.get("project") or {}
+    if not project.get("id"):
+        raise SyncError("The Project token cannot read the mapped Project.")
+    items = []
+    for item in data.get("items") or []:
+        if not item or (item.get("project") or {}).get("id") != config["project_id"]:
+            raise SyncError("A mapped item is unavailable or belongs to another Project.")
+        content = item.get("content") or {}
+        items.append({
+            "id": item.get("id"),
+            "title": content.get("title"),
+            "status": (item.get("status") or {}).get("name"),
+            "content": {
+                "number": content.get("number"),
+                "title": content.get("title"),
+                "repository": (content.get("repository") or {}).get("nameWithOwner"),
+            },
+        })
+    fields = {"fields": [project.get("statusField") or {}]}
+    return project, validate_live_project(config, project, fields, {"items": items})
+
+
 def validate_live_issues(config, token=None):
     for sprint in config["sprints"]:
         issue = _gh_json(
-            "issue",
-            "view",
-            str(sprint["issue_number"]),
-            "--repo",
-            config["repository"],
-            "--json",
-            "number,title,state,url",
+            "api",
+            f"repos/{config['repository']}/issues/{sprint['issue_number']}",
             token=token,
         )
         if (
             issue.get("number") != sprint["issue_number"]
             or issue.get("title") != sprint["title"]
-            or issue.get("state") != "OPEN"
-            or issue.get("url") != f"https://github.com/{config['repository']}/issues/{sprint['issue_number']}"
+            or issue.get("state") != "open"
+            or issue.get("html_url") != f"https://github.com/{config['repository']}/issues/{sprint['issue_number']}"
         ):
             raise SyncError(f"Linked issue mapping or state mismatch for {sprint['sprint_id']}.")
 
@@ -336,23 +389,12 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
         return
     config = _read_json(config_path)
     project_token = environ.get("GH_TOKEN")
-    project_owner = config["repository"].split("/", 1)[0]
-    if environ.get("GITHUB_ACTIONS") == "true":
-        if not project_token:
-            raise SyncError("MaintiDocSync is not configured as the GH_TOKEN secret.")
-        identity = _gh_json("api", "user", token=project_token)
-        if identity.get("login", "").casefold() != project_owner.casefold():
-            raise SyncError("MaintiDocSync must authenticate as the owner of the personal Project.")
-        project_owner = "@me"
+    if environ.get("GITHUB_ACTIONS") == "true" and not project_token:
+        raise SyncError("MaintiDocSync is not configured as the GH_TOKEN secret.")
 
     event_path = environ.get("GITHUB_EVENT_PATH")
     event = _read_json(Path(event_path)) if event_path else {}
-    project_number = str(config["project_number"])
-    project_args = (project_number, "--owner", project_owner, "--format", "json")
-    project = _gh_json("project", "view", *project_args, token=project_token)
-    fields = _gh_json("project", "field-list", *project_args, token=project_token)
-    items = _gh_json("project", "item-list", *project_args, "--limit", "100", token=project_token)
-    live_statuses = validate_live_project(config, project, fields, items)
+    project, live_statuses = read_live_project(config, project_token)
     validate_live_issues(config, token=environ.get("GITHUB_TOKEN"))
     current_sha = environ.get("GITHUB_SHA", "")
     proposals = derive_sprint_statuses(
@@ -389,15 +431,7 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
         _write_summary("No-op: the live board already matches the local records.\n")
         return
 
-    updated_items = _gh_json(
-        "project",
-        "item-list",
-        *project_args,
-        "--limit",
-        "100",
-        token=project_token,
-    )
-    updated_statuses = validate_live_project(config, project, fields, updated_items)
+    _, updated_statuses = read_live_project(config, project_token)
     for proposal in changes:
         if updated_statuses[proposal["sprint_id"]] != proposal["proposed"]:
             raise SyncError(f"GitHub did not persist the requested status for {proposal['sprint_id']}.")
