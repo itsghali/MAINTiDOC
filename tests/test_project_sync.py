@@ -53,6 +53,8 @@ def write_fixture_state(root, approval, report):
 class ProjectSyncTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))
+        self.closure_config = self.config.copy()
+        self.config.pop("p6_s2_closure_path", None)
         self.transition_config = self.config.copy()
         self.config.pop("owner_transition_path", None)
         self.event = {}
@@ -171,6 +173,42 @@ class ProjectSyncTests(unittest.TestCase):
                 {"P6-S1": "Testing", "P6-S2": "Blocked"}, allow_snapshot_only=True,
             )
         self.assertEqual(changes_to_apply(proposals), [])
+
+    def test_s2_closure_proposes_manual_done_even_if_board_is_stale(self):
+        proposals = derive_sprint_statuses(
+            ROOT, self.closure_config, {}, self.current_sha, self.live_statuses
+        )
+        self.assertEqual([row["proposed"] for row in proposals], ["Done", "Done"])
+        self.assertTrue(all(row["closure_approved"] for row in proposals))
+        self.assertEqual(changes_to_apply(proposals), [])
+
+    def test_hosted_snapshot_accepts_s2_closure_without_raw_evidence(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            state_path = root / self.closure_config["state_path"]
+            state_path.parent.mkdir(parents=True)
+            state_path.write_bytes((ROOT / self.closure_config["state_path"]).read_bytes())
+            proposals = derive_sprint_statuses(
+                root, self.closure_config, {}, self.current_sha, self.live_statuses,
+                allow_snapshot_only=True,
+            )
+            self.assertEqual(proposals[1]["proposed"], "Done")
+            self.assertTrue(proposals[1]["closure_approved"])
+            approval_path = root / self.closure_config["p6_s2_closure_path"]
+            approval_path.parent.mkdir(parents=True)
+            approval_path.write_bytes((ROOT / self.closure_config["p6_s2_closure_path"]).read_bytes())
+            with self.assertRaisesRegex(SyncError, "P6-S2 closure evidence is incomplete"):
+                derive_sprint_statuses(
+                    root, self.closure_config, {}, self.current_sha, self.live_statuses,
+                    allow_snapshot_only=True,
+                )
+
+    def test_mismatched_s2_approval_hash_is_rejected(self):
+        state = json.loads((ROOT / self.closure_config["state_path"]).read_text(encoding="utf-8"))
+        state["p6_s2"]["closure"]["approval_sha256"] = "0" * 64
+        with patch("scripts.project_sync.reconcile._load_sync_state", return_value=(state, "Local")):
+            with self.assertRaisesRegex(SyncError, "P6-S2 closure evidence differs"):
+                derive_sprint_statuses(ROOT, self.closure_config, {}, self.current_sha, self.live_statuses)
 
     def test_live_issue_closure_requires_matching_approval_scope(self):
         issues = [

@@ -1,5 +1,5 @@
 {
-  "last_local_change": "CHG-0209",
+  "last_local_change": "CHG-0230",
   "owner_transition": {
     "change": "CHG-0214",
     "approval_sha256": "401760baf96e85f07cf56eab1f45f49749a679d6995bef5be0384906b2ae9f54",
@@ -29,8 +29,13 @@
   },
   "p6_s2": {
     "predecessor": "P6-S1",
-    "status": "Blocked",
-    "progression_explicitly_authorized": false,
-    "blocker": "P6-S1 reference regression and sprint closure remain pending."
+    "closure": {
+      "change": "CHG-0230",
+      "approval_sha256": "974a3e2d9d9262ccdcf8d622b225b824316cfb3488dfded3fb79a820e328c936",
+      "evidence_sha256": {
+        "data/phase6/s2/dataset-v2/manifest.json": "bb87016fbd3e1905dd3e0a1bb7ef208e411f0b21ccda2a5ab9eaf0cbfa947bff",
+        "data/phase6/s2/dataset-v2-baseline-cuda-20261203T110848553134Z.json": "e79a946528905ad6122c31699128d87cd11df8a902a1412f2caea350148cb536"
+      }
+    }
   }
 }
