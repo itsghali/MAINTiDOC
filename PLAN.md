@@ -1,5 +1,10 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Le sprint P6-S4 déjà ouvert conserve son périmètre; après sa clôture, ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
+
 ## Appel vidéo temps réel obligatoire en Phase 7 — CHG-0201 — 2026-11-21
 
 **OWNER INSTRUCTION / MANDATORY.** Instruction propriétaire exacte : « non appel video is a must ». L'appel vidéo interactif en direct (`EXT-INT-010`) est intégré en cible obligatoire pour le produit final en Phase 7 (Web, Desktop, Mobile). L’agent analyse des images de la caméra dans le contexte du dialogue oral. WebRTC et les réglages d’analyse restent des pistes de conception précisées par CHG-0202. Cadrage technique mis à jour dans `scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md` et `docs/07_deployment_product/`. Phases 6 et 7 non ouvertes pour l'implémentation.
@@ -172,7 +177,7 @@ Les dossiers `docs/` ci-dessous sont privés, disponibles seulement dans le work
 | **2** | Améliorer la recherche | `02_retrieval/` | VALIDÉE / LIVRÉE CHG-0110 dans le périmètre testé ; S1–S4 validés ; réserves conservées ; plafond60s retiré localement |
 | **3** | Ajouter l’orchestration agentique | `03_agentic_orchestration/` | VALIDÉE / LIVRÉE CHG-0166 ; S1–S4 et compléments dans leurs portées documentées ; limites conservées |
 | **4** | Connecter MCP | `04_mcp/` | VALIDÉE / LIVRÉE CHG-0184, S1–S4 et compléments CHG-0181/0183 dans leurs portées publiées |
-| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 VALIDÉS CHG-0187/0192/0195/0198. Livraison Phase5 EN ATTENTE |
+| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 livrés CHG-0199 ; extension S5–S7 en Backlog, livraison étendue à accepter |
 | **6** | Évaluation et fine-tuning ciblé | `06_evaluation_finetuning/` | NON VALIDÉE ; preuves partielles possibles |
 | **7** | Déploiement et produit final | `07_deployment_product/` | NON VALIDÉE ; preuves partielles possibles |
 
@@ -272,6 +277,16 @@ Critères locaux proposés pour la revue :
 - Tests d’injection et de séparation des groupes exécutés.
 - Secrets et données personnelles protégés ; journaux minimaux.
 - Aucun pilotage physique ni intervention autonome.
+
+#### Extension Phase 5 — sprints supplémentaires (Backlog)
+
+| Sprint | Périmètre | Issue |
+|---|---|---|
+| P5-S5 | Vie privée, RGPD/loi 09-08/CNDP, droits, rétention, incidents, données média | [#28](https://github.com/itsghali/MAINTiDOC/issues/28) |
+| P5-S6 | STRIDE, OWASP Web/LLM/Agentic, scans et durcissement applicatif/infrastructure | [#29](https://github.com/itsghali/MAINTiDOC/issues/29) |
+| P5-S7 | Régression, preuves, risques résiduels, livraison étendue et garde Phase 7 | [#30](https://github.com/itsghali/MAINTiDOC/issues/30) |
+
+Séquence proposée pour préserver le sprint actif : clôture P6-S4 → ouverture autorisée P5-S5 → S6 → S7 → livraison étendue Phase 5 et requalification P6 ciblée → cadrage Phase 7. Aucun changement des modèles/datasets ou preuve historique.
 
 ### Phase 6 — Évaluation et fine-tuning ciblé
 

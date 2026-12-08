@@ -1,5 +1,10 @@
 # MAINTiDOC Architecture
 
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Le sprint P6-S4 déjà ouvert conserve son périmètre; après sa clôture, ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
+
 ## Clôture humaine P5-S4 — CHG-0198 — 2026-11-20
 
 **S1–S4 validés.** Accord propriétaire « j valide » pour la clôture S4 dans la portée CHG-0197. La régression compte 608 tests réussis et les preuves réunissent 19 contrôles web distincts. Le nominal a duré 307,844 s. Le p95 reste non qualifié. L'annulation est coopérative et 16 fichiers techniques subsistent après les coupures testées. L'accord est lié au dossier vérifié dans `data/phase5/s4/human-approval.json`.

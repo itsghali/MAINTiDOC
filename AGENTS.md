@@ -1,5 +1,10 @@
 # AGENTS.md — Global AI & Contributor Governance
 
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Le sprint P6-S4 déjà ouvert conserve son périmètre; après sa clôture, ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
+
 ## Discussion et accord avant l’implémentation de la Phase 7 — CHG-0203 — 2026-11-21
 
 **Instruction propriétaire / MANDATORY.** La Phase 7 commence par une discussion de cadrage avec le propriétaire. L’implémentation exige son accord explicite sur le périmètre convenu.
