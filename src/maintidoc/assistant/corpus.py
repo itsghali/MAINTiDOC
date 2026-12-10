@@ -145,103 +145,100 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         if entry is None:raise IngestionError('ACCESS_DENIED')
         photo=app.read_registered_image(entry)
         write_bytes(folder/'photo-input.img',photo);attachments=[('PHOTO_UTILISATEUR',photo)]
-    try:
-        with app.gpu_session(anchor):
-            if not for_listing:
-                app.ensure_ollama()
-                app.api(app.OLLAMA,'/api/generate',dict(model=app.MODEL,keep_alive=0))
-            model_manifest=None;versions=None
-            for s in sources:
-                index=s['index'];models=index.config.manifest()['models']
-                if models!=s['row']['manifest']['models']['models']:raise IngestionError('MODEL_UNAVAILABLE')
-                if model_manifest is not None and (models!=model_manifest or index.config.runtime_versions!=versions):
-                    raise IngestionError('MODEL_UNAVAILABLE')
-                model_manifest=models;versions=index.config.runtime_versions
-                index._assistant_model_stamp=digest(canonical(models).encode())
-            progress('Encodage de la question pour le corpus autorisé…')
-            encoded=app.worker(anchor,folder,'query',question=question,visual_query=visual_query,
-                               **({'photo_base64':base64.b64encode(photo).decode()} if photo and PRIVATE.get() else
-                                  {'photo':str(folder/'photo-input.img') if photo else None}))
-            candidates=[];owners={};retrievals=[]
-            for s in sources:
-                progress('Recherche dans les documents autorisés…')
-                index=s['index'];iid=s['job']['index_id']
-                found=search(index,app.SUBJECT,iid,question,encoded,lambda path,body:app.api(index.vectors.url,path,body))
-                if found['policy_revision']!=s['row']['policy_revision']:raise IngestionError('ACCESS_DENIED')
-                for record in found['candidates']:
-                    if str(record.id) in owners:raise IngestionError('CONSISTENCY_FAILED')
-                    owners[str(record.id)]=s;candidates.append(record)
-                retrievals.append((s,found))
-            write_text(folder/'corpus-retrieval.json',json.dumps([
-                dict(index_id=s['job']['index_id'],trace=f['trace']) for s,f in retrievals],indent=2),encoding='utf-8')
-            if not candidates:
-                result['evidence']=[];authorize(app,result)
-                return dict(evidence=[],execution=dict(query=encoded['execution'])),attachments
-            # Search across another source must not let a cached earlier source
-            # bypass a revocation before the shared model call.
+    with app.gpu_session(anchor):
+        if not for_listing:
+            app.ensure_ollama()
+            app.api(app.OLLAMA,'/api/generate',dict(model=app.MODEL,keep_alive=0))
+        model_manifest=None;versions=None
+        for s in sources:
+            index=s['index'];models=index.config.manifest()['models']
+            if models!=s['row']['manifest']['models']['models']:raise IngestionError('MODEL_UNAVAILABLE')
+            if model_manifest is not None and (models!=model_manifest or index.config.runtime_versions!=versions):
+                raise IngestionError('MODEL_UNAVAILABLE')
+            model_manifest=models;versions=index.config.runtime_versions
+            index._assistant_model_stamp=digest(canonical(models).encode())
+        progress('Encodage de la question pour le corpus autorisé…')
+        encoded=app.worker(anchor,folder,'query',question=question,visual_query=visual_query,
+                           **({'photo_base64':base64.b64encode(photo).decode()} if photo and PRIVATE.get() else
+                              {'photo':str(folder/'photo-input.img') if photo else None}))
+        candidates=[];owners={};retrievals=[]
+        for s in sources:
+            progress('Recherche dans les documents autorisés…')
+            index=s['index'];iid=s['job']['index_id']
+            found=search(index,app.SUBJECT,iid,question,encoded,lambda path,body:app.api(index.vectors.url,path,body))
+            if found['policy_revision']!=s['row']['policy_revision']:raise IngestionError('ACCESS_DENIED')
+            for record in found['candidates']:
+                if str(record.id) in owners:raise IngestionError('CONSISTENCY_FAILED')
+                owners[str(record.id)]=s;candidates.append(record)
+            retrievals.append((s,found))
+        write_text(folder/'corpus-retrieval.json',json.dumps([
+            dict(index_id=s['job']['index_id'],trace=f['trace']) for s,f in retrievals],indent=2),encoding='utf-8')
+        if not candidates:
+            result['evidence']=[];authorize(app,result)
+            return dict(evidence=[],execution=dict(query=encoded['execution'])),attachments
+        # Search across another source must not let a cached earlier source
+        # bypass a revocation before the shared model call.
+        authorize(app,result)
+        progress('Classement commun des passages de tous les documents…')
+        # Source description is deliberately separate from original quoted text.
+        texts=[]
+        for record in candidates:
+            p=owners[str(record.id)]['profile']
+            description='\n'.join(e['text'] for e in p['excerpts'])
+            texts.append(p['title']+'\n'+description+'\nPASSAGE ORIGINAL:\n'+record.payload['text'])
+        scores=app.worker(anchor,folder,'rerank',question=question,texts=texts)
+        ranked=rerank(candidates,scores['scores'])
+        write_text(folder/'global-ranking.json',json.dumps([dict(point_id=str(r.id),
+            source_sha256=owners[str(r.id)]['document']['sha256'],score=score) for r,score in ranked],indent=2),encoding='utf-8')
+        # Preserve original first-page text as descriptive assets, not invented summaries.
+        write_text(folder/'document-profiles.json',json.dumps([s['profile'] for s in sources],ensure_ascii=False,indent=2),encoding='utf-8')
+        if for_listing:
+            # The catalogue will build its own packet from authorized table rows.
             authorize(app,result)
-            progress('Classement commun des passages de tous les documents…')
-            # Source description is deliberately separate from original quoted text.
-            texts=[]
-            for record in candidates:
-                p=owners[str(record.id)]['profile']
-                description='\n'.join(e['text'] for e in p['excerpts'])
-                texts.append(p['title']+'\n'+description+'\nPASSAGE ORIGINAL:\n'+record.payload['text'])
-            scores=app.worker(anchor,folder,'rerank',question=question,texts=texts)
-            ranked=rerank(candidates,scores['scores'])
-            write_text(folder/'global-ranking.json',json.dumps([dict(point_id=str(r.id),
-                source_sha256=owners[str(r.id)]['document']['sha256'],score=score) for r,score in ranked],indent=2),encoding='utf-8')
-            # Preserve original first-page text as descriptive assets, not invented summaries.
-            write_text(folder/'document-profiles.json',json.dumps([s['profile'] for s in sources],ensure_ascii=False,indent=2),encoding='utf-8')
-            if for_listing:
-                # The catalogue will build its own packet from authorized table rows.
-                authorize(app,result)
-                return dict(evidence=[],context_selection=dict(candidate_count=len(candidates)),
-                            execution=dict(query=encoded['execution'],rerank=scores['execution'])),[]
-            chosen=choose_text(ranked,pages)
-            # Fetch aligned cause/solution columns for any selected anchor, under its own ACL.
-            expanded=[];seen=set()
-            for record,score in chosen:
-                s=owners[str(record.id)];expanded.append((record,score))
-                report=s['index'].ingestion.report(app.SUBJECT,s['job']['generation_id'])
-                ids=aligned_text_neighbors(record,report['elements'])
-                if ids:
-                    nearby=s['index'].read(app.SUBJECT,s['job']['index_id'],'text',ids)
-                    lookup={r.payload['element_id']:r for r in nearby}
-                    if set(lookup)!=set(ids):raise IngestionError('CONSISTENCY_FAILED')
-                    for eid in ids:
-                        neighbor=lookup[eid];owners[str(neighbor.id)]=s;expanded.append((neighbor,None))
-            chosen=[]
-            for record,score in expanded:
-                if str(record.id) not in seen and len(chosen)<5:
-                    chosen.append((record,score));seen.add(str(record.id))
-            evidence=[];limit=min(1200,max(1800,(context-2500-images*300)*2)//max(1,len(chosen)))
-            def pack(record,kind,score=None):
-                s=owners[str(record.id)];p=record.payload
-                text=p['text'][:limit] if kind=='text' else ''
-                return dict(evidence_id='S'+str(len(evidence)+1),kind=kind,element_id=p['element_id'],
-                    point_id=str(record.id),vector_sha256=p['vector_sha256'],page=p['page'],document_id=p['document_id'],
-                    version=p['version'],text=text,reranker_score=score,source_sha256=s['document']['sha256'],
-                    generation_id=s['job']['generation_id'],index_id=s['job']['index_id'],text_sha256=digest(text.encode('utf-8')))
-            for record,score in chosen:evidence.append(pack(record,'text',score))
-            # Visuals follow globally selected source/pages; never mix scalar modality scores.
-            seen_pages=set()
-            for record,_ in chosen:
-                if len(attachments)>=images:break
-                key=page_key(record)
-                if key in seen_pages:continue
-                seen_pages.add(key);s=owners[str(record.id)]
-                report=s['index'].ingestion.report(app.SUBJECT,s['job']['generation_id'])
-                page_ids=[e['element_id'] for e in report['elements'] if e['page']==key[3] and e['element_type']=='page']
-                visual=s['index'].read(app.SUBJECT,s['job']['index_id'],'visual',page_ids)
-                if visual:
-                    vr=visual[0];owners[str(vr.id)]=s
-                    item=pack(vr,'visual');evidence.append(item)
-                    attachments.append((item['evidence_id'],s['index'].source(app.SUBJECT,s['job']['index_id'],vr.payload['element_id'])))
-            result['evidence']=evidence
-            authorize(app,result)
-            return dict(evidence=evidence,context_selection=dict(policy='global_rerank_source_pages',
-                candidate_count=len(candidates),selected_pages=len({page_key(r) for r,_ in chosen})),
-                execution=dict(query=encoded['execution'],rerank=scores['execution'])),attachments
-    finally:
-        app.release_worker()
+            return dict(evidence=[],context_selection=dict(candidate_count=len(candidates)),
+                        execution=dict(query=encoded['execution'],rerank=scores['execution'])),[]
+        chosen=choose_text(ranked,pages)
+        # Fetch aligned cause/solution columns for any selected anchor, under its own ACL.
+        expanded=[];seen=set()
+        for record,score in chosen:
+            s=owners[str(record.id)];expanded.append((record,score))
+            report=s['index'].ingestion.report(app.SUBJECT,s['job']['generation_id'])
+            ids=aligned_text_neighbors(record,report['elements'])
+            if ids:
+                nearby=s['index'].read(app.SUBJECT,s['job']['index_id'],'text',ids)
+                lookup={r.payload['element_id']:r for r in nearby}
+                if set(lookup)!=set(ids):raise IngestionError('CONSISTENCY_FAILED')
+                for eid in ids:
+                    neighbor=lookup[eid];owners[str(neighbor.id)]=s;expanded.append((neighbor,None))
+        chosen=[]
+        for record,score in expanded:
+            if str(record.id) not in seen and len(chosen)<5:
+                chosen.append((record,score));seen.add(str(record.id))
+        evidence=[];limit=min(1200,max(1800,(context-2500-images*300)*2)//max(1,len(chosen)))
+        def pack(record,kind,score=None):
+            s=owners[str(record.id)];p=record.payload
+            text=p['text'][:limit] if kind=='text' else ''
+            return dict(evidence_id='S'+str(len(evidence)+1),kind=kind,element_id=p['element_id'],
+                point_id=str(record.id),vector_sha256=p['vector_sha256'],page=p['page'],document_id=p['document_id'],
+                version=p['version'],text=text,reranker_score=score,source_sha256=s['document']['sha256'],
+                generation_id=s['job']['generation_id'],index_id=s['job']['index_id'],text_sha256=digest(text.encode('utf-8')))
+        for record,score in chosen:evidence.append(pack(record,'text',score))
+        # Visuals follow globally selected source/pages; never mix scalar modality scores.
+        seen_pages=set()
+        for record,_ in chosen:
+            if len(attachments)>=images:break
+            key=page_key(record)
+            if key in seen_pages:continue
+            seen_pages.add(key);s=owners[str(record.id)]
+            report=s['index'].ingestion.report(app.SUBJECT,s['job']['generation_id'])
+            page_ids=[e['element_id'] for e in report['elements'] if e['page']==key[3] and e['element_type']=='page']
+            visual=s['index'].read(app.SUBJECT,s['job']['index_id'],'visual',page_ids)
+            if visual:
+                vr=visual[0];owners[str(vr.id)]=s
+                item=pack(vr,'visual');evidence.append(item)
+                attachments.append((item['evidence_id'],s['index'].source(app.SUBJECT,s['job']['index_id'],vr.payload['element_id'])))
+        result['evidence']=evidence
+        authorize(app,result)
+        return dict(evidence=evidence,context_selection=dict(policy='global_rerank_source_pages',
+            candidate_count=len(candidates),selected_pages=len({page_key(r) for r,_ in chosen})),
+            execution=dict(query=encoded['execution'],rerank=scores['execution'])),attachments

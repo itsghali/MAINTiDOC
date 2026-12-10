@@ -231,7 +231,7 @@ The reference architecture is defined by the PDF flow (*FROM PDF §3, P.2*):
 - **Owner instruction — 2026-11-02 / MANDATORY local organization:** Use the professor's seven phases as the single operational roadmap in `PLAN.md`: (1) vector storage including ingestion, (2) retrieval, (3) agentic orchestration, (4) MCP, (5) security/governance, (6) evaluation/reranker adaptation, (7) deployment/final product. “Current state” is the baseline, not an extra numbered phase.
 - `docs/` has seven phase folders plus transversal references and ADRs. Requirements, architecture, diagrams and tests support phases rather than creating additional numbered lifecycle gates.
 - The former 20-step / 25-sprint framework is historical, superseded as operating order by the owner's explicit alignment instruction. PDF section numbers and the indicative six-week schedule remain unchanged; the professor's image does not create new PDF requirements or mandatory technologies.
-- **Active phase:** Phases1–4 VALIDÉES/LIVRÉES dans leurs portées documentées (CHG-0090/0110/0166/0184). P5-S1–S4 VALIDÉS CHG-0187/0192/0195/0198. Livraison Phase5 EN ATTENTE ; Phase5 NON LIVRÉE. OWNER OVERRIDE CHG-0110 : plafond global60s retiré localement ; prescription PDF conservée sans conformité globale/p95/qualité inventée.
+- **Active phase:** Phases 1-5 VALIDÉES/LIVRÉES dans leurs portées documentées (CHG-0090/0110/0166/0184 et accord Phase 5 du 21 novembre). P6-S1 est clôturé par CHG-0214, P6-S2 par CHG-0230 et P6-S3 par CHG-0240. Le propriétaire retient le reranker original après la comparaison Searchline. P6-S4 est ouvert par CHG-0241 pour l'[évaluation système](scripts/phase6/S4_EVALUATION.md). La revue de sprint et la livraison de Phase 6 attendent leurs décisions distinctes. La CI hébergée reste limitée par l'absence des données de test locales. OWNER OVERRIDE CHG-0110 : plafond global60s retiré localement ; prescription PDF conservée sans conformité globale/p95/qualité inventée.
 - For each phase: required documents/decisions and human scope review before implementation; internal sprints, tests, demonstration, explicit human delivery review. Delivery approvals remain sequential 1→7; preparatory research in later phases does not approve them.
 - Security, documentary access, provenance and testing apply from the first increment. Phase 5 consolidates controls; it does not postpone them.
 - Immediate owner target: Thursday 2026-11-05, baseline + phase 1 demonstration. Completion must be evidenced, never assumed.
@@ -258,6 +258,41 @@ The reference architecture is defined by the PDF flow (*FROM PDF §3, P.2*):
 - Root documents must be useful without private notes. If `docs/` is absent in a fresh clone, do not claim it was read, recreate private notes automatically, or invent approval. Use available shared context and request the owner's relevant requirements or review context when necessary.
 - Private review gates still apply. The official PDF remains primary; local-only storage does not remove required project deliverables.
 - Keep a separate local backup of private notes; they are not backed up by GitHub.
+
+## GitHub Project Setup and Synchronization
+
+Maintain one dedicated GitHub Project for this repository. Link it to this repository and keep its items scoped to this repository. Reuse the shared automation across repositories, with a separate project ID and configuration for each repository.
+
+### Source of truth
+
+Read the active roadmap, sprint plans, project status, and decision records before preparing a sync. Use the repository’s documented phase and sprint IDs. Flag missing IDs, conflicting statuses, and unclear dependencies for owner review. Preserve deferred and unauthorized work as documented.
+
+### First setup
+
+1. Identify the GitHub repository and find its existing dedicated Project. If no match is found, include project creation in the proposal. If multiple Projects match, ask the owner to select one.
+2. Inspect existing views, fields, milestones, labels, issues, dependencies, and workflows. Prepare a proposal showing what will be created, updated, linked, or closed.
+3. Obtain explicit owner approval before creating a Project or applying the first bulk import.
+4. After approval, create or reuse one milestone per documented phase and one issue per documented sprint. Use checklists for sprint tasks. Include the objective, acceptance criteria, dependencies, and links to evidence appropriate for the repository’s visibility.
+5. Configure three views: Board grouped by Status, Table for the full inventory, and Roadmap using documented dates. Leave unscheduled items undated. Add phase and sprint filters and track technical verification separately from human acceptance.
+
+### Ongoing automation
+
+- Run a read-only reconciliation whenever an active roadmap or sprint record changes. Report the proposed GitHub changes. Apply them after owner approval or under an explicitly approved recurring sync policy.
+- Match issues by a stable sprint ID within this repository. Reuse existing issues, milestones, fields, and views. A repeat run with the same inputs should produce no changes.
+- Map technically verified work awaiting owner acceptance to **Awaiting Validation**. Use **Blocked** for explicitly blocked work and record the prerequisite. Use **Backlog** for work that has yet to be authorized.
+- Move a sprint to **Done** and close its issue only when explicit owner acceptance is recorded. Open the next sprint only when progression is explicitly authorized. Passing tests, merging a PR, or changing a Project field cannot grant acceptance or authorize progression.
+- Keep repository-scoped auto-add enabled where available. Disable workflows that close issues from a status change or mark a sprint Done when a PR merges.
+- Verify every applied change in GitHub. Report the Project link, created and updated items, closures, and any permission or tooling blockers. Keep private files, credentials, and sensitive evidence out of GitHub.
+
+### Verified MAINTiDOC pilot and activation
+
+- The verified read-only pilot is limited to P6-S1/#2 and P6-S2/#3 on [MAINTiDOC Project #5](https://github.com/users/itsghali/projects/5). Stable IDs and item IDs are pinned in `scripts/project_sync/mapping.json`. P6-S3/#4 and P6-S4/#5 are outside this workflow's scope.
+- CHG-0209 records the historical local result of 610/611. CHG-0212 records the current **Testing** status on #2 and **Blocked** on #3. The Project update was applied manually. The [automatic preview](https://github.com/itsghali/MAINTiDOC/actions/runs/46014595790) confirmed both statuses match.
+- `MAINTiDOC Reference Regression` runs the versioned 31-file reference suite and requires all 611 tests to pass. The sync checks the required workflow on the exact `main` revision before proposing **Awaiting Validation**. The [first run on the integrated revision](https://github.com/itsghali/MAINTiDOC/actions/runs/46013979411) failed because local manuals, catalogues and exports are unavailable on the public hosted runner.
+- CHG-0213 records the owner's successful local reference run and its verified XML hash. This result supplies local technical evidence for P6-S1 closure review. The hosted CI gate remains unsatisfied.
+- CHG-0214 records the owner's explicit P6-S1 closure and P6-S2 opening. The sync validates the transition projection and preserves the manual closure. The hosted run history remains separate from the owner's local regression and approval.
+- Raw Phase 6 evidence remains local and is not included in GitHub; `scripts/project_sync/state.json` is the minimized versioned status projection. Local previews verify its SHA-256 values against available source records; Actions reports explicitly when it must use the projection without raw artifacts.
+- The deployed workflow uses `MaintiDocSync`, `PROJECT_SYNC_ENABLED=true` and `PROJECT_SYNC_WRITE=false`. The owner must authorize the recurring write policy and provision a Project-write credential before setting `PROJECT_SYNC_WRITE=true`. The workflow never sets **Done** or closes issues.
 
 ---
 

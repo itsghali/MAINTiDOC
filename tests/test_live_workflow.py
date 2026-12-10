@@ -77,6 +77,36 @@ def test_history_unavailable_is_not_an_empty_history(runtime):
         ask_workflow(runtime,'Quelle tension ?',equipment_id='TEST-E1')
 
 
+def test_worker_diagnostic_survives_graph_error_as_operator_metadata(runtime, monkeypatch, tmp_path):
+    index = SimpleNamespace(
+        config=SimpleNamespace(runtime_versions=()),
+        ingestion=SimpleNamespace(config=SimpleNamespace(worker_python='test', worker_pythonpath='test')),
+        _assistant_model_stamp='test',
+    )
+
+    class FailedClient:
+        def __init__(self, profile):
+            pass
+
+        def call(self, payload):
+            return dict(error='ENCODING_FAILED', diagnostic=dict(
+                operation='bge_encode', exception_class='AttributeError', code='ENCODING_FAILED',
+                message=payload['question']))
+
+        def close(self):
+            pass
+
+    monkeypatch.setattr(app, 'ENGINE', None)
+    monkeypatch.setattr(app, 'WorkerClient', FailedClient)
+    monkeypatch.setattr(app, 'ask', lambda document, question, *a, **kw:
+                        app.worker(index, tmp_path, 'query', question=question))
+    with app.capture_worker_diagnostic() as captured, pytest.raises(IngestionError, match='^STAGE_FAILED$'):
+        ask_workflow(runtime, 'Private fixture question', documentary_only=True)
+    assert captured == [dict(operation='bge_encode', exception_class='AttributeError', code='ENCODING_FAILED')]
+    assert app.WORKER_DIAGNOSTICS.get() is None
+    assert app.ENGINE is None
+
+
 def test_missing_equipment_never_starts_retrieval(runtime,monkeypatch):
     monkeypatch.setattr(app,'ask',lambda *a,**k:pytest.fail('retrieval must not start'))
     result=ask_workflow(runtime,'Quelle tension ?')

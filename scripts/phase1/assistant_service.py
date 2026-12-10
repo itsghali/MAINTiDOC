@@ -20,6 +20,7 @@ import email
 import queue
 import threading
 from contextlib import contextmanager, ExitStack
+from contextvars import ContextVar
 import psycopg
 
 from manual_import import ROOT, ManualImportError
@@ -30,6 +31,7 @@ from maintidoc.indexing.vectors import COLLECTIONS, selector
 from maintidoc.indexing.model import vector_hash
 from maintidoc.assistant.retrieval import search, rerank
 from maintidoc.assistant.context import select_context, aligned_text_neighbors
+from maintidoc.assistant.worker import ERROR_CODES, diagnostic
 from maintidoc.assistant.grounding import (NO_SUPPORT, PHOTO_UNKNOWN, CONFLICT, OUT_OF_ROLE, CLARIFICATIONS,
     normalized, validate_packet, validate_answer, safe_response, review_schema, apply_review,
     parse_message, receipt, check_receipt, authorize_packet, one_pixel_photo, physical_control_request, load_prompts)
@@ -39,6 +41,29 @@ MODEL = 'qwen3.5:4b-q8_0'
 PATHS = dict(bge='D:/models/embeddings/bge-m3', clip='D:/models/visual_encoders/clip-vit-base-patch32',
              clip_text='D:/models/huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2',
              reranker='D:/models/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e')
+WORKER_DIAGNOSTICS = ContextVar('maintidoc_worker_diagnostics', default=None)
+
+
+@contextmanager
+def capture_worker_diagnostic():
+    """Opt-in, request-local capture for the operator pilot."""
+    captured = []
+    token = WORKER_DIAGNOSTICS.set(captured)
+    try:
+        yield captured
+    finally:
+        WORKER_DIAGNOSTICS.reset(token)
+
+
+def report_worker_failure(operation, exception_class, code):
+    captured = WORKER_DIAGNOSTICS.get()
+    if captured is not None and not captured:
+        captured.append(diagnostic(operation, exception_class, code))
+
+
+def protocol_failure(operation, exception_class='IngestionError', code='ENCODING_FAILED'):
+    report_worker_failure(operation, exception_class, code)
+    return IngestionError(code)
 
 
 def worker_paths(configured_paths, versions):
@@ -71,20 +96,39 @@ def worker_paths(configured_paths, versions):
 
 class WorkerClient:
     """One local helper, CPU-resident cached weights and CUDA-only neural forwards."""
-    def __init__(self,index,folder):
-        self.lock=threading.Lock();self.lines=queue.Queue()
-        paths=worker_paths(index.ingestion.config.worker_pythonpath,index.config.runtime_versions)
-        env=worker_environment(dict(os.environ,PYTHONPATH=os.pathsep.join([str(ROOT/'src'),*paths])))
-        (folder/'worker-runtime.json').write_text(json.dumps(dict(python=index.ingestion.config.worker_python,
-            library_paths=paths,versions=dict(index.config.runtime_versions)),indent=2),encoding='utf-8')
-        self.log=open(os.devnull,'wb') if PRIVATE.get() else (folder/'worker-stderr.log').open('wb')
-        self.process=subprocess.Popen([index.ingestion.config.worker_python,'-u','-m','maintidoc.assistant.worker','--serve'],
-            env=env,stdin=subprocess.PIPE,stdout=subprocess.PIPE,stderr=self.log,text=True,encoding='utf-8',
-            creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
-        def reader():
-            for line in self.process.stdout:self.lines.put(line)
+    def __init__(self, profile):
+        python, pythonpath, versions, _private = profile
+        self.profile = profile
+        self.lines = queue.Queue()
+        self.used = False
+        self.sender = None
+        try:
+            paths = worker_paths(pythonpath, versions)
+        except Exception as error:
+            report_worker_failure('runtime_configuration', type(error).__name__, 'MODEL_UNAVAILABLE')
+            raise
+        self.runtime = dict(python=python, library_paths=paths, versions=dict(versions))
+        env = worker_environment(dict(os.environ, PYTHONPATH=os.pathsep.join([str(ROOT/'src'), *paths])))
+        # A persistent subprocess has no request-owned log destination.
+        try:
+            self.process = subprocess.Popen([python, '-B', '-u', '-m', 'maintidoc.assistant.worker', '--serve'],
+                env=env, stdin=subprocess.PIPE, stdout=subprocess.PIPE, stderr=subprocess.DEVNULL,
+                text=True, encoding='utf-8', creationflags=getattr(subprocess,'CREATE_NO_WINDOW',0))
+        except OSError as error:
+            report_worker_failure('process_start', type(error).__name__, 'MODEL_UNAVAILABLE')
+            raise
+        self.reader = threading.Thread(target=self.read_lines, daemon=True)
+        self.reader.start()
+
+    def read_lines(self):
+        try:
+            while line := self.process.stdout.readline():
+                self.lines.put(line)
+                del line
+        except (OSError, UnicodeError) as error:
+            self.lines.put(diagnostic('read_reply', type(error).__name__, 'ENCODING_FAILED'))
+        finally:
             self.lines.put(None)
-        threading.Thread(target=reader,daemon=True).start();atexit.register(self.close)
 
     def close(self):
         if self.process.poll() is None:
@@ -92,27 +136,64 @@ class WorkerClient:
             try:self.process.wait(timeout=15)
             except subprocess.TimeoutExpired:
                 self.process.kill();self.process.wait(timeout=5)
-        self.log.close()
+        if self.sender is not None:
+            self.sender.join()
+        self.reader.join()
+        try:
+            self.process.stdin.close()
+        except OSError:
+            pass  # Child already exited with buffered input pending.
+        self.process.stdout.close()
 
     def call(self,payload):
-        with self.lock:
-            if self.process.poll() is not None:raise IngestionError('ENCODING_FAILED')
-            self.process.stdin.write(json.dumps(payload,ensure_ascii=True)+'\n');self.process.stdin.flush()
-            try:line=self.lines.get(timeout=300)
-            except queue.Empty:
-                self.close();raise IngestionError('RESOURCE_LIMIT') from None
-            if line is None:raise IngestionError('ENCODING_FAILED')
-            return json.loads(line)
+        request_id = uuid.uuid4().hex
+        wire = json.dumps(dict(request_id=request_id, payload=payload), ensure_ascii=True) + '\n'
+
+        def send():
+            try:
+                self.process.stdin.write(wire)
+                self.process.stdin.flush()
+            except (OSError, ValueError) as error:
+                self.lines.put(diagnostic('write_request', type(error).__name__, 'ENCODING_FAILED'))
+
+        # The same deadline covers a worker that stops reading stdin and one
+        # that accepts the request but never returns an answer.
+        self.sender = threading.Thread(target=send, daemon=True)
+        self.sender.start()
+        try:
+            line = self.lines.get(timeout=300)
+            if line is None:
+                raise protocol_failure('read_reply')
+            if isinstance(line, dict):
+                raise protocol_failure(line['operation'], line['exception_class'])
+            reply = json.loads(line)
+        except queue.Empty:
+            raise protocol_failure('reply_timeout', 'Empty', 'RESOURCE_LIMIT') from None
+        except ValueError as error:
+            raise protocol_failure('decode_reply', type(error).__name__) from None
+        self.sender.join(timeout=5)
+        if self.sender.is_alive():
+            raise protocol_failure('reply_timeout', code='RESOURCE_LIMIT')
+        self.sender = None
+        if not isinstance(reply, dict) or reply.get('request_id') != request_id:
+            raise protocol_failure('correlate_reply')
+        result = reply.get('result')
+        if not isinstance(result, dict) or ('error' not in result and not isinstance(result.get('execution'), dict)):
+            raise protocol_failure('validate_reply')
+        return result
 
 
 ENGINE=None
-ENGINE_LOCK=threading.Lock()
+ENGINE_LOCK=threading.RLock()
 
 
 def release_worker():
     global ENGINE
     with ENGINE_LOCK:
         if ENGINE is not None:ENGINE.close();ENGINE=None
+
+
+atexit.register(release_worker)
 
 
 @contextmanager
@@ -128,8 +209,7 @@ def gpu_session(index):
                 if attempt == 2:
                     raise
                 time.sleep(.25)
-        try:yield
-        finally:release_worker()
+        yield
 
 
 def api(base, path, body=None, timeout=240):
@@ -190,12 +270,32 @@ def _observed_worker(index, folder, phase, **values):
                    model_stamp=index._assistant_model_stamp, **values)
     request, output = folder / (phase+'-request.json'), folder / (phase+'-result.json')
     write_text(request,json.dumps(payload, ensure_ascii=False),encoding='utf-8')
+    config = index.ingestion.config
+    profile = (config.worker_python, config.worker_pythonpath, tuple(index.config.runtime_versions), PRIVATE.get())
+    started = time.perf_counter()
     with ENGINE_LOCK:
-        if ENGINE is None or ENGINE.process.poll() is not None:ENGINE=WorkerClient(index,folder)
-        client=ENGINE
-    result=client.call(payload)
+        if ENGINE is not None and (ENGINE.profile != profile or ENGINE.process.poll() is not None):
+            release_worker()
+        try:
+            if ENGINE is None:
+                ENGINE = WorkerClient(profile)
+            result = ENGINE.call(payload)
+            if 'error' in result:
+                code = result['error']
+                if not isinstance(code, str) or code not in ERROR_CODES:
+                    raise protocol_failure('validate_reply')
+                detail = result.get('diagnostic')
+                if isinstance(detail, dict):
+                    report_worker_failure(detail.get('operation'), detail.get('exception_class'), code)
+                raise IngestionError(code)
+            result['execution'].update(worker_reused=ENGINE.used,
+                                       total_seconds=time.perf_counter() - started)
+            ENGINE.used = True
+            write_text(folder/'worker-runtime.json', json.dumps(ENGINE.runtime, indent=2), encoding='utf-8')
+        except BaseException:
+            release_worker()
+            raise
     write_text(output,json.dumps(result),encoding='utf-8')
-    if 'error' in result:raise IngestionError(result['error'])
     return result
 
 
@@ -439,9 +539,6 @@ def ask(document, question, visual_query='', photo_sha=None, pages=3, images=1, 
                     result.update(status='RETRIEVED',execution=dict(query=encoded['execution'],rerank=reranked['execution'],runtime=runtime))
                     return finish(index), attachments
                 progress('Réponse locale et contrôle du soutien des citations…')
-                # .to(cpu)/empty_cache do not release the CUDA process context.
-                # End our helper before the 8-GB VLM phase; never terminate user processes.
-                release_worker()
                 from filelock import FileLock
                 with FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60):
                     try:

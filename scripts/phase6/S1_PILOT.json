@@ -1,0 +1,45 @@
+{
+  "version": 1,
+  "usage": "DEVELOPMENT_ONLY",
+  "review_status": "SOURCE_CHECKED_HUMAN_REVIEW_PENDING",
+  "groups": {
+    "searchline": {"origin": "manufacturer", "experimental_training_use": "unconfirmed"},
+    "honeywell_respirators": {"origin": "manufacturer", "experimental_training_use": "confirmed", "confirmation_change": "CHG-0235"},
+    "san": {"origin": "fictional", "experimental_training_use": "unconfirmed"},
+    "pa100": {"origin": "fictional", "experimental_training_use": "unconfirmed"},
+    "cb200": {"origin": "fictional", "experimental_training_use": "unconfirmed"}
+  },
+  "sources": {
+    "searchline_fr": {"group": "searchline", "pages": 110, "sha256": "33a6a2999c1d8b0b61dc257675472da4573118c40ad3fc8ad1e95f4757435f94"},
+    "honeywell_rev_a": {"group": "honeywell_respirators", "pages": 76, "sha256": "eddfe61d1c4bfc03846deac336da1b653e8d8e5af2c7f510b39e8dba5c3c6391"},
+    "san_manual": {"group": "san", "pages": 9, "sha256": "caec09fa5cadf68924ac1c75194498aaa9329d8c5e5cf1071939b3b50002b3f9"},
+    "pump_manual": {"group": "pa100", "pages": 2, "sha256": "6862c699637b89d8ea6efb1c6f2e1d16d06fc796659aae84be840ed674486bfd"},
+    "pump_table": {"group": "pa100", "pages": 1, "sha256": "ac57fb9bf4bf269edb2b0e4197a11f851fedb4db2a8c1b0549ea98b31fbd8f8a"},
+    "pump_scan": {"group": "pa100", "pages": 2, "sha256": "5eec49db47353f02461b1b102c83586b526bb3ff3dc4440b6729cddd5fe0f6c7"},
+    "compressor_manual": {"group": "cb200", "pages": 2, "sha256": "7f77a2ba96cb95761ba6cc5e107b3b67c4c0936d1f244a702209be74cb589335"},
+    "compressor_diagram": {"group": "cb200", "pages": 2, "sha256": "8f79008214b4be9214ba9aab49e5e65b82cd207fb8535188f136cf0da7824c8b"}
+  },
+  "triplets": [
+    {
+      "id": "P6-S1-001",
+      "question": "Que signifie le voyant orange avec le code P101 sur la pompe fictive PA-100 ?",
+      "positive": {"source": "pump_manual", "page": 1, "start_marker": "Le code P101", "end_marker": "cette alarme fictive."},
+      "hard_negative": {"source": "compressor_manual", "page": 1, "start_marker": "Le code T201", "end_marker": "accompagne cette alarme."},
+      "judgment": "Même couleur et même contexte d’alarme. Le négatif décrit le code T201 du compresseur, donc il ne répond pas à la question sur P101 et la pompe."
+    },
+    {
+      "id": "P6-S1-002",
+      "question": "Quelle est la référence du filtre de la pompe fictive PA-100 ?",
+      "positive": {"source": "pump_table", "page": 1, "start_marker": "Reference filtre", "end_marker": "FIL-PA-17"},
+      "hard_negative": {"source": "compressor_manual", "page": 1, "start_marker": "La reference documentaire du ventilateur", "end_marker": "VEN-CB-22."},
+      "judgment": "Les deux passages donnent une référence de pièce. Le négatif donne celle du ventilateur du compresseur. Le manuel de la pompe fournit un autre positif possible pour cette question."
+    },
+    {
+      "id": "P6-S1-003",
+      "question": "Quel état correspond au voyant bleu sur le compresseur fictif CB-200 ?",
+      "positive": {"source": "compressor_diagram", "page": 1, "start_marker": "Le schema de la page 2", "end_marker": "mode documentaire de refroidissement."},
+      "hard_negative": {"source": "compressor_manual", "page": 1, "start_marker": "Le code T201", "end_marker": "accompagne cette alarme."},
+      "judgment": "Même équipement et même type de signal visuel. Le négatif porte sur le voyant orange associé à une température élevée."
+    }
+  ]
+}

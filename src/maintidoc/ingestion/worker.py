@@ -9,6 +9,7 @@ import sys
 import time
 
 from .model import Config, IngestionError, digest
+from .chunking import bind_catalogue_rows
 
 
 def ocr_image(image_bytes, config):
@@ -72,6 +73,7 @@ def extract(path, config):
         if len(doc)>config.max_pages:
             raise IngestionError('RESOURCE_LIMIT')
         pages=[];elements=[];artifacts={};warnings=[];ocr_meta=[];heading=None
+        pending_rows = []
         for number,page in enumerate(doc,1):
             if time.monotonic()-started>config.timeout_seconds:
                 raise IngestionError('RESOURCE_LIMIT')
@@ -107,6 +109,17 @@ def extract(path, config):
                     # Deterministic nonoverlapping chunks within one source block/page.
                     for start in range(0,len(text),config.chunk_chars):
                         add('paragraph',text[start:start+config.chunk_chars],block['bbox'],extra={'source_char_start':start})
+                if config.structural_catalogue_rows:
+                    parents = [
+                        e for e in elements
+                        if e["page"] == number
+                        and e["element_type"] == "paragraph"
+                    ]
+                    pending_rows.extend(
+                        bind_catalogue_rows(
+                            page.get_text("words"), parents
+                        )
+                    )
                 try:
                     tables=page.find_tables(use_layout=False).tables
                     for table in tables:
@@ -136,6 +149,11 @@ def extract(path, config):
                             method='doctr',extra={'parent_element_id':page_id})
                         lines+=1
                 if not lines:raise IngestionError('OCR_FAILED')
+        for row in pending_rows:
+            row["element_id"] = (
+                f'p{row["page"]}-paragraph-{len(elements)+1}'
+            )
+            elements.append(row)
         return dict(pages=pages,elements=elements,artifacts=artifacts,warnings=warnings,
                     extraction=dict(pymupdf=pymupdf.VersionBind,ocr=ocr_meta,seconds=time.monotonic()-started))
 

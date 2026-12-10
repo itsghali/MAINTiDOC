@@ -71,7 +71,7 @@ def initial(world):
 def test_searches_all_then_common_rerank_with_distinct_duplicate_element_ids(world):
     sources,result=initial(world);budget=Budget()
     with scope(budget):prepared,images=corpus.prepare(app,sources,result,'RTC Fault','',None,3,0,4096,world.root,lambda _:None)
-    assert world.events==['query','search:i0','search:i1','rerank','release']
+    assert world.events==['query','search:i0','search:i1','rerank']
     assert prepared['evidence'][0]['source_sha256']==world.docs[1]['sha256']
     assert len({e['source_sha256'] for e in prepared['evidence']})==2
     assert len(corpus.authorize(app,result))==2
@@ -124,7 +124,7 @@ def test_model_mismatch_fails_before_encoding(world):
     sources[1]['index'].config.manifest=lambda:dict(models={'other':'weights'})
     with pytest.raises(IngestionError,match='MODEL_UNAVAILABLE'):
         corpus.prepare(app,sources,result,'Q','',None,1,0,4096,world.root,lambda _:None)
-    assert world.events==['release']
+    assert world.events==[]
 
 
 def test_global_graph_and_session_recovery_ignore_explorer_selection(world,monkeypatch):

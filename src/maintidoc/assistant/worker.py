@@ -1,121 +1,289 @@
-"""Bounded offline CUDA query encoding/reranking, separate from the web process."""
+"""Offline CUDA helper. Only immutable model assets persist across calls."""
+
+import base64
+from contextlib import contextmanager, redirect_stdout
 import gc
+from importlib.metadata import version
+from io import BytesIO
 import json
 import os
 from pathlib import Path
 import sys
-import time
-import base64
-from io import BytesIO
+from time import perf_counter
 
+
+MODEL_ROOT = Path('D:/models')
+GPU_LOCK = MODEL_ROOT / 'locks/maintidoc-gpu.lock'
 CACHE = {}
 STAMP = None
+ERROR_CODES = frozenset({'MODEL_UNAVAILABLE', 'INVALID_REQUEST', 'ENCODING_FAILED', 'RESOURCE_LIMIT'})
+EXCEPTION_CLASSES = frozenset({
+    'AttributeError', 'KeyError', 'TypeError', 'ValueError', 'RuntimeError', 'OSError',
+    'FileNotFoundError', 'PermissionError', 'ImportError', 'ModuleNotFoundError',
+    'PackageNotFoundError', 'Timeout', 'TimeoutExpired', 'OutOfMemoryError',
+    'NotImplementedError', 'UnidentifiedImageError', 'JSONDecodeError',
+    'UnicodeDecodeError', 'BrokenPipeError', 'AssertionError', 'Empty', 'IngestionError',
+})
+OPERATIONS = frozenset({
+    'worker_setup', 'runtime_versions', 'model_identity', 'gpu_lock', 'cuda_setup',
+    'asset_load', 'model_to_cuda', 'model_to_cpu', 'cuda_cleanup', 'clip_image',
+    'bge_encode', 'clip_text_encode', 'reranker_predict', 'runtime_configuration',
+    'process_start', 'read_reply', 'reply_timeout', 'decode_reply', 'correlate_reply',
+    'validate_reply', 'write_request', 'sentence_tokenize', 'sentence_forward', 'sentence_truncate_dim',
+    'input_to_cuda', 'cuda_compute', 'output_to_cpu',
+})
 
 
-def cached(kind, p):
+def diagnostic(operation, error, code):
+    return dict(operation=operation if isinstance(operation, str) and operation in OPERATIONS else 'worker_setup',
+                exception_class=error if isinstance(error, str) and error in EXCEPTION_CLASSES else 'OtherError',
+                code=code if isinstance(code, str) and code in ERROR_CODES else 'ENCODING_FAILED')
+
+
+class WorkerFailure(Exception):
+    def __init__(self, detail):
+        self.detail = detail
+        super().__init__(detail['code'])
+
+
+@contextmanager
+def operation(name, default='ENCODING_FAILED'):
+    try:
+        yield
+    except WorkerFailure:
+        raise
+    except Exception as error:
+        # Only explicit sentinel codes survive. Never stringify backend errors.
+        code = default
+        if (type(error) is ValueError and len(error.args) == 1 and isinstance(error.args[0], str)
+                and error.args[0] in {'MODEL_UNAVAILABLE', 'INVALID_REQUEST'}):
+            code = error.args[0]
+        raise WorkerFailure(diagnostic(name, type(error).__name__, code)) from None
+
+
+def model_identity(payload):
+    """Detect a manifest, runtime, snapshot path or local asset change."""
+    assets = []
+    allowed = MODEL_ROOT.resolve()
+    for kind, path in sorted(payload['paths'].items()):
+        root = Path(path).resolve()
+        if not root.is_relative_to(allowed) or not root.is_dir():
+            raise ValueError('MODEL_UNAVAILABLE')
+        files = []
+        for file in sorted(root.rglob('*')):
+            if file.is_symlink() or file.is_file():
+                target = file.resolve(strict=True)
+                if not target.is_relative_to(allowed):
+                    raise ValueError('MODEL_UNAVAILABLE')
+                info = target.stat()
+                files.append((file.relative_to(root), target, info.st_size, info.st_mtime_ns, info.st_ino))
+        assets.append((kind, root, tuple(files)))
+    return payload['model_stamp'], tuple(sorted(payload['versions'].items())), tuple(assets)
+
+
+def load_asset(kind, paths):
+    if kind in {'bge', 'clip_text'}:
+        from sentence_transformers import SentenceTransformer
+        model = SentenceTransformer(paths[kind], device='cpu', local_files_only=True)
+        if kind == 'bge':
+            model.max_seq_length = 1024
+        return model.eval()
+    if kind == 'reranker':
+        from sentence_transformers import CrossEncoder
+        return CrossEncoder(paths[kind], device='cpu', local_files_only=True, max_length=1024)
+    if kind == 'clip':
+        from transformers import CLIPModel
+        return CLIPModel.from_pretrained(paths[kind], local_files_only=True).eval()
+    from transformers import CLIPProcessor
+    return CLIPProcessor.from_pretrained(paths['clip'], local_files_only=True)
+
+
+def asset(kind, paths, measurements):
+    if kind in CACHE:
+        measurements['cache_hits'].append(kind)
+    else:
+        started = perf_counter()
+        with operation('asset_load'):
+            CACHE[kind] = load_asset(kind, paths)
+        key = 'processor_loading_seconds' if kind == 'clip_processor' else 'model_loading_seconds'
+        measurements[key] += perf_counter() - started
+        measurements['cache_misses'].append(kind)
+    return CACHE[kind]
+
+
+@contextmanager
+def timed_cuda(torch, measurements, field):
+    """Synchronized wall time includes host launch/copy overhead."""
+    started = perf_counter()
+    yield
+    torch.cuda.synchronize()
+    measurements[field] += perf_counter() - started
+
+
+@contextmanager
+def active_model(kind, paths, torch, measurements):
+    model = asset(kind, paths, measurements)
+    network = model.model if kind == 'reranker' else model
+    failed = False
+    try:
+        with operation('model_to_cuda'), timed_cuda(torch, measurements, 'h2d_seconds'):
+            model.to('cuda')
+            if next(network.parameters()).device.type != 'cuda':
+                raise ValueError('MODEL_UNAVAILABLE')
+        yield model
+    except Exception:
+        failed = True
+        raise
+    finally:
+        try:
+            with operation('model_to_cpu'):
+                with timed_cuda(torch, measurements, 'd2h_seconds'):
+                    model.to('cpu')
+                for tensors in (network.parameters(), network.buffers()):
+                    if any(tensor.device.type != 'cpu' for tensor in tensors):
+                        raise ValueError('ENCODING_FAILED')
+                torch.cuda.empty_cache()
+        except WorkerFailure:
+            if not failed:
+                raise
+
+
+def encode_photo(torch, model, processor, payload):
+    from PIL import Image
+    raw = payload.get('photo_base64')
+    if raw and (not isinstance(raw, str) or len(raw) > 12_000_000):
+        raise ValueError('INVALID_REQUEST')
+    with Image.open(BytesIO(base64.b64decode(raw, validate=True)) if raw else payload['photo']) as image:
+        inputs = {key: value.to('cuda') for key, value in
+                  processor(images=image.convert('RGB'), return_tensors='pt').items()}
+    with torch.inference_mode():
+        features = model.get_image_features(**inputs)
+        if not isinstance(features, torch.Tensor):
+            features = features.pooler_output
+        return torch.nn.functional.normalize(features, dim=-1)[0].float().cpu().tolist()
+
+
+def infer(payload, torch, measurements):
+    phase = payload['phase']
+    paths = payload['paths']
+    if phase == 'rerank':
+        with active_model('reranker', paths, torch, measurements) as model:
+            with operation('reranker_predict'), timed_cuda(torch, measurements, 'inference_api_seconds'):
+                pairs = [(payload['question'], text) for text in payload['texts']]
+                return {'scores': [float(score) for score in model.predict(pairs, batch_size=4)]}
+    if phase != 'query':
+        with operation('worker_setup'):
+            raise ValueError('INVALID_REQUEST')
+    with active_model('bge', paths, torch, measurements) as model:
+        with operation('bge_encode'), timed_cuda(torch, measurements, 'inference_api_seconds'):
+            result = {'text': model.encode(payload['question'], normalize_embeddings=True).tolist()}
+    if payload.get('visual_query'):
+        with active_model('clip_text', paths, torch, measurements) as model:
+            with operation('clip_text_encode'), timed_cuda(torch, measurements, 'inference_api_seconds'):
+                result['visual_text'] = model.encode(payload['visual_query'], normalize_embeddings=True).tolist()
+    if payload.get('photo') or payload.get('photo_base64'):
+        processor = asset('clip_processor', paths, measurements)
+        with active_model('clip', paths, torch, measurements) as model:
+            with operation('clip_image'), timed_cuda(torch, measurements, 'inference_api_seconds'):
+                result['visual_photo'] = encode_photo(torch, model, processor, payload)
+    return result
+
+
+def safe_error(error):
+    detail = error.detail if isinstance(error, WorkerFailure) else diagnostic(
+        'worker_setup', type(error).__name__, 'ENCODING_FAILED')
+    return {'error': detail['code'], 'diagnostic': detail}
+
+
+def guarded_infer(payload, torch, measurements):
+    try:
+        return infer(payload, torch, measurements)
+    except Exception as error:
+        # Return no traceback or request content through a shared diagnostic channel.
+        return safe_error(error)
+
+
+def run(payload):
     global STAMP
-    if STAMP != p['model_stamp']:
-        CACHE.clear(); gc.collect(); STAMP=p['model_stamp']
-    if kind not in CACHE:
-        if kind in {'bge','clip_text'}:
-            from sentence_transformers import SentenceTransformer
-            CACHE[kind]=SentenceTransformer(p['paths'][kind],device='cpu',local_files_only=True)
-        elif kind=='reranker':
-            from sentence_transformers import CrossEncoder
-            CACHE[kind]=CrossEncoder(p['paths'][kind],device='cpu',local_files_only=True,max_length=1024)
-        elif kind=='clip':
-            from transformers import CLIPModel
-            CACHE[kind]=CLIPModel.from_pretrained(p['paths'][kind],local_files_only=True).eval()
-    return CACHE[kind].to('cuda')
+    started = perf_counter()
+    with operation('runtime_versions', 'MODEL_UNAVAILABLE'):
+        if any(version(name) != value for name, value in payload['versions'].items()):
+            raise ValueError('MODEL_UNAVAILABLE')
+    with operation('model_identity', 'MODEL_UNAVAILABLE'):
+        identity = model_identity(payload)
+    invalidated = STAMP is not None and STAMP != identity
+    if STAMP != identity:
+        CACHE.clear()
+        gc.collect()
+        STAMP = identity
 
-
-def run(p):
-    os.environ.update(HF_HOME='D:/models/huggingface', HF_HUB_CACHE='D:/models/huggingface/hub',
-                      HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1', TORCH_HOME='D:/models/torch',
-                      SENTENCE_TRANSFORMERS_HOME='D:/models/sentence-transformers')
-    from importlib.metadata import version
-    if any(version(name) != value for name, value in p['versions'].items()):
-        raise ValueError('MODEL_UNAVAILABLE')
-    if any(not Path(value).resolve().is_relative_to(Path('D:/models').resolve()) or not Path(value).is_dir()
-           for value in p['paths'].values()):
-        raise ValueError('MODEL_UNAVAILABLE')
     import torch
     from filelock import FileLock
-    if not torch.cuda.is_available():
-        raise ValueError('MODEL_UNAVAILABLE')
-    torch.manual_seed(42)
-    start = time.monotonic()
-    with FileLock('D:/models/locks/maintidoc-gpu.lock', timeout=60):
-        torch.cuda.reset_peak_memory_stats()
-        if p['phase'] == 'query':
-            from sentence_transformers import SentenceTransformer
-            model = cached('bge',p)
-            model.max_seq_length = 1024
-            result = {'text': model.encode(p['question'], normalize_embeddings=True).tolist()}
-            assert next(model.parameters()).device.type == 'cuda'
-            model.to('cpu'); del model
-            gc.collect(); torch.cuda.empty_cache()
-            if p.get('visual_query'):
-                model = cached('clip_text',p)
-                result['visual_text'] = model.encode(p['visual_query'], normalize_embeddings=True).tolist()
-                assert next(model.parameters()).device.type == 'cuda'
-                model.to('cpu'); del model
-                gc.collect(); torch.cuda.empty_cache()
-            if p.get('photo') or p.get('photo_base64'):
-                from transformers import CLIPModel, CLIPProcessor
-                from PIL import Image
-                model = cached('clip',p)
-                processor = CLIPProcessor.from_pretrained(p['paths']['clip'], local_files_only=True)
-                raw=p.get('photo_base64')
-                if raw and (not isinstance(raw,str) or len(raw)>12_000_000):raise ValueError('INVALID_REQUEST')
-                with Image.open(BytesIO(base64.b64decode(raw,validate=True)) if raw else p['photo']) as image:
-                    inputs = {k:v.cuda() for k,v in processor(images=image.convert('RGB'), return_tensors='pt').items()}
-                with torch.inference_mode():
-                    features = model.get_image_features(**inputs)
-                    if not isinstance(features, torch.Tensor): features = features.pooler_output
-                    result['visual_photo'] = torch.nn.functional.normalize(features, dim=-1)[0].float().cpu().tolist()
-                model.to('cpu'); del model, processor, inputs, features
-        elif p['phase'] == 'rerank':
-            from sentence_transformers import CrossEncoder
-            model = cached('reranker',p)
-            assert next(model.model.parameters()).device.type == 'cuda'
-            result = {'scores': [float(x) for x in model.predict([(p['question'], text) for text in p['texts']], batch_size=4)]}
-            model.to('cpu'); del model
-        else:
-            raise ValueError('INVALID_REQUEST')
-        gc.collect(); torch.cuda.empty_cache(); torch.cuda.synchronize()
-        assert all(t.device.type=='cpu' for kind,model in CACHE.items()
-                   for weights in [model.model if kind=='reranker' else model]
-                   for t in list(weights.parameters())+list(weights.buffers()))
-        result['execution'] = dict(device=torch.cuda.get_device_name(0), cpu_fallback=False,
-                                   seconds=time.monotonic()-start, peak_allocated_bytes=torch.cuda.max_memory_allocated())
-        return result
+
+    measurements = dict(model_loading_seconds=0.0, processor_loading_seconds=0.0,
+                        h2d_seconds=0.0, d2h_seconds=0.0, inference_api_seconds=0.0,
+                        cache_hits=[], cache_misses=[], cache_invalidated=invalidated)
+    lock_started = perf_counter()
+    with operation('gpu_lock'), FileLock(str(GPU_LOCK), timeout=60):
+        locked = perf_counter()
+        with operation('cuda_setup'):
+            if not torch.cuda.is_available():
+                raise ValueError('MODEL_UNAVAILABLE')
+            torch.manual_seed(42)
+            torch.cuda.reset_peak_memory_stats()
+        result = guarded_infer(payload, torch, measurements)
+        if 'error' in result:
+            CACHE.clear()
+            STAMP = None
+            gc.collect()
+        if 'error' not in result:
+            with operation('cuda_cleanup'):
+                torch.cuda.synchronize()
+                torch.cuda.empty_cache()
+            result['execution'] = dict(
+                **measurements, device=torch.cuda.get_device_name(0), cpu_fallback=False,
+                seconds=perf_counter() - locked, worker_seconds=perf_counter() - started,
+                gpu_lock_wait_seconds=locked - lock_started,
+                peak_allocated_bytes=torch.cuda.max_memory_allocated(),
+                idle_allocated_bytes=torch.cuda.memory_allocated(),
+                idle_reserved_bytes=torch.cuda.memory_reserved(),
+            )
+    return result
 
 
 def guarded(payload):
     try:
         return run(payload)
     except Exception as error:
-        import traceback
-        traceback.print_exc()
+        return safe_error(error)
+
+
+def serve(stdin, protocol):
+    while line := stdin.readline():
         try:
-            import torch
-            for model in CACHE.values():model.to('cpu')
-            gc.collect();torch.cuda.empty_cache()
-        except Exception:pass
-        return {'error': str(error) if str(error) in {'MODEL_UNAVAILABLE','INVALID_REQUEST'} else 'ENCODING_FAILED'}
+            envelope = json.loads(line)
+            request_id, payload = envelope['request_id'], envelope['payload']
+        except (ValueError, KeyError, TypeError):
+            # No valid request identifier to correlate. Parent observes EOF.
+            return
+        with redirect_stdout(sys.stderr):
+            result = guarded(payload)
+        protocol.write(json.dumps(dict(request_id=request_id, result=result)) + '\n')
+        protocol.flush()
+        if 'error' in result:
+            return
+        # Do not keep the previous payload or response alive while awaiting stdin.
+        del line, envelope, payload, result
 
 
 if __name__ == '__main__':
+    from maintidoc.observability import worker_environment
     from maintidoc.security.outbound import helper_offline
+
+    os.environ.update(worker_environment(os.environ))
     helper_offline()
-    if sys.argv[1]=='--serve':
-        import contextlib
-        protocol=sys.stdout
-        for line in sys.stdin:
-            with contextlib.redirect_stdout(sys.stderr):
-                value=guarded(json.loads(line))
-            protocol.write(json.dumps(value)+'\n');protocol.flush()
+    if sys.argv[1] == '--serve':
+        serve(sys.stdin, sys.stdout)
     else:
-        value=guarded(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')))
-        Path(sys.argv[2]).write_text(json.dumps(value),encoding='utf-8')
+        value = guarded(json.loads(Path(sys.argv[1]).read_text(encoding='utf-8')))
+        Path(sys.argv[2]).write_text(json.dumps(value), encoding='utf-8')

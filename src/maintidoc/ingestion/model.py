@@ -49,7 +49,7 @@ class Request:
 class Config:
     # Local prototype choices; source PDF imposes no values for these limits.
     max_bytes: int = 50_000_000
-    max_pages: int = 50
+    max_pages: int = 100
     max_pixels: int = 25_000_000
     timeout_seconds: int = 300
     render_dpi: int = 150
@@ -59,8 +59,11 @@ class Config:
     worker_pythonpath: str = ""
     model_dir: str = "D:/models/ocr/doctr"
     schema_revision: str = "s1-v1"
+    structural_catalogue_rows: bool = False
 
     def validate(self):
+        if type(self.structural_catalogue_rows) is not bool:
+            raise IngestionError("INVALID_CONFIG")
         for k in ("max_bytes", "max_pages", "max_pixels", "timeout_seconds", "render_dpi", "native_min_chars", "chunk_chars"):
             v = getattr(self, k)
             if type(v) is not int or v <= 0:
