@@ -191,6 +191,18 @@ def test_scoped_priority_preserves_bilingual_head_without_global_rerank(tmp_path
     assert not scoped_priority("Quel indicateur clignote ?", ordered, retrieved, owners)[0]
     assert not scoped_priority("Compare Example 3000 et Other Instrument", ordered, retrieved, owners)[0]
     assert not scoped_priority("Quel indicateur de Example 3000 ou Other Instrument ?", ordered, retrieved, owners)[0]
+    assert scoped_priority(
+        "Quel indicateur de Example 3000 clignote lorsqu'aucun avertissement ou défaut n'est détecté ?",
+        ordered, retrieved, owners)[0] == ["07", "04", "05"]
+    assert scoped_priority(
+        "What indicator on Example 3000 flashes if no warning or fault is detected?",
+        ordered, retrieved, owners)[0] == ["07", "04", "05"]
+    assert not scoped_priority(
+        "What indicator on Example 3000 flashes if no warning or fault is detected, or during setup?",
+        ordered, retrieved, owners)[0]
+    assert not scoped_priority(
+        "Quel indicateur de Example 3000 clignote si aucun avertissement ou défaut sur Other Instrument ?",
+        ordered, retrieved, owners)[0]
     def forbidden(*args, **kwargs):
         raise AssertionError("Scoped zero-rerank route must not call the model")
     app = SimpleNamespace(CANDIDATE_SCOPED_RANKING=True, worker=forbidden)
