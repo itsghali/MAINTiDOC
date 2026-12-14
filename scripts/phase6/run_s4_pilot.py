@@ -162,6 +162,8 @@ def runtime_metrics(execution):
             "vlm_generation_seconds": generation.get("generation_seconds"),
             "vlm_review_seconds": review.get("review_seconds"),
             "ollama_generation": generation.get("ollama"),
+            "query_placement": retrieval.get("placement"),
+            "rerank_placement": retrieval.get("rerank_placement"),
             "candidate_decision": generation.get("candidate_decision"),
             "compact_documentary": generation.get("compact_documentary", False),
             "linked_quotes": generation.get("linked_quotes", False),
@@ -274,7 +276,7 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
              fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False,
-             parallel_source_reads=False, linked_quotes=False):
+             parallel_source_reads=False, linked_quotes=False, application_routing=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -357,11 +359,20 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                         with sample_resources(profile_resources) as resource_samples:
                             with show_progress(started) as progress, governance.question(identity.subject) as execution:
                                 app.EXECUTION_ROOT = execution
+                                photo_sha = photo["sha256"] if photo else None
+                                if application_routing:
+                                    from maintidoc.assistant.request_router import documentary_settings, query_placement
+                                    settings = documentary_settings(case["question"], photo_sha, text_first=True)
+                                    row["input_routing"] = dict(
+                                        placement=query_placement(case["question"],settings["visual"],photo_sha).value,
+                                        visual_requested=bool(settings["visual"]),images=settings["images"])
+                                else:
+                                    settings = dict(visual=case["question"] if smoke and photo else "",
+                                                    images=int(mode == "image"), pages=3, context=4096)
                                 result = ask_workflow(None, case["question"],
-                                                      visual_query=case["question"] if smoke and photo else "",
-                                                      photo_sha=photo["sha256"] if photo else None,
-                                                      images=int(mode == "image"), documentary_only=True, corpus_mode=True,
-                                                      progress=progress, app=app)
+                                                      visual_query=settings["visual"], photo_sha=photo_sha,
+                                                      images=settings["images"], pages=settings["pages"], context=settings["context"],
+                                                      documentary_only=True, corpus_mode=True, progress=progress, app=app)
                             # Same completion boundary regardless of resource sampler.
                             row["wall_seconds"] = perf_counter() - started
                         row.update(status="COMPLETE", model_calls=result["execution"]["budget"]["model"],
