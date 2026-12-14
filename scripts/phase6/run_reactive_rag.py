@@ -11,8 +11,9 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/phase1"))
 PRIMARY = ("control-series-icon", "text-searchline")
 MODES = {"reference": (None, False), "zero-shortlist": (0, True),
-         "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False)}
-SCREENING_MODES = ("reference", "zero-shortlist", "depth-3", "adaptive")
+         "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False),
+         "scoped-zero": (None, False)}
+SCREENING_MODES = ("scoped-zero",)
 TARGET = 10.0
 
 
@@ -79,7 +80,7 @@ def main():
         report = run_live([by_id[case]], folder, profile_resources=True,
                           trace_candidates=True, stop_on_failure=False,
                           rerank_depth=depth, fast_shortlist=shortlist,
-                          adaptive_routing=mode == 'adaptive')
+                          adaptive_routing=mode == 'adaptive', scoped_ranking=mode == 'scoped-zero')
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -93,6 +94,10 @@ def main():
         if mode == "adaptive" and row.get("expected_answer"):
             expected_route = (metrics.get("candidate_adaptive_route") in {"fast", "deep"}
                               or metrics.get("candidate_route") == "catalogue")
+        if mode == "scoped-zero" and row.get("expected_answer"):
+            expected_route = ((metrics.get("candidate_scoped_route") == "fast" and actual_depth == 0)
+                              or (metrics.get("candidate_scoped_route") == "deep" and actual_depth in (10, 20))
+                              or metrics.get("candidate_route") == "catalogue")
         if mode == "zero-shortlist" and row.get("expected_answer"):
             expected_route = expected_route and (metrics.get("candidate_fast_shortlist") is True
                                                  or metrics.get("candidate_route") == "catalogue")
@@ -104,6 +109,8 @@ def main():
                       worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
                       adaptive_route=metrics.get("candidate_adaptive_route"),
                       adaptive_reason=metrics.get("candidate_adaptive_reason"),
+                      scoped_route=metrics.get("candidate_scoped_route"),
+                      scoped_reason=metrics.get("candidate_scoped_reason"),
                       evidence_folder=folder.name)
         rows.append(record)
         write_json(out / f"progress-{len(rows):03d}.json", record)
