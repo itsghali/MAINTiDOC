@@ -52,13 +52,13 @@ def session_guard(app,document,result):
         configured_bridge(app).check_access(result['request']['equipment_id'],
             result['orchestration']['maintenance_epoch'])
     if 'corpus_sources' in result:
-        app.authorize_result(document,result)
-        return
+        return app.authorize_result(document,result)
     index=app.service(document)
-    app.authorize_result(document,result,index)
+    source=app.authorize_result(document,result,index)
     _,principal=index._active(app.SUBJECT,result['index_id'])
     if sorted(principal.groups)!=result['execution']['subject_groups']:
         raise IngestionError('ACCESS_DENIED')
+    return source
 
 
 def saved_sessions(document,corpus_mode=False,*,app=None):
@@ -73,6 +73,29 @@ def load_session(document,session_id,*,app=None):
     if app is None:import assistant_service as app
     return session_store(app).load(app.SUBJECT,session_id,
         lambda result:session_guard(app,document,result),runtime_stamp(app))
+
+
+@observed('session.load')
+def load_session_with_sources(document, session_id, *, app=None):
+    """Return bytes from the final mandatory session guard for immediate display.
+
+    This is not a cache: every load still runs all store guards, current
+    source authority, receipt and checkpoint validation. Never reuse this
+    snapshot on another Streamlit rerun or request.
+    """
+    ACTIVE.get().session(session_id)
+    if app is None:
+        import assistant_service as app
+    source = None
+
+    def guard(result):
+        nonlocal source
+        source = session_guard(app, document, result)
+
+    result = session_store(app).load(app.SUBJECT, session_id, guard, runtime_stamp(app))
+    if source is None:
+        raise IngestionError('CONSISTENCY_FAILED')
+    return result, source
 
 
 @observed('session.edit')
