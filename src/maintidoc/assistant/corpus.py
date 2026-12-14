@@ -63,20 +63,28 @@ def open_sources(app):
         if not job or job.get('status')!='INDEXED':pending+=1;continue
         index=app.ready_service(document) if not sources else app.service(document)
         try:
-            row,principal=index._active(app.SUBJECT,job['index_id'])
-            # Read original/description only after current server authorization.
-            with span('request.integrity'):
+            # All checks remain live; reuse a READ COMMITTED connection for
+            # this source. The profile requires only the already supported
+            # first-two-page projection, not a complete extraction report.
+            with index.ingestion.database.read_transaction(), span('request.integrity'):
+                row,principal=index._active(app.SUBJECT,job['index_id'])
+                row=deepcopy(row)
+                groups=frozenset(principal.groups)
                 with span('request.integrity_local_pdf'):
                     document=app.current_document(document)
-                with span('request.integrity_report'):
-                    report=index.ingestion.report(app.SUBJECT,job['generation_id'])
+                with span('request.integrity_profile'):
+                    elements=index.ingestion.profile_elements(app.SUBJECT,job['generation_id'],
+                                                              policy_revision=row['policy_revision'])
                 with span('request.integrity_pdf'):
                     index.ingestion.source(app.SUBJECT,job['generation_id'])
+                current, current_principal=index._active(app.SUBJECT,job['index_id'])
+                if (current != row or frozenset(current_principal.groups) != groups):
+                    raise IngestionError('ACCESS_DENIED')
         except IngestionError as error:
             if error.code=='ACCESS_DENIED':denied+=1;continue
             raise
         sources.append(dict(document=document,job=job,index=index,row=row,principal=principal,
-                            profile=profile(document,report['elements'])))
+                            profile=profile(document,elements)))
     if not sources:raise IngestionError('DOCUMENT_NOT_INDEXED')
     return sources,dict(indexed=len(sources),pending=pending,excluded=denied)
 
@@ -335,9 +343,12 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             index=s['index'];iid=s['job']['index_id']
             transport = lambda path, body: app.api(index.vectors.url, path, body)
             if candidate_mode:
-                found = search(index, app.SUBJECT, iid, question, encoded, transport,
-                               RetrievalSettings(text_mode='candidate', expanded_bilingual=
-                                                 getattr(app, 'CANDIDATE_EXPANDED_BILINGUAL', True)))
+                # Each query/record/authority check is retained. Scope only
+                # one index search, not a transaction spanning inference.
+                with index.ingestion.database.read_transaction():
+                    found = search(index, app.SUBJECT, iid, question, encoded, transport,
+                                   RetrievalSettings(text_mode='candidate', expanded_bilingual=
+                                                     getattr(app, 'CANDIDATE_EXPANDED_BILINGUAL', True)))
             else:
                 found = search(index, app.SUBJECT, iid, question, encoded, transport)
             if found['policy_revision']!=s['row']['policy_revision']:raise IngestionError('ACCESS_DENIED')
