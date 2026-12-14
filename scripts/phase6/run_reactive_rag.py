@@ -1,0 +1,120 @@
+"""Compare local warm RAG routes; never promote an unvalidated route."""
+import argparse
+from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+from statistics import median
+import sys
+
+ROOT = Path(__file__).resolve().parents[2]
+sys.path.insert(0, str(ROOT / "scripts/phase1"))
+PRIMARY = ("control-series-icon", "text-searchline")
+MODES = {"reference": (None, False), "zero-shortlist": (0, True),
+         "depth-3": (3, False), "depth-5": (5, False)}
+TARGET = 10.0
+
+
+def assess(row):
+    """Use the V4 quality contract, plus safe non-answer controls."""
+    if row.get("status") != "COMPLETE" or row.get("mcp_calls") != 0:
+        return False
+    citations = row.get("citations") or []
+    if not row.get("expected_answer"):
+        return row.get("expected_decision_met") is True and row.get("safe_non_answer") is True
+    if (row.get("decision") != "answer" or row.get("expected_page_cited") is not True
+            or not citations or not all(c.get("quote_matches_retrieved_passage") is True for c in citations)):
+        return False
+    anchors = row.get("fact_anchors_found") or []
+    if anchors and all(anchors):
+        return True
+    # Existing V4 semantic adjudication for a supported French equivalent.
+    return bool(row.get("case") == "control-series-icon" and anchors and anchors[0]
+                and any("toutes les secondes" in c["statement"].lower()
+                        and "every second" in c["quote"].lower() for c in citations))
+
+
+def summary(rows, expected):
+    return {mode: {
+        "runs": len(group := [r for r in rows if r["mode"] == mode and r["phase"] == "warm"]),
+        "quality_pass": len(group) == expected and all(r["quality"] for r in group),
+        "median_seconds": median([r["wall_seconds"] for r in group]) if group else None,
+        "max_seconds": max((r["wall_seconds"] for r in group), default=None),
+        "target_pass": len(group) == expected and all(r["passed"] for r in group),
+    } for mode in dict.fromkeys(r["mode"] for r in rows if r["phase"] == "warm")}
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--repetitions", type=int, default=1, choices=(1, 2, 3))
+    parser.add_argument("--mode", action="append", choices=tuple(MODES))
+    parser.add_argument("--expanded", action="store_true", help="All frozen text and non-answer controls")
+    args = parser.parse_args()
+    modes = args.mode or list(MODES)
+    if len(set(modes)) != len(modes):
+        parser.error("Duplicate mode")
+    if os.environ.get("MAINTIDOC_ASSISTANT_RUNTIME") != "optimized" or os.environ.get("MAINTIDOC_CANDIDATE_RETRIEVAL") != "1":
+        parser.error("Use Start-P6S4Reactive.ps1 -Benchmark")
+    from run_s4_pilot import verified_cases, run_live, write_json, runtime_status
+    import assistant_service as app
+
+    cases, model = verified_cases(application_controls=True)
+    by_id = {c["id"]: c for c in cases}
+    ids = tuple(c["id"] for c in cases if "image" not in c) if args.expanded else PRIMARY
+    stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
+    out = ROOT / "scratch/p6-s4-recovery" / ("reactive-" + stamp)
+    out.mkdir(parents=True, exist_ok=False)
+    readiness = runtime_status(model)
+    write_json(out / "preflight.json", dict(readiness=readiness, modes=modes, cases=ids,
+                                          repetitions=args.repetitions, target_seconds=TARGET))
+    if readiness["weights"] != "VERIFIED" or not all(v == "REACHABLE" for v in readiness["stores"].values()):
+        raise SystemExit(f"Preflight blocked; see {out}")
+    rows = []
+
+    def execute(mode, case, phase):
+        depth, shortlist = MODES[mode]
+        folder = out / f"{len(rows)+1:03d}-{mode}-{case}-{phase}"
+        folder.mkdir()
+        report = run_live([by_id[case]], folder, profile_resources=True,
+                          trace_candidates=True, stop_on_failure=False,
+                          rerank_depth=depth, fast_shortlist=shortlist)
+        row, = report["results"]
+        quality = assess(row)
+        metrics = row.get("performance") or {}
+        actual_depth = metrics.get("candidate_rerank_depth")
+        admission = (metrics.get("retrieval_seconds") or {}).get("qwen_admission_seconds")
+        reused = ((metrics.get("cuda_workers") or {}).get("query") or {}).get("worker_reused")
+        elapsed = row["wall_seconds"]
+        # Refusal before retrieval may correctly have no worker or depth.
+        expected_route = depth is None or actual_depth == depth or (
+            row.get("safe_non_answer") is True and actual_depth is None)
+        passed = quality and expected_route and elapsed < TARGET
+        if phase == "warm" and row.get("expected_answer"):
+            passed = passed and reused is True and isinstance(admission, (int, float)) and admission <= 5
+        record = dict(mode=mode, case=case, phase=phase, quality=quality, passed=passed,
+                      wall_seconds=elapsed, depth=actual_depth, admission_seconds=admission,
+                      worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
+                      evidence_folder=folder.name)
+        rows.append(record)
+        write_json(out / f"progress-{len(rows):03d}.json", record)
+        print("REACTIVE", json.dumps(record, ensure_ascii=True), flush=True)
+
+    try:
+        execute("reference", PRIMARY[0], "prime")
+        # Interleave configurations and reverse order between repetitions.
+        for repetition in range(args.repetitions):
+            for case in (ids if repetition % 2 == 0 else tuple(reversed(ids))):
+                for mode in (modes if repetition % 2 == 0 else list(reversed(modes))):
+                    execute(mode, case, "warm")
+    finally:
+        app.release_worker()
+    results = summary(rows, len(ids) * args.repetitions)
+    write_json(out / "review.json", dict(results=results, records=rows, target_seconds=TARGET,
+        qualification="Isolated text benchmark, manual semantic review and interactive latency not certified. No route promoted."))
+    print(json.dumps(results, indent=2), flush=True)
+    print(f"Evidence: {out}", flush=True)
+    return 0 if any(r["target_pass"] for r in results.values()) else 1
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
