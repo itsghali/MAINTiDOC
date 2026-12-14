@@ -17,10 +17,10 @@ _VISUAL_OBJECT = r'(?:figures?|schemas?|diagrams?|illustrations?|images?|photos?
 _VISUAL_REQUEST = re.compile(
     r'\b(?:montre(?:r|z)?|affiche(?:r|z)?|visualise(?:r|z)?|show|display|draw|see)\b'
     r'[^.!?]{0,100}\b' + _VISUAL_OBJECT + r'\b'
-    r'|\b(?:sur|dans|on|in|from|according to|d.apres)\s+(?:(?:le|la|les|l.|un|une|the|a|this|ce|cette)\s+)?'
+    r'|\b(?:sur|dans|on|in|from|according to|d.apres)\s+(?:(?:le|la|les|un|une|the|a|this|ce|cette)\s+|l[\x27’])?'
     + _VISUAL_OBJECT + r'\b'
     r'|\b(?:analyse(?:r|z)?|decris|decrire|describe|inspect|interpret|interprete(?:r|z)?|identify)\s+'
-    r'(?:(?:le|la|les|l.|un|une|the|a|this|ce|cette)\s+)?' + _VISUAL_OBJECT + r'\b'
+    r'(?:(?:le|la|les|un|une|the|a|this|ce|cette)\s+|l[\x27’])?' + _VISUAL_OBJECT + r'\b'
     r'|^\s*(?:ou|where)\b[^.!?]{0,100}\b' + _VISUAL_OBJECT + r'\b'
     r'|^\s*' + _VISUAL_OBJECT + r'\b'
 )
