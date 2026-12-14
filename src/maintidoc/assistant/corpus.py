@@ -55,13 +55,13 @@ def profile(document, elements):
 
 
 @observed('request.sources')
-def open_sources(app):
+def open_sources(app, *, start_stores=True):
     from manual_processing import documents
     sources=[];pending=0;denied=0
     for document in (app.documents() if hasattr(app,'documents') else documents()):
         job=app.state(document)
         if not job or job.get('status')!='INDEXED':pending+=1;continue
-        index=app.ready_service(document) if not sources else app.service(document)
+        index=app.ready_service(document) if start_stores and not sources else app.service(document)
         try:
             # All checks remain live; reuse a READ COMMITTED connection for
             # this source. The profile requires only the already supported
