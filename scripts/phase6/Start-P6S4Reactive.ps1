@@ -3,7 +3,7 @@ param(
     [switch]$Expanded,
     [switch]$Qualification,
     [ValidateSet(1,2,3)][int]$Repetitions = 1,
-    [ValidateSet("reference","zero-shortlist","depth-3","depth-5","adaptive","scoped-zero","scoped-compact","scoped-parallel")][string[]]$Mode
+    [ValidateSet("reference","zero-shortlist","depth-3","depth-5","adaptive","scoped-zero","scoped-compact","scoped-parallel","scoped-linked")][string[]]$Mode
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
