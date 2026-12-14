@@ -4703,3 +4703,8 @@ Delivery v4: baseline diagnostic unit test passed in original runtime. Separate 
 ## CHG-0287 — 2026-12-14 — P6-S4 Delivery Mode
 
 Delivery v4: baseline diagnostic, focused tests, project reference regression and limited optimized live gate passed. Isolated S4 integration contracts not run; require their own prepared namespace. No claim of full tests-directory regression. Candidate retained for owner review; not a phase closure or general quality/p95 qualification. Evidence: C:\Users\ghali\Desktop\Lab_ALAMI\src\lab_alami\MAINTiDOC\scratch\p6-s4-recovery\delivery-20261214T212333327235Z.
+
+
+## CHG-0288 — 2026-12-14 — P6-S4 Reactive RAG candidate
+
+OWNER / DERIVED: complete verified warm response strictly under 10 s, immediate UI feedback. Checkpoint 72d712e preserved on its original branch. CHG-0276/0277 show why unqualified zero-depth and depth-5 changes cannot be adopted. Candidate branch feat/p6-s4-reactive-rag: authorized corpus and model prewarm readiness; immediate submitted question, existing stage progress, lazy authorized source preview; reuse last mandatory session-guard bytes only for immediate text documentary display. Added isolated depth-3, zero-depth channel-preserving and conservative adaptive evidence-agreement experiments, benchmark launcher and focused tests. Normal ranking remains unchanged and no raw unverified text is streamed. See scripts/phase6/S4_REACTIVE_RAG.md. No weights/indexes/sources or security gates changed. Application code modified: YES. Local inference and regression not run by this GitHub implementation; prior V4 results apply only to 72d712e. <10 s not proven; adaptive routing not promoted; P6-S4 and Phase6 remain open, no human acceptance or main merge.
