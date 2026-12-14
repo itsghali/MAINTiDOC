@@ -893,6 +893,10 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
         if quote_links:
             from maintidoc.assistant.quote_links import resolve_quote_links
             candidate=resolve_quote_links(candidate,quote_links)
+            prompt_meta['linked_quotes_used']=sum(
+                before['quote']!=after['quote']
+                for before,after in zip(parse_message(response)['claims'],candidate['claims'],strict=True)
+            )
         value=validate_answer(candidate,evidence,has_photo)
         if distance_request:
             validate_distance_citations(value)
@@ -935,6 +939,7 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
         chat_calls += 1
         generation_seconds += retry.get('total_duration',0)/1e9
         value=validate_answer(parse_message(retry),evidence,has_photo)
+        if linked_quotes:prompt_meta['linked_quotes_used']=0
         if distance_request:
             validate_distance_citations(value)
         if frequency_request:
