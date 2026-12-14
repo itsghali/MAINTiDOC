@@ -724,7 +724,9 @@ def prompt_snapshot(trace,phase,hashes):
 
 
 @observed('answer.verify')
-def review_value(question,value,evidence,attachments,context,has_photo,trace=None,*,review_policy='evidence_check_v1',catalogue_rows=None):
+def review_value(question,value,evidence,attachments,context,has_photo,trace=None,*,review_policy='evidence_check_v1',catalogue_rows=None,check_completeness=False):
+    if type(check_completeness) is not bool or (check_completeness and (has_photo or attachments or review_policy!='evidence_check_v1')):
+        raise IngestionError('INVALID_REQUEST')
     validate_answer(value,evidence,has_photo)
     if review_policy == 'evidence_check_v1' and not has_photo and distance_range_question(question):
         validate_distance_citations(value)
@@ -736,6 +738,15 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
     review_hashes=dict(hashes)
     system=prompts['evidence_check_v1']
     review_meta={}
+    if check_completeness:
+        # Supported individual statements are not sufficient if the question
+        # asks several facts and the answer omits one of them.
+        system += ('\nSi decision=answer, vérifie aussi que les assertions répondent explicitement '
+                   'à TOUTES les informations demandées. Un fait présent uniquement dans la quote '
+                   'ne compte pas comme réponse. Si une information demandée manque, marque '
+                   'supported=false pour les assertions du candidat. Ne modifie pas les autres contrôles.')
+        review_meta['completeness_review']=True
+        review_meta['effective_review_system_sha256']=digest(system.encode('utf-8'))
     if review_policy=='evidence_check_v1' and not has_photo and explicit_lookup(question):
         system += ('\nVérifie la QUESTION initiale avant les assertions : le composant demandé doit '
                    'être celui de la citation. Deux pièces de montage différentes ne sont pas '
@@ -778,7 +789,9 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
 
 
 @observed('answer.generate')
-def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None,compact_documentary=False):
+def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None,compact_documentary=False,linked_quotes=False):
+    if type(linked_quotes) is not bool or (linked_quotes and not compact_documentary):
+        raise IngestionError('INVALID_REQUEST')
     if type(compact_documentary) is not bool or (compact_documentary and (has_photo or attachments or not candidate_only or prompt_policy!='answer_v1' or review_policy!='evidence_check_v1')):
         raise IngestionError('INVALID_REQUEST')
     validate_packet(evidence)
@@ -816,6 +829,28 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
                    'Ne propose pas d’hypothèse non demandée.')
         prompt_meta['compact_documentary']=True
         prompt_meta['effective_system_sha256']=digest(system.encode('utf-8'))
+    # On the isolated fast route, a short original source can be quoted
+    # by reference instead of decoding its text token by token. Longer
+    # passages still require a literal continuous quote. Never synthesize
+    # or repair a quotation using the model's statement.
+    quote_links = {}
+    if linked_quotes:
+        from maintidoc.assistant.quote_links import quote_links_for
+        quote_links = quote_links_for(evidence)
+        system += ('\nPriorité absolue à la complétude : identifie chaque information demandée '
+                   'avant de répondre. Si la question demande une identité ET une valeur, fréquence '
+                   'ou condition, nomme explicitement cette identité et donne cette valeur, fréquence '
+                   'ou condition. Une citation seule ne répond pas à une partie de la question. '
+                   'Ne raccourcis jamais en omettant un fait demandé. '
+                   'Si une information essentielle manque dans les sources, clarifie.')
+        if quote_links:
+            system += ('\nException de format pour les citations uniquement : lorsque le texte intégral '
+                       'd’une source suffit à prouver une assertion, tu peux utiliser son quote_link '
+                       'exact dans quote, avec le source_id correspondant. Sinon copie un extrait '
+                       'continu exact comme auparavant. Les liens sont résolus par le serveur.')
+        prompt_meta['linked_quotes']=True
+        prompt_meta['linked_quote_count']=len(quote_links)
+        prompt_meta['effective_system_sha256']=digest(system.encode('utf-8'))
     if prompt_policy=='answer_v2':
         system,asset_hash=load_candidate_prompt(ROOT)
         generation_hashes['answer_v2']=asset_hash
@@ -829,6 +864,11 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
             prompt_assets_sha256=generation_hashes),ensure_ascii=False,indent=2),encoding='utf-8')
     prompt_meta['preload'] = prepare_qwen(context)
     sources=[prompt_source(e) for e in evidence]
+    if quote_links:
+        for source in sources:
+            link='@'+source['evidence_id']
+            if link in quote_links:
+                source['quote_link']=link
     from maintidoc.observability import track_passages
     track_passages('generation.sources', (dict(item, text=source['text'])
                                           for source, item in zip(sources, evidence, strict=True)))
@@ -838,6 +878,10 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     body=dict(model=MODEL,messages=[dict(role='system',content=system),message],
         format=schema(evidence,has_photo),stream=False,think=False,keep_alive='5m',
         options=dict(temperature=0,seed=42,num_ctx=context,num_predict=1100,num_gpu=99))
+    if quote_links:
+        # Relax only the wire-format minimum. The restored canonical answer
+        # still passes the original 12-character and evidence checks.
+        body['format']['properties']['claims']['items']['properties']['quote']['minLength']=3
     response=timed_chat('ollama.generate',body)
     prompt_meta['ollama'] = ollama_metrics(response)
     if trace:write_text(trace/'generation-response.json',json.dumps(response,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -845,7 +889,11 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     generation_seconds = response.get('total_duration',0)/1e9
     distance_request = prompt_policy == 'answer_v1' and not has_photo and distance_range_question(question)
     try:
-        value=validate_answer(parse_message(response),evidence,has_photo)
+        candidate=parse_message(response)
+        if quote_links:
+            from maintidoc.assistant.quote_links import resolve_quote_links
+            candidate=resolve_quote_links(candidate,quote_links)
+        value=validate_answer(candidate,evidence,has_photo)
         if distance_request:
             validate_distance_citations(value)
         if frequency_request:
@@ -874,6 +922,9 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
                              'avec un nombre explicite et son unité de temps (ou un intervalle '
                              'chiffré équivalent). La citation doit contenir le passage qui justifie '
                              'cette fréquence. Ne déduis ni n’invente une valeur absente de la source.')
+        if linked_quotes:
+            retry_system += ('\nPour cette nouvelle tentative, n’utilise aucun quote_link : '
+                             'copie les extraits exacts autorisés dans quote. Réponds à chaque partie de la question.')
         retry_schema = schema(evidence,has_photo)
         retry_schema['properties']['claims']['items']['properties']['quote'].update(enum=choices,minLength=12)
         retry_body = dict(body, format=retry_schema, messages=[dict(role='system',content=retry_system),message])
