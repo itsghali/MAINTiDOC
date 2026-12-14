@@ -261,7 +261,8 @@ def sample_resources(enabled):
 
 def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False,
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
-             rerank_depth=None, expanded_bilingual=True, stop_on_failure=True):
+             rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
+             fast_shortlist=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -275,6 +276,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
     from maintidoc.security.identity import SecurityError
     from s4_recovery_evidence import exclusive_timing
 
+    if fast_shortlist and rerank_depth != 0:
+        raise ValueError('Fast shortlist requires zero rerank depth')
     results = []
     with TemporaryDirectory(prefix="private-", dir=out) as folder:
         private = Path(folder).resolve()
@@ -304,6 +307,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                 if rerank_depth is not None:
                     app.CANDIDATE_RERANK_DEPTH = rerank_depth
                     app.CANDIDATE_EXPANDED_BILINGUAL = expanded_bilingual
+                if fast_shortlist:
+                    app.CANDIDATE_FAST_SHORTLIST = True
                 targets = (tracked or {}).get(case["id"], ())
                 with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
                         tracked=targets, all_passages=trace_candidates) as capture:
