@@ -353,8 +353,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                                                       photo_sha=photo["sha256"] if photo else None,
                                                       images=int(mode == "image"), documentary_only=True, corpus_mode=True,
                                                       progress=progress, app=app)
-                            if profile_resources:
-                                row["wall_seconds"] = perf_counter() - started
+                            # Same completion boundary regardless of resource sampler.
+                            row["wall_seconds"] = perf_counter() - started
                         row.update(status="COMPLETE", model_calls=result["execution"]["budget"]["model"],
                                    mcp_calls=result["execution"]["budget"]["mcp"],
                                    performance=runtime_metrics(result["execution"]), **evaluate_answer(this_case, result))
