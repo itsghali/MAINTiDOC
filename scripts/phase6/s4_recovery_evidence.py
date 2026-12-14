@@ -110,10 +110,10 @@ def replay_rerank_depths(evidence):
             'depths': {depth: dict(summary) for depth, summary in summaries.items()}}
 
 
-def exclusive_timing(trace):
+def exclusive_timing(trace, *, root_operation='request.documentary'):
     """Partition the application wall interval into non-overlapping spans."""
     stages = trace["stages"]
-    roots = [stage for stage in stages if stage["operation"] == "request.documentary"]
+    roots = [stage for stage in stages if stage["operation"] == root_operation]
     if len(roots) != 1 or trace["dropped"]:
         return None
     root = roots[0]
