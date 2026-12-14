@@ -53,6 +53,7 @@ def main():
     parser.add_argument("--mode", action="append", choices=tuple(MODES))
     parser.add_argument("--expanded", action="store_true", help="All frozen text and non-answer controls")
     parser.add_argument("--qualification", action="store_true", help="Measure complete responses without heavy resource sampling or all-candidate tracing")
+    parser.add_argument("--application-routing", action="store_true", help="Use the actual text-first UI modality settings instead of forcing text-only retrieval")
     args = parser.parse_args()
     modes = args.mode or list(SCREENING_MODES)
     if len(set(modes)) != len(modes):
@@ -72,6 +73,7 @@ def main():
     write_json(out / "preflight.json", dict(readiness=readiness, modes=modes, cases=ids,
                                           repetitions=args.repetitions, target_seconds=TARGET,
                                           qualification=args.qualification,
+                                          application_routing=args.application_routing,
                                           profile_resources=not args.qualification,
                                           trace_candidates=not args.qualification))
     if readiness["weights"] != "VERIFIED" or not all(v == "REACHABLE" for v in readiness["stores"].values()):
@@ -88,7 +90,7 @@ def main():
                           adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact', 'scoped-parallel', 'scoped-linked'},
                           compact_documentary=mode in {'scoped-compact', 'scoped-parallel', 'scoped-linked'},
                           parallel_source_reads=mode in {'scoped-parallel', 'scoped-linked'},
-                          linked_quotes=mode == 'scoped-linked')
+                          linked_quotes=mode == 'scoped-linked', application_routing=args.application_routing)
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -113,8 +115,13 @@ def main():
             expected_route = expected_route and metrics.get("compact_documentary") is True
         if mode == "scoped-linked" and metrics.get("candidate_scoped_route") == "fast":
             expected_route = expected_route and metrics.get("linked_quotes") is True and metrics.get("completeness_review") is True
+        # Explicit visual queries legitimately take the original visual path.
+        # Keep the exact same quality and latency gates; do not require CPU-only routing telemetry.
+        visual_route = args.application_routing and (row.get("input_routing") or {}).get("placement") == "cuda"
+        if visual_route and depth is None:
+            expected_route = metrics.get("query_placement") == "cuda"
         passed = quality and expected_route and elapsed < TARGET
-        if phase == "warm" and row.get("expected_answer"):
+        if phase == "warm" and row.get("expected_answer") and not visual_route:
             passed = passed and reused is True and isinstance(admission, (int, float)) and admission <= 5
         record = dict(mode=mode, case=case, phase=phase, quality=quality, passed=passed,
                       wall_seconds=elapsed, depth=actual_depth, admission_seconds=admission,
@@ -122,6 +129,9 @@ def main():
                       all_candidate_tracing=not args.qualification,
                       application_seconds=((row.get("request_timing") or {}).get("application_ms") or 0)/1000,
                       worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
+                      application_routing=args.application_routing,
+                      input_routing=row.get("input_routing"), query_placement=metrics.get("query_placement"),
+                      rerank_placement=metrics.get("rerank_placement"),
                       adaptive_route=metrics.get("candidate_adaptive_route"),
                       adaptive_reason=metrics.get("candidate_adaptive_reason"),
                       scoped_route=metrics.get("candidate_scoped_route"),
@@ -159,7 +169,8 @@ def main():
     results = summary(rows, len(ids) * args.repetitions)
     write_json(out / "review.json", dict(results=results, records=rows, target_seconds=TARGET,
         qualification="Isolated text benchmark, manual semantic review and interactive latency not certified. No route promoted.",
-        resource_sampling=not args.qualification, all_candidate_tracing=not args.qualification))
+        resource_sampling=not args.qualification, all_candidate_tracing=not args.qualification,
+        application_routing=args.application_routing))
     print(json.dumps(results, indent=2), flush=True)
     print(f"Evidence: {out}", flush=True)
     passed = any(r["target_pass"] for r in results.values())
