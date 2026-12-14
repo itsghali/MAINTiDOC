@@ -193,7 +193,7 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
     shortlist_enabled = os.environ.get('MAINTIDOC_CANDIDATE_CHANNEL_SHORTLIST', '1') == '1'
     preserve_channels = shortlist_enabled and len(channels) > 1 and any(bilingual_channels)
     depth = getattr(app, 'CANDIDATE_RERANK_DEPTH', 20 if preserve_channels else 10)
-    if type(depth) is not int or depth not in {0, 5, 10, 20}:
+    if type(depth) is not int or depth not in {0, 3, 5, 10, 20}:
         raise IngestionError('INVALID_CONFIG')
     renderings = dict(zip(by_id, texts, strict=True))
     references, aliases, matches = {}, {}, {}
@@ -225,10 +225,14 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
     execution['candidate_route'] = route
     execution['candidate_count'] = len(ids)
     scores_by_text = {}
+    # Explicit benchmark-only hypothesis: preserve the bilingual/focused
+    # shortlist even when no cross-encoder is requested. Default ranking is
+    # unchanged; this is not an evidence-confidence decision.
+    fast_shortlist = depth == 0 and getattr(app, 'CANDIDATE_FAST_SHORTLIST', False) is True
     if route == 'catalogue':
         # Rank exact evidence first. This never bypasses evidence verification.
         ids = sorted(ids, key=lambda cid: cid not in exact)
-    elif depth:
+    elif depth or fast_shortlist:
         def score(batch):
             reply = app.worker(index, folder, 'rerank', question=question, texts=batch,
                                worker_placement='cpu_fp32')
@@ -244,11 +248,15 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             lookup_preferred, strong = (preferred_lookup(question, ids, by_id, owners)
                                         if shortlist_enabled and len(channels) > 1 else ([], []))
             preferred = list(dict.fromkeys([*lookup_preferred, *preferred]))
+            shortlist_depth = depth or 5
             if preserve_channels or preferred:
-                ids = channel_preserving_order(ids, bilingual_channels, limit=depth, preferred=preferred)
-                track_passages('fusion.channel_shortlist', (by_id[cid].payload for cid in ids[:depth]))
-            track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
-            ids = rerank_prefix(ids, renderings, score, limit=depth)
+                ids = channel_preserving_order(ids, bilingual_channels, limit=shortlist_depth, preferred=preferred)
+                track_passages('fusion.channel_shortlist', (by_id[cid].payload for cid in ids[:shortlist_depth]))
+            if fast_shortlist:
+                execution['candidate_fast_shortlist'] = True
+            else:
+                track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
+                ids = rerank_prefix(ids, renderings, score, limit=depth)
             # For a uniquely matched explicit manual and component, retain one
             # scored direct reference passage at the front of the context. All
             # other candidates and neural scores remain available to review.
