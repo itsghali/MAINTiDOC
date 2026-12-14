@@ -12,8 +12,9 @@ sys.path.insert(0, str(ROOT / "scripts/phase1"))
 PRIMARY = ("control-series-icon", "text-searchline")
 MODES = {"reference": (None, False), "zero-shortlist": (0, True),
          "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False),
-         "scoped-zero": (None, False), "scoped-compact": (None, False)}
-SCREENING_MODES = ("scoped-compact",)
+         "scoped-zero": (None, False), "scoped-compact": (None, False),
+         "scoped-parallel": (None, False)}
+SCREENING_MODES = ("scoped-parallel",)
 TARGET = 10.0
 
 
@@ -80,8 +81,9 @@ def main():
         report = run_live([by_id[case]], folder, profile_resources=True,
                           trace_candidates=True, stop_on_failure=False,
                           rerank_depth=depth, fast_shortlist=shortlist,
-                          adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact'},
-                          compact_documentary=mode == 'scoped-compact')
+                          adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact', 'scoped-parallel'},
+                          compact_documentary=mode in {'scoped-compact', 'scoped-parallel'},
+                          parallel_source_reads=mode == 'scoped-parallel')
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -95,14 +97,14 @@ def main():
         if mode == "adaptive" and row.get("expected_answer"):
             expected_route = (metrics.get("candidate_adaptive_route") in {"fast", "deep"}
                               or metrics.get("candidate_route") == "catalogue")
-        if mode in {"scoped-zero", "scoped-compact"} and row.get("expected_answer"):
+        if mode in {"scoped-zero", "scoped-compact", "scoped-parallel"} and row.get("expected_answer"):
             expected_route = ((metrics.get("candidate_scoped_route") == "fast" and actual_depth == 0)
                               or (metrics.get("candidate_scoped_route") == "deep" and actual_depth in (10, 20))
                               or metrics.get("candidate_route") == "catalogue")
         if mode == "zero-shortlist" and row.get("expected_answer"):
             expected_route = expected_route and (metrics.get("candidate_fast_shortlist") is True
                                                  or metrics.get("candidate_route") == "catalogue")
-        if mode == "scoped-compact" and metrics.get("candidate_scoped_route") == "fast":
+        if mode in {"scoped-compact", "scoped-parallel"} and metrics.get("candidate_scoped_route") == "fast":
             expected_route = expected_route and metrics.get("compact_documentary") is True
         passed = quality and expected_route and elapsed < TARGET
         if phase == "warm" and row.get("expected_answer"):
@@ -127,7 +129,9 @@ def main():
         print("REACTIVE", json.dumps(record, ensure_ascii=True), flush=True)
 
     try:
-        execute("reference", PRIMARY[0], "prime")
+        # Warm the requested route instead of running an unrelated expensive
+        # reference reranker when screening a fast-path-only candidate.
+        execute(modes[0], PRIMARY[0], "prime")
         # Interleave configurations and reverse order between repetitions.
         for repetition in range(args.repetitions):
             for case in (ids if repetition % 2 == 0 else tuple(reversed(ids))):
