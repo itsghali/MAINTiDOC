@@ -52,6 +52,7 @@ def main():
     parser.add_argument("--repetitions", type=int, default=1, choices=(1, 2, 3))
     parser.add_argument("--mode", action="append", choices=tuple(MODES))
     parser.add_argument("--expanded", action="store_true", help="All frozen text and non-answer controls")
+    parser.add_argument("--qualification", action="store_true", help="Measure complete responses without heavy resource sampling or all-candidate tracing")
     args = parser.parse_args()
     modes = args.mode or list(SCREENING_MODES)
     if len(set(modes)) != len(modes):
@@ -69,7 +70,10 @@ def main():
     out.mkdir(parents=True, exist_ok=False)
     readiness = runtime_status(model)
     write_json(out / "preflight.json", dict(readiness=readiness, modes=modes, cases=ids,
-                                          repetitions=args.repetitions, target_seconds=TARGET))
+                                          repetitions=args.repetitions, target_seconds=TARGET,
+                                          qualification=args.qualification,
+                                          profile_resources=not args.qualification,
+                                          trace_candidates=not args.qualification))
     if readiness["weights"] != "VERIFIED" or not all(v == "REACHABLE" for v in readiness["stores"].values()):
         raise SystemExit(f"Preflight blocked; see {out}")
     rows = []
@@ -78,8 +82,8 @@ def main():
         depth, shortlist = MODES[mode]
         folder = out / f"{len(rows)+1:03d}-{mode}-{case}-{phase}"
         folder.mkdir()
-        report = run_live([by_id[case]], folder, profile_resources=True,
-                          trace_candidates=True, stop_on_failure=False,
+        report = run_live([by_id[case]], folder, profile_resources=not args.qualification,
+                          trace_candidates=not args.qualification, stop_on_failure=False,
                           rerank_depth=depth, fast_shortlist=shortlist,
                           adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact', 'scoped-parallel'},
                           compact_documentary=mode in {'scoped-compact', 'scoped-parallel'},
@@ -111,6 +115,9 @@ def main():
             passed = passed and reused is True and isinstance(admission, (int, float)) and admission <= 5
         record = dict(mode=mode, case=case, phase=phase, quality=quality, passed=passed,
                       wall_seconds=elapsed, depth=actual_depth, admission_seconds=admission,
+                      resource_sampling=not args.qualification,
+                      all_candidate_tracing=not args.qualification,
+                      application_seconds=((row.get("request_timing") or {}).get("application_ms") or 0)/1000,
                       worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
                       adaptive_route=metrics.get("candidate_adaptive_route"),
                       adaptive_reason=metrics.get("candidate_adaptive_reason"),
@@ -141,7 +148,8 @@ def main():
         app.release_worker()
     results = summary(rows, len(ids) * args.repetitions)
     write_json(out / "review.json", dict(results=results, records=rows, target_seconds=TARGET,
-        qualification="Isolated text benchmark, manual semantic review and interactive latency not certified. No route promoted."))
+        qualification="Isolated text benchmark, manual semantic review and interactive latency not certified. No route promoted.",
+        resource_sampling=not args.qualification, all_candidate_tracing=not args.qualification))
     print(json.dumps(results, indent=2), flush=True)
     print(f"Evidence: {out}", flush=True)
     passed = any(r["target_pass"] for r in results.values())
