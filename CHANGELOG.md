@@ -4733,3 +4733,8 @@ Owner evidence at b3221dc: 82 focused tests PASS; both text cases fast/depth 0/q
 ## CHG-0293 — 2026-12-14 — P6-S4 scoped-parallel evidence and qualification protocol
 
 Owner evidence at 208c7d6: 85 focused tests PASS; both scoped fast/depth-zero warm answers pass quality, Series 9.760 s PASS and Searchline 10.969 s FAIL against strict <10 s, median 10.364 s. Add explicit qualification switch without heavy resource sampling or all-candidate tracing, retaining all answer/authorization/citation/semantic checks and completion timing boundary. Record instrumentation and application time. No inference pipeline modification, no retrospective reclassification of failed screening, no promotion or phase closure. New qualification option not locally executed. See scripts/phase6/S4_REACTIVE_RAG.md.
+
+
+## CHG-0294 — 2026-12-14 — P6-S4 completeness and linked-quotation candidate
+
+Owner evidence at 04076d4: 85 focused tests PASS; six warm results 5/6 quality, 2/6 latency, 1/6 combined, median 10.830 s. Failed Series answer has correct p23-paragraph-458 citation and frequency, omits identity. Preserve retrieval; add isolated scoped-linked mode with explicit complete-answer generation/critic instructions and short source-bound quote references resolved to original evidence before unchanged canonical validation/review. No generic completeness guarantee, no claimed speedup. New tests and live validation pending, defaults unchanged, no promotion or closure. See scripts/phase6/S4_REACTIVE_RAG.md.
