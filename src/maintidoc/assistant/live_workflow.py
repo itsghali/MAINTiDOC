@@ -142,7 +142,13 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     sources=None;corpus_status=None
     if corpus_mode:
         from maintidoc.assistant.corpus import open_sources, CORPUS_SHA
-        sources,corpus_status=open_sources(app)
+        # Reactive local UI prewarms and initializes stores before the form is
+        # enabled. Still read and authorize the current corpus on every turn.
+        # Do not run docker compose up / initialize schema on each question.
+        if app is sys.modules.get('assistant_service') and os.environ.get('MAINTIDOC_REACTIVE_UI') == '1':
+            sources,corpus_status=open_sources(app,start_stores=False)
+        else:
+            sources,corpus_status=open_sources(app)
         first=sources[0];document=first['document'];job=first['job'];index=first['index']
         row=first['row'];principal=first['principal'];session_source=CORPUS_SHA
         folder=Path(getattr(app,'EXECUTION_ROOT',app.ROOT/'data/presentation/corpus_runs'))/uuid4().hex
