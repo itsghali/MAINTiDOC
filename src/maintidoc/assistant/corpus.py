@@ -498,7 +498,7 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             # Fetch aligned cause/solution columns for any selected anchor, under its own ACL.
             # Focused questions need the chosen passages themselves. Neighboring
             # procedure columns may fill spare slots without displacing them.
-            keep_chosen = bool(photo_seeds) or bool(execution.get('component_lookup', {}).get('direct_match')) or (candidate_mode and any(
+            keep_chosen = bool(photo_seeds) or execution.get('candidate_scoped_route') == 'fast' or bool(execution.get('component_lookup', {}).get('direct_match')) or (candidate_mode and any(
                 found['trace'].get('candidate', {}).get('channels', {}).get('focus')
                 for _, found in retrievals))
             expanded = list(chosen) if keep_chosen else []
