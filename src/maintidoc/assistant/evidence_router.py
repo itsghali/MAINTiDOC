@@ -4,6 +4,7 @@ Agreement is a ranking signal, not a proof of an answer. Never skip authorizatio
 generation review or reference validation. Do not enable this policy in production
 before local source-checked comparisons and owner review.
 """
+import re
 from maintidoc.assistant.candidate_ranking import lexical_tokens
 
 _GENERIC = frozenset({"manual", "manuel", "guide", "handbook", "notice", "instruction",
@@ -17,7 +18,8 @@ _FACTUAL = frozenset({"what", "which", "quel", "quelle", "quels", "quelles", "co
 
 
 def _scope_pairs(text):
-    tokens = lexical_tokens(text)
+    # Filenames may join equipment names with hyphens/underscores.
+    tokens = lexical_tokens(re.sub(r'[-_.:/]+', ' ', text))
     return {(a, b) for a, b in zip(tokens, tokens[1:])
             if a not in _GENERIC and b not in _GENERIC
             and min(len(a), len(b)) >= 3}
