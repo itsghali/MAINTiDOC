@@ -778,7 +778,9 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
 
 
 @observed('answer.generate')
-def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None):
+def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None,compact_documentary=False):
+    if type(compact_documentary) is not bool or (compact_documentary and (has_photo or attachments or not candidate_only or prompt_policy!='answer_v1' or review_policy!='evidence_check_v1')):
+        raise IngestionError('INVALID_REQUEST')
     validate_packet(evidence)
     validate_prompt_policy(prompt_policy,evidence,attachments,has_photo)
     validate_review_policy(review_policy,evidence,attachments,has_photo)
@@ -803,6 +805,17 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     if frequency_request:
         system += ('\nÉnonce explicitement la fréquence demandée dans une assertion avec son unité ou son intervalle. '
                    'La présence de la fréquence dans la citation seule ne complète pas la réponse.')
+    if compact_documentary:
+        # Shorter output, not a token cutoff or weaker grounding contract.
+        # Preserve multiple claims if required to cover all requested facts.
+        system += ('\nRéponds directement, sans introduction, répétition ni paraphrase de la question. '
+                   'Utilise une assertion courte si une seule citation soutient tous les faits demandés ; '
+                   'sinon garde les assertions distinctes nécessaires. Cite le plus court extrait continu '
+                   'qui justifie entièrement chaque assertion (au moins 12 caractères). '
+                   'Ne supprime aucune condition, valeur, unité ou distinction nécessaire. '
+                   'Ne propose pas d’hypothèse non demandée.')
+        prompt_meta['compact_documentary']=True
+        prompt_meta['effective_system_sha256']=digest(system.encode('utf-8'))
     if prompt_policy=='answer_v2':
         system,asset_hash=load_candidate_prompt(ROOT)
         generation_hashes['answer_v2']=asset_hash
