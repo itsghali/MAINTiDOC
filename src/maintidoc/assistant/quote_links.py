@@ -20,7 +20,7 @@ def quote_links_for(evidence):
     }
 
 
-def resolve_quote_links(value, links):
+def resolve_quote_links(value, links, *, required=False):
     if not isinstance(value, dict) or not isinstance(value.get('claims'), list):
         raise IngestionError('INVALID_RESPONSE')
     result=deepcopy(value)
@@ -28,6 +28,8 @@ def resolve_quote_links(value, links):
         if not isinstance(claim, dict) or not isinstance(claim.get('quote'), str):
             raise IngestionError('INVALID_RESPONSE')
         quote=claim['quote']
+        if required and quote not in links:
+            raise IngestionError('UNSUPPORTED_CITATION')
         if quote.startswith('@'):
             match=links.get(quote)
             if match is None or claim.get('source_id')!=match[0]:
