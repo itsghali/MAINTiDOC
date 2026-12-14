@@ -107,6 +107,10 @@ def test_linked_quotes_restore_exact_text_and_reject_wrong_source(tmp_path,monke
     assert result==ANSWER
     assert len(chats)==1 and meta['linked_quotes'] is True and meta['linked_quote_count']==1
     assert chats[0]['format']['properties']['claims']['items']['properties']['quote']['minLength']==3
+    assert chats[0]['format']['properties']['claims']['items']['properties']['quote']['enum']==['@S1']
+    assert meta['linked_quotes_required'] is True and meta['linked_quotes_used']==1
+    with pytest.raises(IngestionError,match='UNSUPPORTED_CITATION'):
+        resolve_quote_links(ANSWER,links,required=True)
     assert json.loads(chats[0]['messages'][1]['content'])['sources'][0]['quote_link']=='@S1'
     assert 'Ne raccourcis jamais en omettant un fait demandé' in chats[0]['messages'][0]['content']
     assert app.validate_answer(result,[SOURCE])==ANSWER
@@ -129,3 +133,26 @@ def test_linked_quote_review_preserves_independent_rejection(tmp_path,monkeypatc
     assert 'TOUTES les informations demandées' in calls[0]['messages'][0]['content']
     assert json.loads(calls[0]['messages'][1]['content'])['candidate']==ANSWER
     assert calls[0]['format']==app.review_schema(ANSWER,False)
+
+
+def test_required_quote_links_allow_bounded_literal_retry(tmp_path,monkeypatch):
+    chats=[]
+    def api(base,path,body=None,**kwargs):
+        if path=='/api/ps':return dict(models=[dict(name=app.MODEL,size=1,size_vram=1)])
+        if path=='/api/generate':return {}
+        assert path=='/api/chat'
+        chats.append(body)
+        # A backend that ignores the constrained first schema must not bypass
+        # server validation. The second attempt uses the original quote format.
+        return dict(message=dict(content=json.dumps(ANSWER)),total_duration=1)
+    monkeypatch.setattr(app,'api',api)
+    answer,meta=app.generate('Question TEST_ONLY',[SOURCE],[],4096,False,tmp_path,
+                             candidate_only=True,compact_documentary=True,linked_quotes=True)
+    assert answer==ANSWER
+    assert len(chats)==2 and meta['model_chat_calls']==2
+    assert meta['linked_quotes_required'] is True and meta['linked_quotes_used']==0
+    assert meta['citation_retry']['reason']=='UNSUPPORTED_CITATION'
+    first,second=[c['format']['properties']['claims']['items']['properties']['quote'] for c in chats]
+    assert first['enum']==['@S1']
+    assert second['minLength']==12 and ANSWER['claims'][0]['quote'] in second['enum']
+    assert '@S1' not in second['enum']
