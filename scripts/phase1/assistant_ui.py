@@ -24,12 +24,22 @@ def _startup():
 
 def panel(document):
     from maintidoc.assistant.live_workflow import saved_sessions,load_session
-    if os.environ.get('MAINTIDOC_PREWARM') == '1':
+    reactive = os.environ.get('MAINTIDOC_REACTIVE_UI') == '1'
+    ready = not reactive
+    if reactive or os.environ.get('MAINTIDOC_PREWARM') == '1':
         try:
             elapsed = _startup()
         except Exception:
-            st.warning('Préchargement indisponible. Les modèles seront vérifiés à la prochaine demande.')
+            if reactive:
+                st.warning('Assistant non prêt. Vérifie les services locaux et prépare au moins un manuel autorisé.')
+                if st.button('Réessayer le préchargement', key='assistant_prewarm_retry'):
+                    st.rerun()
+            else:
+                st.warning('Préchargement indisponible. Les modèles seront vérifiés à la prochaine demande.')
         else:
+            ready = True
+            if reactive:
+                st.success('Initialisation terminée — prêt à recevoir une question.')
             from assistant_service import CPU_IDLE_SECONDS
             st.caption(f'Préchargement initial effectué en {elapsed:.1f} s. Inactivité : CPU {CPU_IDLE_SECONDS // 60} min, Qwen/CUDA 5 min.')
     with st.expander('Questions enregistrées'):
@@ -60,13 +70,16 @@ def panel(document):
         if photos:
             photo_sha=st.selectbox("Photo à joindre à la question (facultatif)",[None]+[p['sha256'] for p in photos],
                                   format_func=lambda value:'Aucune photo' if value is None else next(p['original_filename'] for p in photos if p['sha256']==value),key='assistant_photo')
-        submitted=st.form_submit_button("Poser la question",type='primary')
-    if submitted:
+        submitted=st.form_submit_button("Poser la question",type='primary',disabled=not ready) if reactive else st.form_submit_button("Poser la question",type='primary')
+    if submitted and ready:
         st.session_state.pop('assistant_result',None)
         if not question.strip():
             st.warning("Saisis une question avant de lancer la recherche.")
         else:
             try:
+                if reactive:
+                    with st.chat_message('user'):
+                        st.text(question)
                 settings=automatic_settings(question,photo_sha)
                 with st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
                     if maintenance is not None:
@@ -193,7 +206,12 @@ def panel(document):
                 for claim in claims:st.text(claim['quote'])
             elif item['text']:st.text(item['text'])
             raw=source[item['source_sha256']] if 'corpus_sources' in result else source
-            st.image(render_page(raw,item['page']),width=480,alt=f'Page source {item["page"]} de la réponse')
+            # Expanded UI containers execute their contents even while closed.
+            # In reactive mode, render verified page images only on demand.
+            preview = not reactive or st.checkbox(
+                'Afficher la page originale', key='assistant_preview_'+str(session_id)+'_'+item['evidence_id'])
+            if preview:
+                st.image(render_page(raw,item['page']),width=480,alt=f'Page source {item["page"]} de la réponse')
             names={s['source_sha256']:s['profile']['title'] for s in result.get('corpus_sources',[])}
             st.caption('Document : '+names.get(item.get('source_sha256'),item['document_id'])+' · version : '+item['version'])
     st.caption('Vérifie les sources avant toute intervention.')
