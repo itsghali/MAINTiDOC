@@ -11,7 +11,8 @@ ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT / "scripts/phase1"))
 PRIMARY = ("control-series-icon", "text-searchline")
 MODES = {"reference": (None, False), "zero-shortlist": (0, True),
-         "depth-3": (3, False), "depth-5": (5, False)}
+         "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False)}
+SCREENING_MODES = ("reference", "zero-shortlist", "depth-3", "adaptive")
 TARGET = 10.0
 
 
@@ -50,7 +51,7 @@ def main():
     parser.add_argument("--mode", action="append", choices=tuple(MODES))
     parser.add_argument("--expanded", action="store_true", help="All frozen text and non-answer controls")
     args = parser.parse_args()
-    modes = args.mode or list(MODES)
+    modes = args.mode or list(SCREENING_MODES)
     if len(set(modes)) != len(modes):
         parser.error("Duplicate mode")
     if os.environ.get("MAINTIDOC_ASSISTANT_RUNTIME") != "optimized" or os.environ.get("MAINTIDOC_CANDIDATE_RETRIEVAL") != "1":
@@ -77,7 +78,8 @@ def main():
         folder.mkdir()
         report = run_live([by_id[case]], folder, profile_resources=True,
                           trace_candidates=True, stop_on_failure=False,
-                          rerank_depth=depth, fast_shortlist=shortlist)
+                          rerank_depth=depth, fast_shortlist=shortlist,
+                          adaptive_routing=mode == 'adaptive')
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -88,12 +90,20 @@ def main():
         # Refusal before retrieval may correctly have no worker or depth.
         expected_route = depth is None or actual_depth == depth or (
             row.get("safe_non_answer") is True and actual_depth is None)
+        if mode == "adaptive" and row.get("expected_answer"):
+            expected_route = (metrics.get("candidate_adaptive_route") in {"fast", "deep"}
+                              or metrics.get("candidate_route") == "catalogue")
+        if mode == "zero-shortlist" and row.get("expected_answer"):
+            expected_route = expected_route and (metrics.get("candidate_fast_shortlist") is True
+                                                 or metrics.get("candidate_route") == "catalogue")
         passed = quality and expected_route and elapsed < TARGET
         if phase == "warm" and row.get("expected_answer"):
             passed = passed and reused is True and isinstance(admission, (int, float)) and admission <= 5
         record = dict(mode=mode, case=case, phase=phase, quality=quality, passed=passed,
                       wall_seconds=elapsed, depth=actual_depth, admission_seconds=admission,
                       worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
+                      adaptive_route=metrics.get("candidate_adaptive_route"),
+                      adaptive_reason=metrics.get("candidate_adaptive_reason"),
                       evidence_folder=folder.name)
         rows.append(record)
         write_json(out / f"progress-{len(rows):03d}.json", record)
@@ -113,7 +123,9 @@ def main():
         qualification="Isolated text benchmark, manual semantic review and interactive latency not certified. No route promoted."))
     print(json.dumps(results, indent=2), flush=True)
     print(f"Evidence: {out}", flush=True)
-    return 0 if any(r["target_pass"] for r in results.values()) else 1
+    passed = any(r["target_pass"] for r in results.values())
+    print("SCREENING TARGET PASS (not promotion)" if passed else "SCREENING TARGET NOT MET", flush=True)
+    return 0 if passed else 1
 
 
 if __name__ == "__main__":
