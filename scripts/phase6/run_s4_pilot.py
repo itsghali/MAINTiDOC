@@ -164,6 +164,9 @@ def runtime_metrics(execution):
             "ollama_generation": generation.get("ollama"),
             "candidate_decision": generation.get("candidate_decision"),
             "compact_documentary": generation.get("compact_documentary", False),
+            "linked_quotes": generation.get("linked_quotes", False),
+            "linked_quote_count": generation.get("linked_quote_count"),
+            "completeness_review": review.get("completeness_review", False),
             "ollama_review": review.get("ollama"),
             "ollama_preload": generation.get("preload"),
             "retrieval_seconds": retrieval.get("timings"),
@@ -269,7 +272,7 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
              fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False,
-             parallel_source_reads=False):
+             parallel_source_reads=False, linked_quotes=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -287,6 +290,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
         raise ValueError('Fast shortlist requires zero rerank depth')
     if adaptive_routing and (rerank_depth is not None or fast_shortlist):
         raise ValueError('Adaptive routing cannot be combined with a fixed rerank depth')
+    if linked_quotes and not parallel_source_reads:
+        raise ValueError('Linked quotations require the isolated scoped-parallel route')
     if parallel_source_reads and not (scoped_ranking and compact_documentary):
         raise ValueError('Parallel source reads require the isolated scoped-compact route')
     if compact_documentary and not scoped_ranking:
@@ -332,6 +337,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     app.CANDIDATE_COMPACT_DOCUMENTARY = True
                 if parallel_source_reads and mode == 'text_only':
                     app.CANDIDATE_PARALLEL_SOURCE_READS = True
+                if linked_quotes and mode == 'text_only':
+                    app.CANDIDATE_LINKED_QUOTES = True
                 targets = (tracked or {}).get(case["id"], ())
                 with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
                         tracked=targets, all_passages=trace_candidates) as capture:
