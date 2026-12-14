@@ -449,3 +449,41 @@ def test_explicit_component_lookup_reserves_direct_passage_without_expanding_rer
     assert ranked[0][0].id == target
     assert len(ranked) == len(records)
     assert execution['component_lookup']['direct_match'] is True
+
+
+def test_open_sources_uses_live_profile_and_pdf_without_full_report_or_compose(world, monkeypatch):
+    calls = []
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Full report and startup must not run on reactive admission")
+    monkeypatch.setattr(app, 'ready_service', forbidden)
+    for document in world.docs:
+        index = app.service(document)
+        old = index.ingestion.profile_elements
+        def project(*args, _old=old, **kwargs):
+            calls.append('profile')
+            return _old(*args, **kwargs)
+        monkeypatch.setattr(index.ingestion, 'report', forbidden)
+        monkeypatch.setattr(index.ingestion, 'profile_elements', project)
+        old_source = index.ingestion.source
+        def source(*args, _old=old_source, **kwargs):
+            calls.append('pdf')
+            return _old(*args, **kwargs)
+        monkeypatch.setattr(index.ingestion, 'source', source)
+    sources, status = corpus.open_sources(app, start_stores=False)
+    assert status['indexed'] == len(world.docs)
+    assert calls == ['profile', 'pdf'] * len(world.docs)
+    assert all(s['profile']['excerpts'] for s in sources)
+
+
+def test_open_sources_rechecks_revision_after_pdf(world, monkeypatch):
+    document = world.docs[0]
+    index = app.service(document)
+    original = index.ingestion.source
+    def source(*args):
+        value = original(*args)
+        world.controls[document['sha256']]['revision'] += 1
+        return value
+    monkeypatch.setattr(index.ingestion, 'source', source)
+    sources, status = corpus.open_sources(app, start_stores=False)
+    assert status['excluded'] == 1
+    assert all(s['document']['sha256'] != document['sha256'] for s in sources)
