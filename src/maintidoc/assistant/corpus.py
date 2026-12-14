@@ -29,6 +29,23 @@ from maintidoc.assistant.grounding import authorize_packet, validate_packet, val
 CORPUS_SHA = digest(b'maintidoc-authorized-corpus-v1')
 
 
+def ordered_source_reads(app, fn, items):
+    """Experimental bounded I/O overlap; every source is verified afresh.
+
+    Each task gets its own copied context (including request identity, private
+    execution and diagnostics). Join all tasks before leaving the guard; never
+    return a partial result, cache authority, or run model calls here.
+    """
+    items = list(items)
+    if getattr(app, 'CANDIDATE_PARALLEL_SOURCE_READS', False) is not True or len(items) < 2:
+        return [fn(item) for item in items]
+    from concurrent.futures import ThreadPoolExecutor
+    from contextvars import copy_context
+    with ThreadPoolExecutor(max_workers=min(4, len(items)), thread_name_prefix='maintidoc-source') as pool:
+        futures = [pool.submit(copy_context().run, fn, item) for item in items]
+        return [future.result() for future in futures]
+
+
 def evidence_entry(number, record, source, kind, text='', score=None, adaptive=False):
     payload = record.payload
     return dict(evidence_id=f'S{number}', kind=kind, element_id=payload['element_id'],
@@ -115,7 +132,7 @@ def authorize(app,result):
             if existing is None:packet.append(e)
         max_items=64
         validate_packet(packet,max_items=max_items)
-    known={};sources={}
+    known={};sources={};checks=[]
     for snap in snapshots:
         sha=snap['source_sha256']
         if sha in known or sha not in catalog:raise IngestionError('ACCESS_DENIED')
@@ -124,18 +141,25 @@ def authorize(app,result):
             or job['generation_id']!=snap['generation_id']):raise IngestionError('ACCESS_DENIED')
         index=app.service(document)
         selected=[e for e in packet if e.get('source_sha256')==sha]
+        checks.append((sha,snap,document,index,selected))
+        known[sha]=snap
+
+    def verify_source(check):
+        sha,snap,document,index,selected=check
         with index.ingestion.database.read_transaction(), span('request.integrity'):
             _, principal = index._active(app.SUBJECT, snap['index_id'])
             if sorted(principal.groups) != snap['groups']:
                 raise IngestionError('ACCESS_DENIED')
-            sources[sha]=authorize_packet(index,app.SUBJECT,snap['index_id'],snap['policy_revision'],
+            raw=authorize_packet(index,app.SUBJECT,snap['index_id'],snap['policy_revision'],
                                          snap['generation_id'],sha,selected,max_items=max_items)
             with span('request.integrity_profile'):
                 elements = index.ingestion.profile_elements(app.SUBJECT, snap['generation_id'],
                                                             policy_revision=snap['policy_revision'])
                 if profile(document, elements) != snap['profile']:
                     raise IngestionError('CONSISTENCY_FAILED')
-        known[sha]=snap
+        return sha,raw
+
+    sources=dict(ordered_source_reads(app,verify_source,checks))
     for e in packet:
         snap=known.get(e.get('source_sha256'))
         if not snap or e.get('index_id')!=snap['index_id'] or e.get('generation_id')!=snap['generation_id']:
