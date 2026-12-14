@@ -1,11 +1,15 @@
 param(
     [switch]$Benchmark,
+    [switch]$GenericPreview,
+    [switch]$ApplicationRouting,
     [switch]$Expanded,
     [switch]$Qualification,
     [ValidateSet(1,2,3)][int]$Repetitions = 1,
     [ValidateSet("reference","zero-shortlist","depth-3","depth-5","adaptive","scoped-zero","scoped-compact","scoped-parallel","scoped-linked")][string[]]$Mode
 )
 $ErrorActionPreference = "Stop"
+if ($GenericPreview -and $Benchmark) { throw "GenericPreview is an interactive-only option." }
+if ($ApplicationRouting -and -not $Benchmark) { throw "ApplicationRouting requires -Benchmark." }
 $root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
 Push-Location -LiteralPath $root
 $variables = @{
@@ -19,6 +23,8 @@ $variables = @{
     MAINTIDOC_QWEN_FIRST = "1"
     MAINTIDOC_PREWARM = "1"
     MAINTIDOC_REACTIVE_UI = "1"
+    MAINTIDOC_TEXT_FIRST = $(if ($GenericPreview) { "1" } else { "0" })
+    MAINTIDOC_GENERIC_PREVIEW = $(if ($GenericPreview) { "1" } else { "0" })
     LANGSMITH_TRACING = "false"
     LANGCHAIN_TRACING_V2 = "false"
 }
@@ -40,7 +46,7 @@ try {
         foreach ($flag in $testFlags) {
             [Environment]::SetEnvironmentVariable($flag, $null, "Process")
         }
-        & $python -B -m pytest -q tests/test_reactive_rag.py tests/test_runtime_integration.py tests/test_corpus.py tests/test_live_workflow.py tests/test_prompt_composition.py
+        & $python -B -m pytest -q tests/test_reactive_rag.py tests/test_runtime_integration.py tests/test_corpus.py tests/test_live_workflow.py tests/test_prompt_composition.py tests/test_request_router.py
         if ($LASTEXITCODE -ne 0) { throw "Focused unit gate failed; no live run started." }
         $env:MAINTIDOC_ASSISTANT_RUNTIME = "optimized"
         foreach ($flag in $testFlags) {
@@ -49,6 +55,7 @@ try {
         $arguments = @("-B", "-u", "scripts/phase6/run_reactive_rag.py", "--repetitions", "$Repetitions")
         if ($Expanded) { $arguments += "--expanded" }
         if ($Qualification) { $arguments += "--qualification" }
+        if ($ApplicationRouting) { $arguments += "--application-routing" }
         foreach ($item in $Mode) { $arguments += @("--mode", $item) }
         & $python @arguments
     } else {
