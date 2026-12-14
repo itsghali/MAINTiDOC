@@ -664,25 +664,39 @@ def timed_chat(operation, body):
         return response
 
 
-def prewarm_local():
-    """Opt-in Streamlit startup, independent of any user question or evidence."""
+def prewarm_local(*, verify_corpus=False):
+    """Opt-in Streamlit startup; no authorization or evidence cache across turns."""
     from tempfile import TemporaryDirectory
     from manual_processing import documents
     from maintidoc.assistant.budget import Budget, scope
 
     started = time.perf_counter()
-    for document in documents():
-        job = state(document)
-        if job and job.get('status') == 'INDEXED':
-            break
+    if verify_corpus:
+        import sys
+        from maintidoc.assistant.corpus import open_sources
+        sources, _ = open_sources(sys.modules[__name__])
+        entries = [(s['index'], s['job']) for s in sources]
     else:
-        raise IngestionError('DOCUMENT_NOT_INDEXED')
-    index = ready_service(document)
+        for document in documents():
+            job = state(document)
+            if job and job.get('status') == 'INDEXED':
+                break
+        else:
+            raise IngestionError('DOCUMENT_NOT_INDEXED')
+        entries = [(ready_service(document), job)]
+    index, job = entries[0]
     with runtime_request(), gpu_session(index), scope(Budget()), TemporaryDirectory() as temp:
-        row, _ = index._active(SUBJECT, job['index_id'])
-        models, enabled, _ = request_models(index.config, row['manifest']['models']['models'])
-        index._assistant_model_stamp = digest(canonical(models).encode())
-        index._assistant_cached_models = models if enabled else None
+        expected_models = None
+        versions = None
+        for current, current_job in entries:
+            row, _ = current._active(SUBJECT, current_job['index_id'])
+            models, enabled, _ = request_models(current.config, row['manifest']['models']['models'])
+            if verify_corpus:
+                if expected_models is not None and (models != expected_models or current.config.runtime_versions != versions):
+                    raise IngestionError('MODEL_UNAVAILABLE')
+                expected_models, versions = models, current.config.runtime_versions
+            current._assistant_model_stamp = digest(canonical(models).encode())
+            current._assistant_cached_models = models if enabled else None
         try:
             reauthorize = lambda: index._active(SUBJECT, job['index_id'])
             if QWEN_FIRST:
