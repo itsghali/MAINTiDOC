@@ -2,7 +2,7 @@ param(
     [switch]$Benchmark,
     [switch]$Expanded,
     [ValidateSet(1,2,3)][int]$Repetitions = 1,
-    [ValidateSet("reference","zero-shortlist","depth-3","depth-5")][string[]]$Mode
+    [ValidateSet("reference","zero-shortlist","depth-3","depth-5","adaptive")][string[]]$Mode
 )
 $ErrorActionPreference = "Stop"
 $root = (Resolve-Path (Join-Path $PSScriptRoot "../..")).Path
@@ -32,6 +32,19 @@ try {
         throw "Existing MAINTiDOC Python environment is required."
     }
     if ($Benchmark) {
+        # Keep mock-worker tests independent of real runtime configuration.
+        $testFlags = @("MAINTIDOC_CANDIDATE_RETRIEVAL", "MAINTIDOC_REQUEST_SERVICE_REUSE",
+                       "MAINTIDOC_QWEN_FIRST", "MAINTIDOC_PREWARM", "MAINTIDOC_REACTIVE_UI")
+        $env:MAINTIDOC_ASSISTANT_RUNTIME = "original"
+        foreach ($flag in $testFlags) {
+            [Environment]::SetEnvironmentVariable($flag, $null, "Process")
+        }
+        & $python -B -m pytest -q tests/test_reactive_rag.py tests/test_runtime_integration.py tests/test_corpus.py tests/test_live_workflow.py
+        if ($LASTEXITCODE -ne 0) { throw "Focused unit gate failed; no live run started." }
+        $env:MAINTIDOC_ASSISTANT_RUNTIME = "optimized"
+        foreach ($flag in $testFlags) {
+            [Environment]::SetEnvironmentVariable($flag, $variables[$flag], "Process")
+        }
         $arguments = @("-B", "-u", "scripts/phase6/run_reactive_rag.py", "--repetitions", "$Repetitions")
         if ($Expanded) { $arguments += "--expanded" }
         foreach ($item in $Mode) { $arguments += @("--mode", $item) }
