@@ -39,7 +39,7 @@ try {
         foreach ($flag in $testFlags) {
             [Environment]::SetEnvironmentVariable($flag, $null, "Process")
         }
-        & $python -B -m pytest -q tests/test_reactive_rag.py tests/test_runtime_integration.py tests/test_corpus.py tests/test_live_workflow.py
+        & $python -B -m pytest -q tests/test_reactive_rag.py tests/test_runtime_integration.py tests/test_corpus.py tests/test_live_workflow.py tests/test_prompt_composition.py
         if ($LASTEXITCODE -ne 0) { throw "Focused unit gate failed; no live run started." }
         $env:MAINTIDOC_ASSISTANT_RUNTIME = "optimized"
         foreach ($flag in $testFlags) {
