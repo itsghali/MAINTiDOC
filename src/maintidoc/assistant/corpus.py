@@ -241,6 +241,18 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
         execution['candidate_adaptive_reason'] = reason
         if path == 'fast':
             depth = 0
+    scoped_heads = []
+    if route != 'catalogue' and getattr(app, 'CANDIDATE_SCOPED_RANKING', False) is True:
+        from maintidoc.assistant.evidence_router import scoped_priority
+        if hasattr(app, 'CANDIDATE_RERANK_DEPTH') or getattr(app, 'CANDIDATE_ADAPTIVE_ROUTING', False):
+            raise IngestionError('INVALID_CONFIG')
+        scoped_heads, reason = scoped_priority(question, ids, retrieved, owners)
+        execution['candidate_scoped_route'] = 'fast' if scoped_heads else 'deep'
+        execution['candidate_scoped_reason'] = reason
+        if scoped_heads:
+            depth = 0
+            ids = scoped_heads + [cid for cid in ids if cid not in scoped_heads]
+            track_passages('fusion.scoped_shortlist', (by_id[cid].payload for cid in scoped_heads))
     scores_by_text = {}
     # Explicit benchmark-only hypothesis: preserve the bilingual/focused
     # shortlist even when no cross-encoder is requested. Default ranking is
