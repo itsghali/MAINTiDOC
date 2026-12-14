@@ -112,12 +112,18 @@ def panel(document):
         return
     try:
         session_id=result.get('orchestration',{}).get('session_id')
-        if session_id:
-            # Cached browser state cannot bypass current ownership, runtime,
-            # source authority or a newer committed draft revision.
-            result=load_session(document,session_id)
+        if (reactive and session_id and result.get('orchestration', {}).get('mode') == 'documentary'
+                and not result.get('photo_sha256')):
+            from maintidoc.assistant.live_workflow import load_session_with_sources
+            result,source=load_session_with_sources(document,session_id)
             st.session_state['assistant_result']=result
-        source=authorize_result(document,result)
+        else:
+            if session_id:
+                # Cached browser state cannot bypass current ownership, runtime,
+                # source authority or a newer committed draft revision.
+                result=load_session(document,session_id)
+                st.session_state['assistant_result']=result
+            source=authorize_result(document,result)
     except (IngestionError,ManualImportError):
         st.error("La réponse précédente doit être régénérée : les preuves, les droits ou leur vérification ne sont plus valides.")
         return
