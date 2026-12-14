@@ -258,6 +258,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                 and getattr(app, 'CANDIDATE_COMPACT_DOCUMENTARY', False) is True
                 and prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'):
             options['compact_documentary'] = True
+            if getattr(app, 'CANDIDATE_LINKED_QUOTES', False) is True:
+                options['linked_quotes'] = True
         value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True,**options)
         # Strict JSON decoding occurs before the LangChain parser, preserving P2's
         # refusal of malformed JSON rather than accepting partial JSON repairs.
@@ -281,7 +283,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                 hypotheses_safe=[],outside_documentary_role=False,photo_status='not_provided'))
             return verification['critique']
         progress('Vérification des références…')
-        _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder)
+        review_options = {'check_completeness': True} if generation.get('linked_quotes') is True else {}
+        _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
         if verification['prompt_sha256']!=generation['prompt_sha256']:
             raise IngestionError('CONSISTENCY_FAILED')
         return verification['critique']
