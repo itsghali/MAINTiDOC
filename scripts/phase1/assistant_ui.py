@@ -13,9 +13,13 @@ from presentation_data import render_page
 
 def ask(document,question,visual,photo,pages,images,context,progress):
     from maintidoc.assistant.live_workflow import ask_workflow
+    options = {}
+    if os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1':
+        import assistant_service
+        options['app'] = assistant_service
     return ask_workflow(document,question,visual,photo,pages,images,context,progress,
                         equipment_id=None,
-                        documentary_only=True,corpus_mode=True)
+                        documentary_only=True,corpus_mode=True,**options)
 
 
 @st.cache_resource(show_spinner='Préchargement des modèles locaux…')
@@ -30,6 +34,8 @@ def panel(document):
     generic_preview = os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1'
     submitted_at = None
     backend_seconds = None
+    request_trace = None
+    display_trace = None
     if generic_preview:
         st.caption('Aperçu expérimental : routage texte en priorité, contrôles documentaires conservés.')
     ready = not reactive
@@ -93,10 +99,13 @@ def panel(document):
                 settings=automatic_settings(question,photo_sha)
                 if generic_preview:
                     from assistant_service import capture_worker_diagnostic
+                    from maintidoc.observability import capture_request_diagnostics
                     capture = capture_worker_diagnostic()
+                    timing_capture = capture_request_diagnostics()
                 else:
                     capture = nullcontext([])
-                with capture as worker_diagnostics, st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
+                    timing_capture = nullcontext(None)
+                with capture as worker_diagnostics, timing_capture as request_trace, st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
                     if maintenance is not None:
                         from maintenance_ui import ask_maintenance
                         result=ask_maintenance(document,question,settings,photo_sha,
@@ -146,7 +155,13 @@ def panel(document):
         if (reactive and session_id and result.get('orchestration', {}).get('mode') == 'documentary'
                 and not result.get('photo_sha256')):
             from maintidoc.assistant.live_workflow import load_session_with_sources
-            result,source=load_session_with_sources(document,session_id)
+            if generic_preview:
+                import assistant_service
+                from maintidoc.observability import capture_request_diagnostics
+                with capture_request_diagnostics() as display_trace:
+                    result,source=load_session_with_sources(document,session_id,app=assistant_service)
+            else:
+                result,source=load_session_with_sources(document,session_id)
             st.session_state['assistant_result']=result
         else:
             if session_id:
@@ -197,6 +212,11 @@ def panel(document):
         depth = retrieval.get('candidate_rerank_depth')
         st.caption(f'Réponse vérifiée (serveur → affichage demandé) : {elapsed:.2f} s · moteur : {backend_seconds:.2f} s')
         with st.expander('Diagnostic de réactivité (expérimental)'):
+            def timings(trace, root):
+                if trace is None: return None
+                from s4_recovery_evidence import exclusive_timing
+                result = exclusive_timing(trace.snapshot(), root_operation=root)
+                return None if result is None else {k:round(v/1000,3) for k,v in result['exclusive_ms'].items()}
             st.json(dict(
                 query_placement=retrieval.get('placement'),
                 visual_requested=bool(result.get('request', {}).get('visual_query')),
@@ -209,7 +229,11 @@ def panel(document):
                 generation_seconds=generation.get('generation_seconds'),
                 review_seconds=review.get('review_seconds'),
                 linked_quotes_used=generation.get('linked_quotes_used'),
-                backend_seconds=round(backend_seconds,3), server_display_enqueue_seconds=round(elapsed,3)))
+                backend_seconds=round(backend_seconds,3), server_display_enqueue_seconds=round(elapsed,3),
+                worker_reused=(retrieval.get('query') or {}).get('worker_reused'),
+                retrieval_timings=retrieval.get('timings'),
+                request_exclusive_seconds=timings(request_trace,'request.documentary'),
+                display_exclusive_seconds=timings(display_trace,'session.load')))
     workflow=result.get('orchestration',{})
     if workflow.get('history_mode')=='TEST_ONLY':
         st.warning('Démonstration : historique fictif, équipement de test. Aucun ticket créé.')
