@@ -12,8 +12,8 @@ sys.path.insert(0, str(ROOT / "scripts/phase1"))
 PRIMARY = ("control-series-icon", "text-searchline")
 MODES = {"reference": (None, False), "zero-shortlist": (0, True),
          "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False),
-         "scoped-zero": (None, False)}
-SCREENING_MODES = ("scoped-zero",)
+         "scoped-zero": (None, False), "scoped-compact": (None, False)}
+SCREENING_MODES = ("scoped-compact",)
 TARGET = 10.0
 
 
@@ -80,7 +80,8 @@ def main():
         report = run_live([by_id[case]], folder, profile_resources=True,
                           trace_candidates=True, stop_on_failure=False,
                           rerank_depth=depth, fast_shortlist=shortlist,
-                          adaptive_routing=mode == 'adaptive', scoped_ranking=mode == 'scoped-zero')
+                          adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact'},
+                          compact_documentary=mode == 'scoped-compact')
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -94,13 +95,15 @@ def main():
         if mode == "adaptive" and row.get("expected_answer"):
             expected_route = (metrics.get("candidate_adaptive_route") in {"fast", "deep"}
                               or metrics.get("candidate_route") == "catalogue")
-        if mode == "scoped-zero" and row.get("expected_answer"):
+        if mode in {"scoped-zero", "scoped-compact"} and row.get("expected_answer"):
             expected_route = ((metrics.get("candidate_scoped_route") == "fast" and actual_depth == 0)
                               or (metrics.get("candidate_scoped_route") == "deep" and actual_depth in (10, 20))
                               or metrics.get("candidate_route") == "catalogue")
         if mode == "zero-shortlist" and row.get("expected_answer"):
             expected_route = expected_route and (metrics.get("candidate_fast_shortlist") is True
                                                  or metrics.get("candidate_route") == "catalogue")
+        if mode == "scoped-compact" and metrics.get("candidate_scoped_route") == "fast":
+            expected_route = expected_route and metrics.get("compact_documentary") is True
         passed = quality and expected_route and elapsed < TARGET
         if phase == "warm" and row.get("expected_answer"):
             passed = passed and reused is True and isinstance(admission, (int, float)) and admission <= 5
@@ -111,6 +114,13 @@ def main():
                       adaptive_reason=metrics.get("candidate_adaptive_reason"),
                       scoped_route=metrics.get("candidate_scoped_route"),
                       scoped_reason=metrics.get("candidate_scoped_reason"),
+                      compact_documentary=metrics.get("compact_documentary"),
+                      generation_seconds=metrics.get("vlm_generation_seconds"),
+                      review_seconds=metrics.get("vlm_review_seconds"),
+                      generation_tokens=(metrics.get("ollama_generation") or {}).get("eval_count"),
+                      rerank_seconds=((metrics.get("cuda_workers") or {}).get("rerank") or {}).get("seconds"),
+                      exclusive_seconds={k: round(v/1000, 3) for k, v in
+                          ((row.get("request_timing") or {}).get("exclusive_ms") or {}).items()},
                       evidence_folder=folder.name)
         rows.append(record)
         write_json(out / f"progress-{len(rows):03d}.json", record)
