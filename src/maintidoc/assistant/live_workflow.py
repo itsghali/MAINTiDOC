@@ -76,6 +76,7 @@ def load_session(document,session_id,*,app=None):
 
 
 @observed('session.load')
+@request_service_bindings
 def load_session_with_sources(document, session_id, *, app=None):
     """Return bytes from the final mandatory session guard for immediate display.
 
