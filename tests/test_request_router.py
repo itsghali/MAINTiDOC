@@ -192,3 +192,51 @@ def test_worker_manager_selection(kwargs, expected):
     finally:
         for manager in managers.values():
             manager.release()
+
+
+@pytest.mark.parametrize("question", [
+    "Cause exacte de la panne quand voyant orange allumé ?",
+    "Que signifie un voyant rouge clignotant ?",
+    "What does an amber warning light mean?",
+    "Quelle est la tension nominale inscrite sur la plaque moteur ?",
+    "What is the recommended replacement interval in the maintenance table?",
+    "Quelle est la valeur maximale du tableau de spécifications ?",
+    "Quelle procédure suivre si la pompe s'arrête ?",
+    "Que signifie le symbole de surcharge ?",
+    "Quel est le code erreur associé à une température élevée ?",
+])
+def test_text_first_documentary_queries_do_not_activate_visual_worker(question):
+    from maintidoc.assistant.request_router import documentary_settings
+    settings = documentary_settings(question, text_first=True)
+    assert settings["visual"] == "" and settings["images"] == 0
+    assert query_placement(question, settings["visual"]) == Placement.CPU
+
+
+@pytest.mark.parametrize("question", [
+    "Montre-moi le schéma de câblage.",
+    "Où se trouve le fusible sur le schéma ?",
+    "Describe the diagram.",
+    "Show me the illustration of the assembly.",
+    "Analyse l'image.",
+    "Décris l’illustration.",
+    "Quel connecteur est indiqué dans la figure 2 ?",
+    "What part is visible in the drawing?",
+])
+def test_text_first_explicit_visual_queries_preserve_visual_path(question):
+    from maintidoc.assistant.request_router import documentary_settings
+    settings = documentary_settings(question, text_first=True)
+    assert settings["visual"] and settings["images"] == 1
+    assert query_placement(question, settings["visual"]) == Placement.CUDA
+
+
+def test_text_first_camera_input_and_legacy_behavior(monkeypatch):
+    from maintidoc.assistant.request_router import documentary_settings
+    q = "Cause exacte de la panne quand voyant orange allumé ?"
+    monkeypatch.delenv("MAINTIDOC_TEXT_FIRST", raising=False)
+    assert documentary_settings(q)["visual"]
+    monkeypatch.setenv("MAINTIDOC_TEXT_FIRST", "1")
+    assert documentary_settings(q)["images"] == 0
+    settings = documentary_settings(q, photo="registered-frame")
+    assert settings["images"] == 1
+    assert query_placement(q, settings["visual"], photo="registered-frame") == Placement.CUDA
+    assert documentary_settings("Liste tous les défauts visibles sur le schéma.", text_first=True)["visual"] == ""
