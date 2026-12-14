@@ -128,6 +128,7 @@ def main():
                       scoped_reason=metrics.get("candidate_scoped_reason"),
                       compact_documentary=metrics.get("compact_documentary"),
                       linked_quotes=metrics.get("linked_quotes"),
+                      linked_quotes_required=metrics.get("linked_quotes_required"),
                       linked_quote_count=metrics.get("linked_quote_count"),
                       linked_quotes_used=metrics.get("linked_quotes_used"),
                       completeness_review=metrics.get("completeness_review"),
