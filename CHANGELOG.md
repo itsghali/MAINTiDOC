@@ -4743,3 +4743,8 @@ Owner evidence at 04076d4: 85 focused tests PASS; six warm results 5/6 quality, 
 ## CHG-0295 — 2026-12-14 — P6-S4 constrained quotation serialization
 
 Owner evidence at c245095: 87 focused tests PASS, 6/6 warm quality, 2/6 strict latency, median 10.330 s, max 10.672 s. Optional quote links used 0 times in all seven requests despite five eligible sources each. Constrain first-pass wire quote schema to source-linked IDs only when all evidence qualifies; retain exact source restoration, existing canonical validation and independent completeness review, and bounded literal retry. One new mocked fallback test and additional assertions; local/live verification pending. No model, retrieval, security or acceptance-threshold changes. P6-S4 remains open. See scripts/phase6/S4_REACTIVE_RAG.md.
+
+
+## CHG-0296 — 2026-12-14 — P6-S4 generic low-latency recovery
+
+Owner manual tests report slow orange-indicator troubleshooting and ENCODING_FAILED for SAN-LAB 2000 RAID query. Legacy modality trigger on voyant confirmed in code; actual request durations and encoding root cause not established. Preserve c245095 (quality-screened) and fad11ac (unvalidated text-first/preview changes) as remote backup refs. New feat/p6-s4-generic-low-latency branch inherits candidate; add sanitized failure diagnostic in preview and independent recovery gates for unseen documents, mixed modality, application parity and holdout quality/latency. No main merge, phase closure, media implementation, new model, index or ACL change. New changes untested on target machine. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
