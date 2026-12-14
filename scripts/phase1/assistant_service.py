@@ -834,9 +834,11 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     # passages still require a literal continuous quote. Never synthesize
     # or repair a quotation using the model's statement.
     quote_links = {}
+    require_quote_links = False
     if linked_quotes:
         from maintidoc.assistant.quote_links import quote_links_for
         quote_links = quote_links_for(evidence)
+        require_quote_links = bool(quote_links) and len(quote_links) == len(evidence)
         system += ('\nPriorité absolue à la complétude : identifie chaque information demandée '
                    'avant de répondre. Si la question demande une identité ET une valeur, fréquence '
                    'ou condition, nomme explicitement cette identité et donne cette valeur, fréquence '
@@ -848,6 +850,12 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
                        'd’une source suffit à prouver une assertion, tu peux utiliser son quote_link '
                        'exact dans quote, avec le source_id correspondant. Sinon copie un extrait '
                        'continu exact comme auparavant. Les liens sont résolus par le serveur.')
+        if require_quote_links:
+            system += ('\nFORMAT PRIORITAIRE pour cette tentative : dans chaque claim, quote doit être '
+                       'le quote_link exact de la source choisie, jamais le texte recopié. '
+                       'Le serveur restaure le texte original. Choisis une source qui soutient '
+                       'entièrement chaque assertion ; conserve tous les faits demandés.')
+        prompt_meta['linked_quotes_required']=require_quote_links
         prompt_meta['linked_quotes']=True
         prompt_meta['linked_quote_count']=len(quote_links)
         prompt_meta['effective_system_sha256']=digest(system.encode('utf-8'))
@@ -881,7 +889,10 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     if quote_links:
         # Relax only the wire-format minimum. The restored canonical answer
         # still passes the original 12-character and evidence checks.
-        body['format']['properties']['claims']['items']['properties']['quote']['minLength']=3
+        quote_schema=body['format']['properties']['claims']['items']['properties']['quote']
+        quote_schema['minLength']=3
+        if require_quote_links:
+            quote_schema['enum']=list(quote_links)
     response=timed_chat('ollama.generate',body)
     prompt_meta['ollama'] = ollama_metrics(response)
     if trace:write_text(trace/'generation-response.json',json.dumps(response,ensure_ascii=False,indent=2),encoding='utf-8')
@@ -892,7 +903,7 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
         candidate=parse_message(response)
         if quote_links:
             from maintidoc.assistant.quote_links import resolve_quote_links
-            candidate=resolve_quote_links(candidate,quote_links)
+            candidate=resolve_quote_links(candidate,quote_links,required=require_quote_links)
             prompt_meta['linked_quotes_used']=sum(
                 before['quote']!=after['quote']
                 for before,after in zip(parse_message(response)['claims'],candidate['claims'],strict=True)
@@ -927,7 +938,7 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
                              'chiffré équivalent). La citation doit contenir le passage qui justifie '
                              'cette fréquence. Ne déduis ni n’invente une valeur absente de la source.')
         if linked_quotes:
-            retry_system += ('\nPour cette nouvelle tentative, n’utilise aucun quote_link : '
+            retry_system += ('\nCette instruction remplace le format de citation de la première tentative. '\n                             'Pour cette nouvelle tentative, n’utilise aucun quote_link : '
                              'copie les extraits exacts autorisés dans quote. Réponds à chaque partie de la question.')
         retry_schema = schema(evidence,has_photo)
         retry_schema['properties']['claims']['items']['properties']['quote'].update(enum=choices,minLength=12)
