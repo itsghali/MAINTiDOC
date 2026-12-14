@@ -166,6 +166,7 @@ def runtime_metrics(execution):
             "compact_documentary": generation.get("compact_documentary", False),
             "linked_quotes": generation.get("linked_quotes", False),
             "linked_quote_count": generation.get("linked_quote_count"),
+            "linked_quotes_used": generation.get("linked_quotes_used", 0),
             "completeness_review": review.get("completeness_review", False),
             "ollama_review": review.get("ollama"),
             "ollama_preload": generation.get("preload"),
