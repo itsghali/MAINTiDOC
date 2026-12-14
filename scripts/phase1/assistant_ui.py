@@ -17,9 +17,9 @@ def ask(document,question,visual,photo,pages,images,context,progress):
 
 
 @st.cache_resource(show_spinner='Préchargement des modèles locaux…')
-def _startup():
+def _startup(verify_corpus=False):
     from assistant_service import prewarm_local
-    return prewarm_local()
+    return prewarm_local(verify_corpus=True) if verify_corpus else prewarm_local()
 
 
 def panel(document):
@@ -28,7 +28,7 @@ def panel(document):
     ready = not reactive
     if reactive or os.environ.get('MAINTIDOC_PREWARM') == '1':
         try:
-            elapsed = _startup()
+            elapsed = _startup(True) if reactive else _startup()
         except Exception:
             if reactive:
                 st.warning('Assistant non prêt. Vérifie les services locaux et prépare au moins un manuel autorisé.')
