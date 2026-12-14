@@ -1,6 +1,7 @@
 """Live local-owner demo adapter; reuse the existing phase1 services unchanged."""
 from maintidoc.observability import observed, span
 from datetime import datetime
+import hashlib
 import json
 import os
 from pathlib import Path
@@ -99,18 +100,41 @@ def start_services():
         raise IngestionError("STORAGE_UNAVAILABLE") from None
 
 
+def service_binding_stamp():
+    """Recheck the inputs of the default client factory, not backend authority.
+
+    This in-memory identity must never be exported (it covers private config).
+    Live PostgreSQL/Qdrant/MinIO verification remains mandatory at each gate.
+    """
+    from maintidoc.config import get_runtime_settings
+    try:
+        return (str(ROOT.resolve()), tuple(sorted(PORTS.items())), "maintidoc-ui",
+                str(get_runtime_settings().model_root),
+                hashlib.sha256((ROOT / ".env.s1").read_bytes()).digest(),
+                hashlib.sha256((ROOT / "data/phase1/s1/environment.json").read_bytes()).digest())
+    except (OSError, ValueError, TypeError):
+        raise IngestionError("STORAGE_UNAVAILABLE") from None
+
+
 def service(document, initialize=False):
     """Fixed local-owner profile; no roles or permissions come from uploaded data."""
+    return service_at(document, PORTS, "maintidoc-ui", initialize)
+
+
+def service_at(document, ports, bucket, initialize=False):
+    """Construct the local-owner clients for a caller-verified backend."""
     try:
         env = dict(line.split("=", 1) for line in (ROOT / ".env.s1").read_text().splitlines() if "=" in line)
         runtime = json.loads((ROOT / "data/phase1/s1/environment.json").read_text(encoding="utf-8"))
-        database = Postgres("host=127.0.0.1 port=15490 dbname=maintidoc user=maintidoc password=" + env["POSTGRES_PASSWORD"])
-        objects = Objects("127.0.0.1:19190", env["MINIO_ROOT_USER"], env["MINIO_ROOT_PASSWORD"], bucket="maintidoc-ui")
+        database = Postgres(f"host=127.0.0.1 port={ports['MAINTIDOC_S4_PG_PORT']} "
+                            "dbname=maintidoc user=maintidoc password=" + env["POSTGRES_PASSWORD"])
+        objects = Objects(f"127.0.0.1:{ports['MAINTIDOC_S4_MINIO_PORT']}", env["MINIO_ROOT_USER"],
+                          env["MINIO_ROOT_PASSWORD"], bucket=bucket)
         principals = {SUBJECT: Principal(frozenset({GROUP}), True), "denied": Principal(frozenset({"other"}))}
         # Explicit per-document allowance; original Config default and historical runs stay intact.
         config = Config(max_pages=int(document["pages"]), **runtime)
         ingestion = IngestionService(database, objects, principals, {GROUP, "other"}, {FAMILY}, config)
-        index = IndexService(ingestion, VectorStore("http://127.0.0.1:16390"))
+        index = IndexService(ingestion, VectorStore(f"http://127.0.0.1:{ports['MAINTIDOC_S4_QDRANT_PORT']}"))
         if initialize:
             ingestion.initialize()
             index.initialize()
@@ -158,8 +182,20 @@ def record_catalogue(document, record, root=ROOT):
         os.replace(temporary, path)
 
 
+def require_active_catalogue_root(root):
+    # The live adapter always uses the fixed application services. A separate
+    # filesystem catalogue does not create a separate backend.
+    if Path(root).resolve() != ROOT.resolve():
+        raise IngestionError("INVALID_CONFIG")
+
+
 @observed('ingestion.process')
 def process(document, with_index=True, root=ROOT):
+    return process_active(document, with_index, root, ready_service)
+
+
+def process_active(document, with_index, root, connect):
+    require_active_catalogue_root(root)
     document = current_document(document, root)
     directory = job_directory(document, root)
     with catalogue_lock(directory):
@@ -170,7 +206,7 @@ def process(document, with_index=True, root=ROOT):
         record.pop("error", None)
         publish_state(directory, record)
         try:
-            index = ready_service(document)
+            index = connect(document)
             request = Request(document_id="ui-" + document["sha256"], version="local-source-1",
                               equipment_type=FAMILY, authorized_groups=(GROUP,),
                               usage_authorization=document.get("usage_authorization", "Owner-authorized local maintenance demonstration"))
@@ -203,6 +239,7 @@ def process(document, with_index=True, root=ROOT):
 
 def load_live(document, root=ROOT):
     """Always consult current service authority; a saved job is not an ACL cache."""
+    require_active_catalogue_root(root)
     document = current_document(document, root)
     job = state(document, root)
     if not job or not job.get("generation_id"):

@@ -108,7 +108,7 @@ def test_question_has_no_selected_manual_and_answer_is_rendered(monkeypatch):
     at.text_area(key='assistant_question_text').set_value('Quelle est la référence ?')
     next(b for b in at.button if b.label=='Poser la question').click().run()
     assert not at.exception
-    assert calls==[(None,'Quelle est la référence ?','',3,1,4096)]
+    assert calls==[(None,'Quelle est la référence ?','',3,0,4096)]
     assert any('Précise la référence' in item.value for item in at.info)
 
 
@@ -124,10 +124,11 @@ def test_old_settings_cannot_change_automatic_request(monkeypatch):
     assert not any(b.label=='Tester Ollama' for b in at.button)
     at.text_area(key='assistant_question_text').set_value('Quelle tension ?')
     next(b for b in at.button if b.label=='Poser la question').click().run()
-    assert not at.exception and calls[0][2:]==('',None,3,1,4096)
+    assert not at.exception and calls[0][2:]==('',None,3,0,4096)
 
 
 def test_visual_intent_and_photo_get_bounded_automatic_settings():
+    assert assistant_ui.automatic_settings('Quelle tension ?')['images']==0
     assert assistant_ui.automatic_settings('liste tous les problemes')['images']==0
     assert assistant_ui.automatic_settings('liste tous les problemes','photo')['images']==1
     query='Quel schéma correspond à ce voyant ?'

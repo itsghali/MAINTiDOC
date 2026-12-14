@@ -103,7 +103,16 @@ def test_worker_reused_then_replaced_after_failure_without_replay(monkeypatch, t
     def lock(*args, **kwargs):
         yield
 
-    monkeypatch.setattr(app, 'ENGINE', None)
+    from maintidoc.assistant.worker_manager import WorkerManager
+
+    monkeypatch.setattr(
+        app, 'CPU_MANAGER',
+        WorkerManager(lambda profile: app.WorkerClient(profile))
+    )
+    monkeypatch.setattr(
+        app, 'CUDA_MANAGER',
+        WorkerManager(lambda profile: app.WorkerClient(profile))
+    )
     index = SimpleNamespace(config=SimpleNamespace(runtime_versions=()), _assistant_model_stamp='verified',
                             ingestion=SimpleNamespace(database=SimpleNamespace(lock=lock),
                                 config=SimpleNamespace(worker_python='python', worker_pythonpath='runtime')))
@@ -141,7 +150,7 @@ def test_worker_reused_then_replaced_after_failure_without_replay(monkeypatch, t
             assert warm['text'] != first['text']
             with app.gpu_session(index), pytest.raises(IngestionError, match='ENCODING_FAILED'):
                 app.worker(index, tmp_path, 'query', question='fail')
-            assert app.ENGINE is None and clients[0].closed
+            assert app.CUDA_MANAGER._client is None and clients[0].closed
             with app.gpu_session(index):
                 recovered = app.worker(index, tmp_path, 'query', question='after')
             assert recovered['execution']['worker_reused'] is False
@@ -303,13 +312,15 @@ def s4_pilot(monkeypatch):
 
 def test_lifecycle_trial_persists_first_failed_case_and_skips_remaining_cases(s4_pilot, monkeypatch, tmp_path):
     from maintidoc.assistant import live_workflow
+    from maintidoc.observability import span
 
     requests = []
 
     def ask(document, question, **kwargs):
         requests.append(question)
-        app.report_worker_failure('bge_encode', 'AttributeError', 'ENCODING_FAILED')
-        raise IngestionError('STAGE_FAILED')
+        with span('retrieval.encode'):
+            app.report_worker_failure('bge_encode', 'AttributeError', 'ENCODING_FAILED')
+            raise IngestionError('STAGE_FAILED')
 
     monkeypatch.setattr(live_workflow, 'ask_workflow', ask)
     cases = s4_pilot.CASES[:2]
@@ -320,6 +331,12 @@ def test_lifecycle_trial_persists_first_failed_case_and_skips_remaining_cases(s4
     assert failed['error'] == 'STAGE_FAILED'
     assert failed['worker_diagnostic'] == dict(
         operation='bge_encode', exception_class='AttributeError', code='ENCODING_FAILED')
+    diagnostic = (tmp_path / 'diagnostics-text-searchline-text_only.json').read_text(encoding='utf-8')
+    safe = json.loads(diagnostic)
+    assert safe["trace"]["stages"][0]["operation"] == "retrieval.encode"
+    assert safe["trace"]["stages"][0]["status"] == "error"
+    assert cases[0]["question"] not in diagnostic
+    assert not list(tmp_path.glob("private-*"))
     assert not (tmp_path / 'text-honeywell-text_only.json').exists()
 
 
@@ -381,7 +398,8 @@ def test_quick_lifecycle_runs_identical_fixtures_and_saves_each_trial(s4_pilot, 
             raise IngestionError('ENCODING_FAILED')
         charge('model', phase)
         assets = ['bge', 'clip_text', 'clip_processor', 'clip'] if phase == 'query' else ['reranker']
-        execution = dict(cpu_fallback=False, worker_reused=reused, cache_hits=assets if warm else [],
+        execution = dict(placement='cuda', device='TEST_GPU', cpu_fallback=False,
+                         worker_reused=reused, cache_hits=assets if warm else [],
                          cache_misses=[] if warm else assets, model_loading_seconds=0,
                          processor_loading_seconds=0, h2d_seconds=0, d2h_seconds=0,
                          inference_api_seconds=0, total_seconds=0)

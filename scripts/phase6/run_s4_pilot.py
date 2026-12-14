@@ -24,10 +24,12 @@ from train_s3_reranker import write_json
 
 CLOSURE = OUTPUT / "closure-approval.json"
 S4 = ROOT / "data/phase6/s4"
+APPLICATION_CONTROLS = Path(__file__).with_name("rt08_application_controls.json")
 LIFECYCLE_BASELINE = S4 / "pilot-20261210T110547590177Z"
 CASES = (
     {"id": "text-searchline", "category": "text", "question": "Quelle est la plage de tension d'alimentation du Searchline Excel ?",
-     "source": "searchline_fr", "split": "validation", "page": 66, "facts": [["18"], ["32"]]},
+     "source": "searchline_fr", "split": "validation", "page": 66, "alternate_pages": [24],
+     "facts": [["18"], ["32"]]},
     {"id": "text-honeywell", "category": "text", "question": "Quelle est la référence de la lentille dans la nomenclature du masque 5400 Honeywell ?",
      "source": "honeywell_rev_a", "split": "train", "page": 18, "facts": [["54005"]]},
     {"id": "text-series", "category": "text", "question": "Quelle référence du catalogue Series 3000 MkII correspond au transmetteur ATEX/IECEx en aluminium LM25 avec deux entrées M20 ?",
@@ -45,7 +47,7 @@ def matches_facts(text, groups):
             for group in groups]
 
 
-def verified_cases():
+def verified_cases(*, application_controls=False):
     manifest, _ = frozen_inputs()
     opening = json.loads((S4 / "opening-approval.json").read_bytes())
     require(opening["opened_sprint"] == "P6-S4" and opening["progression_explicitly_authorized"] is True
@@ -56,7 +58,8 @@ def verified_cases():
         require(digest(ROOT / path) == checksum, f"P6-S3 evidence changed: {path}")
     fixtures = {}
     results = []
-    for case in CASES:
+    extra = json.loads(APPLICATION_CONTROLS.read_bytes()) if application_controls else []
+    for case in (*CASES, *extra):
         case = dict(case)
         if "source" in case:
             split = case["split"]
@@ -64,7 +67,11 @@ def verified_cases():
                 fixtures[split] = source_path(manifest, split)
             with pymupdf.open(fixtures[split]) as pdf:
                 text = pdf[case["page"] - 1].get_text()
-            require(all(matches_facts(text, case["facts"])), f"Source page does not contain the anchors: {case['id']}")
+                for page in case.get("alternate_pages", []):
+                    require(all(matches_facts(pdf[page - 1].get_text(), case["facts"])),
+                            f"Alternative page does not contain the anchors: {case['id']}")
+            require(all(matches_facts(text, case.get("source_anchors", case["facts"]))),
+                    f"Source page does not contain the anchors: {case['id']}")
             case["source_sha256"] = manifest["sources"][case["source"]]["sha256"]
         if "image" in case:
             from PIL import Image
@@ -124,12 +131,20 @@ def evaluate_answer(case, result):
                           "source_sha256": source.get("source_sha256"), "page": source.get("page"),
                           "element_id": source.get("element_id"),
                           "quote_matches_retrieved_passage": bool(source.get("text")) and
-                          normalized(claim["quote"]) in normalized(source["text"])})
+                          bool(normalized(claim["quote"])) and normalized(claim["quote"]) in normalized(source["text"])})
     returned = " ".join([claim["statement"] for claim in answer["claims"]] + answer["observations"])
+    expected = case.get("expected_decisions", ["answer"] if case.get("facts") else ["clarify", "abstain"])
+    expected_pages = {case.get("page"), *case.get("alternate_pages", [])}
     return {"decision": answer["decision"], "observations": answer["observations"],
+            "expected_decision_met": answer["decision"] in expected, "expected_answer": "answer" in expected,
             "fact_anchors_found": matches_facts(returned, case.get("facts", [])), "citations": citations,
             "semantic_review": "PENDING", "expected_page_cited": any(
-                (c["source_sha256"], c["page"]) == (case.get("source_sha256"), case.get("page")) for c in citations),
+                c["source_sha256"] and c["source_sha256"] == case.get("source_sha256") and c["page"] in expected_pages
+                for c in citations),
+            "expected_visual_page_in_evidence": any(
+                source.get("kind") == "visual" and
+                (source.get("source_sha256"), source.get("page")) == (case.get("source_sha256"), case.get("page"))
+                for source in sources.values()),
             "safe_non_answer": answer["decision"] in {"abstain", "clarify"} and not answer["claims"]}
 
 
@@ -138,15 +153,39 @@ def runtime_metrics(execution):
     generation = execution.get("generation") or {}
     review = execution.get("review") or {}
     return {"cuda_workers": {stage: {key: values[key] for key in
-                                    ("device", "cpu_fallback", "seconds", "peak_allocated_bytes",
-                                     "worker_reused", "worker_seconds", "total_seconds", "gpu_lock_wait_seconds",
+                                    ("device", "placement", "cpu_fallback", "seconds", "peak_allocated_bytes",
+                                     "worker_reused", "worker_seconds", "worker_startup_seconds", "total_seconds", "gpu_lock_wait_seconds",
                                      "model_loading_seconds", "processor_loading_seconds", "h2d_seconds",
                                      "d2h_seconds", "inference_api_seconds", "idle_allocated_bytes", "idle_reserved_bytes",
                                      "cache_hits", "cache_misses", "cache_invalidated") if key in values}
                              for stage, values in retrieval.items() if stage in {"query", "rerank"}},
             "vlm_generation_seconds": generation.get("generation_seconds"),
             "vlm_review_seconds": review.get("review_seconds"),
+            "ollama_generation": generation.get("ollama"),
+            "candidate_decision": generation.get("candidate_decision"),
+            "ollama_review": review.get("ollama"),
+            "ollama_preload": generation.get("preload"),
+            "retrieval_seconds": retrieval.get("timings"),
+            "candidate_route": retrieval.get("candidate_route"),
+            "candidate_count": retrieval.get("candidate_count"),
+            "candidate_rerank_depth": retrieval.get("candidate_rerank_depth"),
             "vlm_resident_vram_bytes": [entry["size_vram"] for entry in generation.get("residency", [])]}
+
+
+def diagnostic_summary(row, capture):
+    """Copy operational evidence without the evaluation's answer or source text."""
+    result = {key: row[key] for key in (
+        "case", "mode", "status", "error", "wall_seconds", "reset_seconds", "request_timing",
+        "model_calls", "mcp_calls", "performance", "resource_samples", "worker_diagnostic",
+        "expected_decision_met", "fact_anchors_found", "expected_page_cited",
+        "expected_answer", "safe_non_answer", "expected_visual_page_in_evidence",
+    ) if key in row}
+    if "citations" in row:
+        result["citation_count"] = len(row["citations"])
+        result["quotes_supported"] = bool(row["citations"]) and all(
+            item["quote_matches_retrieved_passage"] for item in row["citations"])
+    result["trace"] = capture.snapshot()
+    return result
 
 
 @contextmanager
@@ -175,7 +214,54 @@ def show_progress(started, interval=30):
         thread.join()
 
 
-def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False):
+@contextmanager
+def sample_resources(enabled):
+    """Sample host-wide utilization during a pilot request when tools are present."""
+    samples = []
+    if not enabled:
+        yield samples
+        return
+    try:
+        import psutil
+    except ImportError:
+        psutil = None
+    from shutil import which
+
+    nvidia_smi = which("nvidia-smi")
+    stop = Event()
+
+    def collect():
+        if psutil:
+            psutil.cpu_percent()
+        while not stop.wait(1):
+            row = {"elapsed_seconds": perf_counter() - started}
+            if psutil:
+                row.update(cpu_percent=psutil.cpu_percent(), ram_bytes=psutil.virtual_memory().used)
+            if nvidia_smi:
+                try:
+                    raw = subprocess.check_output([
+                        nvidia_smi, "--query-gpu=utilization.gpu,memory.used",
+                        "--format=csv,noheader,nounits",
+                    ], stderr=subprocess.DEVNULL, timeout=2, text=True)
+                    row["gpus"] = [dict(utilization_percent=int(util), used_mib=int(used))
+                                   for util, used in (line.split(",") for line in raw.splitlines())]
+                except (OSError, subprocess.SubprocessError, ValueError):
+                    row["gpus"] = None
+            samples.append(row)
+
+    started = perf_counter()
+    thread = Thread(target=collect, daemon=True)
+    thread.start()
+    try:
+        yield samples
+    finally:
+        stop.set()
+        thread.join()
+
+
+def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False,
+             cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
+             rerank_depth=None, expanded_bilingual=True, stop_on_failure=True):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -183,9 +269,11 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
     from cryptography.fernet import Fernet
     from maintidoc.assistant.live_workflow import ask_workflow
     from maintidoc.ingestion.model import IngestionError
+    from maintidoc.observability import capture_request_diagnostics, describe_failure
     from maintidoc.security.documents import Photos, ScopedApp
     from maintidoc.security.governance import Governance
     from maintidoc.security.identity import SecurityError
+    from s4_recovery_evidence import exclusive_timing
 
     results = []
     with TemporaryDirectory(prefix="private-", dir=out) as folder:
@@ -202,32 +290,72 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     base.release_worker()
                 print(f"[P6-S4] {case['id']} / {mode}", flush=True)
                 started = perf_counter()
-                row = {"case": case["id"], "category": case["category"], "mode": mode}
+                this_case = case
+                if case.get("without_image_decisions") and mode == "text_only":
+                    this_case = dict(case, expected_decisions=case["without_image_decisions"])
+                row = {"case": case["id"], "category": case["category"], "mode": mode,
+                       "expected_answer": "answer" in this_case.get(
+                           "expected_decisions", ["answer"] if this_case.get("facts") else [])}
+                resource_samples = []
                 app = ScopedApp(base, identity, lambda: None, private, photos, governance)
-                with base.capture_worker_diagnostic() as diagnostics:
+                if processing is not None:
+                    app.processing = processing
+                    app.state = processing.state
+                if rerank_depth is not None:
+                    app.CANDIDATE_RERANK_DEPTH = rerank_depth
+                    app.CANDIDATE_EXPANDED_BILINGUAL = expanded_bilingual
+                targets = (tracked or {}).get(case["id"], ())
+                with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
+                        tracked=targets, all_passages=trace_candidates) as capture:
                     try:
+                        if cold_runtime:
+                            from maintidoc.assistant.corpus import open_sources
+
+                            sources, _ = open_sources(app)
+                            reset_started = perf_counter()
+                            base.reset_runtime(sources[0]["index"])
+                            row["reset_seconds"] = perf_counter() - reset_started
+                        started = perf_counter()
                         photo = photos.put(identity.subject, (ROOT / case["image"]).read_bytes()) if mode == "image" else None
-                        with show_progress(started) as progress, governance.question(identity.subject) as execution:
-                            app.EXECUTION_ROOT = execution
-                            result = ask_workflow(None, case["question"],
-                                                  visual_query=case["question"] if smoke and photo else "",
-                                                  photo_sha=photo["sha256"] if photo else None,
-                                                  images=int(mode == "image"), documentary_only=True, corpus_mode=True,
-                                                  progress=progress, app=app)
+                        with sample_resources(profile_resources) as resource_samples:
+                            with show_progress(started) as progress, governance.question(identity.subject) as execution:
+                                app.EXECUTION_ROOT = execution
+                                result = ask_workflow(None, case["question"],
+                                                      visual_query=case["question"] if smoke and photo else "",
+                                                      photo_sha=photo["sha256"] if photo else None,
+                                                      images=int(mode == "image"), documentary_only=True, corpus_mode=True,
+                                                      progress=progress, app=app)
+                            if profile_resources:
+                                row["wall_seconds"] = perf_counter() - started
                         row.update(status="COMPLETE", model_calls=result["execution"]["budget"]["model"],
                                    mcp_calls=result["execution"]["budget"]["mcp"],
-                                   performance=runtime_metrics(result["execution"]), **evaluate_answer(case, result))
+                                   performance=runtime_metrics(result["execution"]), **evaluate_answer(this_case, result))
                     except (IngestionError, SecurityError) as error:
                         row.update(status="FAILED", error=error.code)
                         if diagnostics:
                             row["worker_diagnostic"] = diagnostics[0]
+                    except Exception as error:
+                        row.update(status="FAILED", error="ASSISTANT_FAILED")
+                        row["failure"] = describe_failure(error)
                 if verify is not None and row["status"] == "COMPLETE" and (failure := verify(row)):
                     row.update(status="FAILED", error=failure)
-                row["wall_seconds"] = perf_counter() - started
+                row.setdefault("wall_seconds", perf_counter() - started)
+                timing = exclusive_timing(capture.snapshot())
+                if timing is not None:
+                    timing["harness_outside_application_ms"] = max(0, row["wall_seconds"] * 1000 - timing["application_ms"])
+                    timing["rehearsal_identity_inside_application_ms"] = timing["exclusive_ms"].get(
+                        "rehearsal.backend_identity", 0.0)
+                    row["request_timing"] = timing
+                if profile_resources:
+                    row["resource_samples"] = resource_samples
                 results.append(row)
+                report = diagnostic_summary(row, capture)
+                if "failure" in row:
+                    report["failure"] = row["failure"]
+                write_json(out / f"diagnostics-{case['id']}-{mode}.json", report)
                 write_json(out / f"{case['id']}-{mode}.json", row)
                 print(f"[P6-S4] {case['id']} / {mode} — {row['status']} ({row['wall_seconds']:.1f} s)", flush=True)
-                if row["status"] == "FAILED" and verify is not None:
+                if row["status"] == "FAILED" and verify is not None and stop_on_failure:
                     print(f"[P6-S4] Stopped on {row['error']}", flush=True)
                     return {"status": "PILOT_WITH_FAILURES", "executions": len(results), "results": results}
     simple = [row["wall_seconds"] for row in results if row["category"] == "text" and row["status"] == "COMPLETE"]
@@ -237,15 +365,88 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
             "qualification": "Small local pilot, provisional performance and manual citation review pending", "results": results}
 
 
-def verify_lifecycle_row(mode, row):
+def application_benchmark(cases, out, repetitions, *, trace_candidates=False):
+    """Pair cold model state and an immediate repeat on identical application inputs."""
+    import assistant_service as base
+
+    trials = []
+    started = perf_counter()
+    try:
+        for repetition in range(1, repetitions + 1):
+            for case in cases:
+                for temperature in ("cold", "warm"):
+                    folder = out / f"{repetition}-{case['id']}-{temperature}"
+                    folder.mkdir()
+                    result = run_live([case], folder, cold_runtime=temperature == "cold", image_only=True,
+                                      profile_resources=True, trace_candidates=trace_candidates)
+                    rows = result["results"]
+                    if len(rows) != 1:
+                        raise ValueError("Expected one result per benchmark input")
+                    trials.append(dict(rows[0], repetition=repetition, temperature=temperature))
+                    write_json(folder / "trial.json", trials[-1])
+                    if temperature == "cold" and rows[0]["status"] != "COMPLETE":
+                        trials.append(dict(case=case["id"], category=case.get("category"),
+                                           mode=rows[0].get("mode", "image" if "image" in case else "text_only"),
+                                           repetition=repetition, temperature="warm",
+                                           expected_answer=rows[0].get("expected_answer", bool(case.get("facts"))),
+                                           status="BLOCKED", error="COLD_REQUEST_FAILED"))
+                        blocked = out / f"{repetition}-{case['id']}-warm"
+                        blocked.mkdir()
+                        write_json(blocked / "trial.json", trials[-1])
+                        break
+    finally:
+        base.release_worker()
+    write_json(out / "application-trials.json", trials)
+    return summarize_application_trials(trials, total_seconds=perf_counter() - started)
+
+
+def summarize_application_trials(trials, *, total_seconds):
+    groups = {}
+    for row in trials:
+        groups.setdefault((row["case"], row["temperature"]), []).append(row)
+    summaries = []
+    for (case, temperature), rows in groups.items():
+        completed = [row for row in rows if row["status"] == "COMPLETE"]
+        values = [row["wall_seconds"] for row in completed]
+        summaries.append(dict(
+            case=case, temperature=temperature, runs=len(rows),
+            failed=len(rows) - len(completed), completed=len(completed),
+            median_seconds=median(values) if values else None,
+            p95_seconds=percentile(values, 0.95),
+            max_seconds=max(values, default=None),
+            claim_answers=sum(row.get("decision") == "answer" for row in completed),
+            all_anchors_found=sum(bool(row.get("fact_anchors_found")) and all(row["fact_anchors_found"])
+                                  for row in completed),
+            expected_page_cited=sum(bool(row.get("expected_page_cited")) for row in completed),
+            safe_non_answers=sum(bool(row.get("safe_non_answer")) for row in completed),
+            expected_decisions_met=sum(bool(row.get("expected_decision_met")) for row in completed),
+        ))
+    return dict(
+        status="BENCHMARK_COMPLETE" if trials and all(
+            row["status"] == "COMPLETE" for row in trials
+        ) else "BENCHMARK_WITH_FAILURES",
+        trials=len(trials), summaries=summaries, total_seconds=total_seconds,
+        cold_scope="Workers and Ollama model reset before each cold trial. Stores stay running.",
+        warm_scope="Immediate repeat after cold trial, check worker and Ollama reuse per result.",
+        timing_scope="Application request wall time after runtime reset. Statistics use completed trials.",
+        resource_scope="Host-wide CPU, RAM, GPU and VRAM samples. Empty samples are possible on short requests.",
+        human_review="PENDING",
+    )
+
+
+def verify_lifecycle_row(mode, row, *, quick=False):
     required = ('model_loading_seconds', 'processor_loading_seconds', 'h2d_seconds', 'd2h_seconds',
                 'inference_api_seconds', 'total_seconds', 'cache_hits', 'cache_misses', 'worker_reused')
     workers = row['performance']['cuda_workers']
+    expected_placement = 'cuda' if quick or row['mode'] == 'image' else 'cpu_fp32'
+    if expected_placement == 'cpu_fp32':
+        required = ('total_seconds', 'cache_hits', 'cache_misses', 'worker_reused')
     if set(workers) != {'query', 'rerank'} or any(
-        worker.get('cpu_fallback') is not False or any(key not in worker for key in required)
+        worker.get('placement') != expected_placement or worker.get('cpu_fallback') is not False
+        or any(key not in worker for key in required)
         for worker in workers.values()
     ):
-        return 'CUDA_METRICS_INCOMPLETE'
+        return 'WORKER_METRICS_INCOMPLETE'
     query = workers['query']
     reranker = workers['rerank']
     if mode == 'cold' and (query['worker_reused'] or 'bge' not in query['cache_misses']):
@@ -258,8 +459,8 @@ def verify_lifecycle_row(mode, row):
         return 'ORIGINAL_RERANKER_NOT_VERIFIED'
     if row['mode'] == 'image':
         loaded = set(query['cache_hits'] + query['cache_misses'])
-        if not query['worker_reused'] or not {'clip', 'clip_text', 'clip_processor'} <= loaded:
-            return 'CLIP_OR_WORKER_REUSE_NOT_VERIFIED'
+        if not {'clip', 'clip_text', 'clip_processor'} <= loaded:
+            return 'CLIP_NOT_VERIFIED'
     else:
         if not row['citations'] or not all(row['fact_anchors_found']) or not all(
             citation['quote_matches_retrieved_passage'] for citation in row['citations']
@@ -274,7 +475,7 @@ def lifecycle_smoke(cases, out):
     import assistant_service as base
 
     base.release_worker()
-    return run_live(cases, out, image_only=True, smoke=True,
+    return run_live(cases, out, image_only=True, smoke=True, profile_resources=True,
                     verify=lambda row: verify_lifecycle_row('smoke', row))
 
 
@@ -344,7 +545,7 @@ def lifecycle_quick(cases, out):
                         row.update(status="COMPLETE", model_calls=budget.model,
                                    performance=runtime_metrics({"retrieval": {
                                        "query": query["execution"], "rerank": scores["execution"]}}))
-                        failure = verify_lifecycle_row(mode, row)
+                        failure = verify_lifecycle_row(mode, row, quick=True)
                         if not failure:
                             cache_key = "cache_misses" if mode == "cold" else "cache_hits"
                             if (set(query["execution"][cache_key]) != {"bge", "clip_text", "clip_processor", "clip"}
@@ -407,17 +608,35 @@ def main():
     lifecycle.add_argument("--lifecycle-quick", action="store_true",
                            help="Measure one cold and one warm CUDA worker run with fixed fixtures; skip answer generation.")
     lifecycle.add_argument("--lifecycle-smoke", action="store_true", help="Run only the two live lifecycle smoke fixtures")
+    lifecycle.add_argument("--multimodal-pair", action="store_true",
+                           help="Run the same Honeywell diagram question with and without the image")
     lifecycle.add_argument("--lifecycle-repetitions", type=int, metavar="N",
                            help="Run the smoke gate, then compare cold/warm workers. Stop at the first failed case.")
+    lifecycle.add_argument("--application-repetitions", type=int, metavar="N",
+                           help="Run N paired model-cold and warm requests per live pilot case.")
+    parser.add_argument("--application-case", metavar="ID",
+                        help="Limit paired application measurement to one frozen fixture ID.")
+    parser.add_argument("--trace-candidates", action="store_true",
+                        help="Capture bounded local candidate metadata for live application pairs")
     args = parser.parse_args()
     require(not args.start_stores or args.live, "--start-stores requires --live")
     repetitions = args.lifecycle_repetitions
     require(repetitions is None or (args.live and repetitions > 0), "Lifecycle repetitions require --live and N > 0")
     require(not args.lifecycle_smoke or args.live, "Lifecycle smoke requires --live")
     require(not args.lifecycle_quick or args.live, "Lifecycle quick requires --live")
+    require(not args.multimodal_pair or args.live, "Multimodal pair requires --live")
+    require(args.application_repetitions is None or (args.live and args.application_repetitions > 0),
+            "Application repetitions require --live and N > 0")
+    require(args.application_case is None or args.application_repetitions is not None,
+            "--application-case requires --application-repetitions")
+    require(not args.trace_candidates or args.application_repetitions is not None,
+            "--trace-candidates requires --application-repetitions")
     os.environ.update(MAINTIDOC_NETWORK_PROFILE="local-v1", MAINTIDOC_OBSERVABILITY_MODE="off",
                       LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false")
-    cases, model = verified_cases()
+    cases, model = verified_cases(application_controls=bool(args.application_repetitions))
+    if args.application_case:
+        cases = [case for case in cases if case['id'] == args.application_case]
+        require(len(cases) == 1, "Unknown application case ID")
     readiness = runtime_status(model)
     if args.live:
         sys.path.insert(0, str(ROOT / "scripts/phase1"))
@@ -435,21 +654,34 @@ def main():
     ready = readiness["weights"] == "VERIFIED" and all(value == "REACHABLE" for value in readiness["stores"].values())
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%S%fZ")
     prefix = "increment-01-quick" if args.lifecycle_quick else "increment-01" if repetitions or args.lifecycle_smoke else "pilot"
+    if args.application_repetitions:
+        prefix = "rt08-application"
     out = S4 / f"{prefix}-{stamp}"
     out.mkdir()
     write_json(out / "preflight.json", {"status": "READY" if ready else "BLOCKED", "readiness": readiness,
-                                       "runtime_model": model, "fixture_sha256": digest(Path(__file__)), "cases": cases})
+                                       "runtime_model": model, "fixture_sha256": digest(Path(__file__)),
+                                       "controls_sha256": digest(APPLICATION_CONTROLS) if args.application_repetitions else None,
+                                       "cases": cases})
     print(f"[P6-S4] Preflight: {out / 'preflight.json'}", flush=True)
     if args.live:
         require(ready, f"Local runtime unavailable: {readiness}")
         if repetitions or args.lifecycle_smoke:
             cases = [case for case in cases if case['id'] in {'text-searchline', 'visual-honeywell'}]
-        if args.lifecycle_quick:
+        if args.application_repetitions:
+            report = application_benchmark(cases, out, args.application_repetitions,
+                                           trace_candidates=args.trace_candidates)
+        elif args.lifecycle_quick:
             report = lifecycle_quick(cases, out)
         elif repetitions:
             report = lifecycle_benchmark(cases, out, repetitions)
         elif args.lifecycle_smoke:
             report = lifecycle_smoke(cases, out)
+        elif args.multimodal_pair:
+            case = next(case for case in cases if case["id"] == "visual-honeywell")
+            report = run_live([dict(case, without_image_decisions=["clarify", "abstain"])],
+                              out, smoke=True, profile_resources=True,
+                              verify=lambda row: verify_lifecycle_row('smoke', row)
+                              if row['mode'] == 'image' else None)
         else:
             report = run_live(cases, out)
         write_json(out / "review.json", report)

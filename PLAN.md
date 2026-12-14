@@ -1,5 +1,18 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
+## P6-S4 — Stratégie de reprise du 14 décembre 2026
+
+L'instruction du propriétaire impose l'ordre ci-dessous. Repartir des preuves existantes et du point de retour vérifié. Changer une variable à la fois quand possible après identification du premier stade en échec. Conserver une correction seulement après un passage réel sans régression. Après deux essais infructueux sur la même hypothèse, réexaminer les preuves. Les [plans A–C](scripts/phase6/MAINTiDOC-P6-S4-Recovery-Plan.md) et [R01–R07](scripts/phase6/S4_MASTER_RECOVERY.md) décrivent les essais antérieurs. P6-S4 reste **In Progress**.
+
+| Priorité | Statut | Preuve ou condition |
+|---|---|---|
+| 1 · Exactitude | Vérifiée sur le lot de développement | Le [lot texte réel](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/integrated-text/review.json) passe 11/12 contrôles automatiques. La relecture confirme aussi « toutes les secondes » pour le pictogramme. Les 14 citations soutiennent les faits des 12 cas. La [photo Honeywell](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/integrated-diagram-final/review.json) répond 7600 avec la page 19 grâce au recadrage identique. |
+| 2 · Stabilité | Vérifiée sur les parcours contrôlés | La [coexistence isolée](data/phase6/s4/coexistence-isolated-20261213T215635018941Z.json) passe 7/7. Le profil optimisé termine les 12 cas texte, la paire photo et le rejeu photo final. La référence avec le profil original avait atteint le délai du worker CUDA. |
+| 3 · Latence | Objectif non qualifié | Le [banc apparié](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/latency-depth-pair-resumed/review.json) mesure 153,38 s après réinitialisation des modèles sur Series 3000. Sur quatre paires chaudes, la profondeur 5 améliore la médiane mais le maximum reste proche de 43 s. La [comparaison CPU](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/latency-cpu-threads/review.json) gagne 0,63 s à 12 threads sur Searchline. [Sans reclassement](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/latency-no-rerank/review.json), le pictogramme n'atteint plus la génération. Profondeur de référence et 8 threads conservés. |
+| 4 · Validation finale | Contrôles fonctionnels réussis, latence ouverte | [680 tests réussis](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/frequency-regression.xml). Le [formulaire Streamlit](scratch/p6-s4-recovery/sequential-baseline-20261214T180830787462Z/live-streamlit/review.json) affiche les citations Searchline, reprend la session et clarifie une référence absente. Le lot réel couvre aussi tableaux, pièces et image. Revue de clôture du sprint et livraison de Phase 6 en attente de décisions distinctes. |
+
+Configuration locale exercée. `MAINTIDOC_ASSISTANT_RUNTIME=optimized`, `MAINTIDOC_CANDIDATE_RETRIEVAL=1`, `MAINTIDOC_REQUEST_SERVICE_REUSE=1` et 8 threads CPU. Le test photo porte sur un recadrage de manuel reconnu par égalité de rendu. Les autres photos suivent le parcours documentaire courant.
+
 ## Appel vidéo temps réel obligatoire en Phase 7 — CHG-0201 — 2026-11-21
 
 **OWNER INSTRUCTION / MANDATORY.** Instruction propriétaire exacte : « non appel video is a must ». L'appel vidéo interactif en direct (`EXT-INT-010`) est intégré en cible obligatoire pour le produit final en Phase 7 (Web, Desktop, Mobile). L’agent analyse des images de la caméra dans le contexte du dialogue oral. WebRTC et les réglages d’analyse restent des pistes de conception précisées par CHG-0202. Cadrage technique mis à jour dans `scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md` et `docs/07_deployment_product/`. Phases 6 et 7 non ouvertes pour l'implémentation.
@@ -719,3 +732,20 @@ Premier essai réel RTC sur trois documents PASS,154,719s,4appels modèle/0MCP ;
 Trois recherches/rerankings CUDA réels supplémentaires retrouvent la bonne source : Installation Failed→Searchline63, nettoyage RU6500→respirateur76, alimentation→Searchline66. Ces trois essais sont de récupération uniquement, pas trois nouvelles réponses VLM. Une demande complète supplémentaire sur pièce absente ZXQ-999999 termine en abstention avec claims vides, aucun fait inventé. Révision et modèles inchangés pendant ces contrôles finaux ; cas connus, pas de qualité/p95 général certifié ni OCR régional nouveau livré.
 
 Preuves : scratch/global-implementation/review.json, final-regression.xml, rtc-final.json, real-ui.json, final-code.json ; dossier data/presentation/global_validation/9f2df7300daf4adf86bc0a8ddb78cd8e/summary.json. Guide reproductible scripts/phase3/GLOBAL_IMPLEMENTATION_README.md. Traces runtime corpus/global_validation exclues de Git, notes privées sauvegardées séparément. Aucun staging/commit/push. Aucune livraison humaine Phase3 ni ouverture MCP déduite de ces PASS.
+
+## CHG-0256 - Revue de reprise P6-S4
+
+**P6-S4 reste bloqué pour la qualification réelle.** Le contrôle stockage et le catalogue indexé doivent être vérifiés avant la décision de validation. Le lot de référence et le lot local ciblé réussissent. La série appariée, le lot représentatif et la vérification finale de l'interface attendent le poste propriétaire. [Rapport de reprise et preuves](scripts/phase6/S4_FINAL_RECOVERY.md)
+
+## CHG-0261 - Reprise Series 3000 MkII
+
+DEC02 approuvé et répété sur un catalogue séparé. Le mode `-ResumeValidation` prépare la répétition réelle, la publication conditionnelle et la reprise du FullSuite. Le poste propriétaire signale que D: fonctionne. La session Work ne peut pas vérifier D: ni Docker. Les objectifs de qualité, de latence et de sécurité attendent les preuves réelles. P6-S4 reste ouvert. [Procédure et état des contrôles](scripts/phase6/S4_DEPENDENCY_RESOLUTION.md#resume-after-a-fresh-storage-check)
+
+## CHG-0263 — Reprise R01–R07 de P6-S4
+
+La preuve propriétaire la plus récente confirme la publication autorisée de Series 3000 et cinq étapes de coexistence sur sept. Le plancher de mémoire engagée a bloqué la sixième étape. Le candidat bilingue à profondeur 10 a corrigé le cas du pictogramme et conserve une erreur d’exécution sur le contrôle négatif chaud. Le lanceur isolé, la traçabilité des candidats, la séparation des temps de mesure et le parcours texte/photo disposent de contrôles locaux. La qualification réelle reste bloquée dans cette session par l’accès aux poids et aux magasins. [Suivi et dossier technique](scripts/phase6/S4_MASTER_RECOVERY.md)
+
+
+## CHG-0265 — R05A latency optimization candidate
+
+2026-12-13 23:57 UTC. R03 reviewed development evidence: rt08-application-20261213T223730143009Z, rt08-application-20261213T230907998037Z, rt08-application-20261213T231300965747Z. Six expected decisions, four expected cited-page answer runs and two safe clarifications; icon passage reaches reranker rank 1; reranking depth is conditional (20/10), not a quality gate. Independent semantic qualification remains pending. Warm times 74.05/54.94/36.38 s. R05A opt-in MAINTIDOC_REQUEST_SERVICE_REUSE=1 scopes default ScopedApp client construction to one question/context, one subject and configuration, never caching authority, reports, PDF bytes, evidence, or decisions. Current guard, authority, source, vector and citation checks remain. Alternate factories and contexts without a bound scope retain fresh construction. Changed configuration, failed construction or stale scope refuses reuse. Separate content-free guard/configuration/construction and integrity spans support measurement. Default remains off; full local regression, actual cache propagation, backend behavior and latency improvement are pending. PROPOSED / BENCHMARK_HYPOTHESIS. P6-S4 remains open.

@@ -39,3 +39,9 @@ Relancer le pilote quand la seconde commande renvoie la version du serveur. Si l
 La revue du sprint et l'approbation de livraison de Phase 6 restent deux décisions du propriétaire. La Phase 7 exige son propre cadrage et son autorisation explicite.
 
 L'[incrément 01 du cycle de vie des modèles](S4_INCREMENT_01.md) consigne le benchmark apparié, les tests ciblés et les préflights. La référence est le pilote `pilot-20261210T110547590177Z`.
+
+## Reprise et validation intégrée
+
+Le [rapport de reprise P6-S4](S4_FINAL_RECOVERY.md) donne le lanceur unique de stockage, coexistence, recherche, génération et comparaison applicative. Il précise la portée indicative du jeu de scénarios, les contrôles automatiques et la revue sémantique. Le FullSuite fait l'objet d'un contrôle préalable de couverture des sources, dont Series 3000 MkII.
+
+Le [dossier de reprise R01–R07](S4_MASTER_RECOVERY.md) suit les critères d’acceptation, les mesures historiques et les essais restant à exécuter sur le poste. `-CoexistenceOnly` isole les sept essais de modèles. `--trace-candidates` conserve sur demande les métadonnées des passages vérifiés lors d’une comparaison applicative.

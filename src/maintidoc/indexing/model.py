@@ -1,15 +1,24 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import hashlib
 import math
 import struct
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion.model import IngestionError, canonical, digest
 
 
 @dataclass(frozen=True)
 class IndexConfig:
-    bge_path: str = 'D:/models/embeddings/bge-m3'
-    clip_path: str = 'D:/models/visual_encoders/clip-vit-base-patch32'
+    bge_path: str = field(
+        default_factory=lambda: get_runtime_settings()
+        .model_path("embeddings", "bge-m3").as_posix()
+    )
+    clip_path: str = field(
+        default_factory=lambda: get_runtime_settings()
+        .model_path(
+            "visual_encoders", "clip-vit-base-patch32"
+        ).as_posix()
+    )
     text_batch: int = 8
     image_batch: int = 4
     max_text_tokens: int = 1024
@@ -26,8 +35,10 @@ class IndexConfig:
         for name,path,required in [
             ('bge',self.bge_path,['model.safetensors','config.json','tokenizer.json','modules.json','config_sentence_transformers.json','sentence_bert_config.json','1_Pooling/config.json','tokenizer_config.json','special_tokens_map.json','sentencepiece.bpe.model']),
             ('clip',self.clip_path,['pytorch_model.bin','config.json','preprocessor_config.json','tokenizer_config.json','special_tokens_map.json','vocab.json','merges.txt'])]:
-            root=Path(path).resolve()
-            if not root.is_relative_to(Path('D:/models').resolve()):raise IngestionError('MODEL_UNAVAILABLE')
+            try:
+                root = get_runtime_settings().validate_model_path(path)
+            except (ValueError, TypeError, OSError, RuntimeError):
+                raise IngestionError('MODEL_UNAVAILABLE') from None
             hashes={}
             for filename in required:
                 file=root/filename

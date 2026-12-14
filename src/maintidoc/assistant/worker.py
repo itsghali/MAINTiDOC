@@ -1,6 +1,7 @@
 """Offline CUDA helper. Only immutable model assets persist across calls."""
 
 import base64
+import errno as errno_codes
 from contextlib import contextmanager, redirect_stdout
 import gc
 from importlib.metadata import version
@@ -8,25 +9,29 @@ from io import BytesIO
 import json
 import os
 from pathlib import Path
+import re
 import sys
 from time import perf_counter
 
 
-MODEL_ROOT = Path('D:/models')
-GPU_LOCK = MODEL_ROOT / 'locks/maintidoc-gpu.lock'
+from maintidoc.config import get_runtime_settings
+
+MODEL_ROOT = get_runtime_settings().model_root
+GPU_LOCK = Path('D:/models/locks/maintidoc-gpu.lock')
 CACHE = {}
 STAMP = None
 ERROR_CODES = frozenset({'MODEL_UNAVAILABLE', 'INVALID_REQUEST', 'ENCODING_FAILED', 'RESOURCE_LIMIT'})
 EXCEPTION_CLASSES = frozenset({
     'AttributeError', 'KeyError', 'TypeError', 'ValueError', 'RuntimeError', 'OSError',
-    'FileNotFoundError', 'PermissionError', 'ImportError', 'ModuleNotFoundError',
+    'FileNotFoundError', 'PermissionError', 'ImportError', 'ModuleNotFoundError', 'MemoryError',
     'PackageNotFoundError', 'Timeout', 'TimeoutExpired', 'OutOfMemoryError',
     'NotImplementedError', 'UnidentifiedImageError', 'JSONDecodeError',
     'UnicodeDecodeError', 'BrokenPipeError', 'AssertionError', 'Empty', 'IngestionError',
 })
 OPERATIONS = frozenset({
     'worker_setup', 'runtime_versions', 'model_identity', 'gpu_lock', 'cuda_setup',
-    'asset_load', 'model_to_cuda', 'model_to_cpu', 'cuda_cleanup', 'clip_image',
+    'asset_load', 'asset_preflight', 'library_import',
+    'model_to_cuda', 'model_to_cpu', 'cuda_cleanup', 'clip_image',
     'bge_encode', 'clip_text_encode', 'reranker_predict', 'runtime_configuration',
     'process_start', 'read_reply', 'reply_timeout', 'decode_reply', 'correlate_reply',
     'validate_reply', 'write_request', 'sentence_tokenize', 'sentence_forward', 'sentence_truncate_dim',
@@ -34,10 +39,75 @@ OPERATIONS = frozenset({
 })
 
 
-def diagnostic(operation, error, code):
-    return dict(operation=operation if isinstance(operation, str) and operation in OPERATIONS else 'worker_setup',
+def diagnostic(operation, error, code, *, winerror=None, errno=None, asset=None, loader_step=None,
+               loader_function=None, winerror_source=None):
+    result = dict(operation=operation if isinstance(operation, str) and operation in OPERATIONS else 'worker_setup',
                 exception_class=error if isinstance(error, str) and error in EXCEPTION_CLASSES else 'OtherError',
                 code=code if isinstance(code, str) and code in ERROR_CODES else 'ENCODING_FAILED')
+    if isinstance(asset, str) and asset in {'bge', 'clip', 'clip_text', 'clip_processor', 'reranker'}:
+        result['asset'] = asset
+    if isinstance(loader_step, str) and loader_step in {
+        'model_configuration', 'weight_deserialization', 'local_asset_resolution',
+        'tokenizer_initialization', 'model_initialization',
+    }:
+        result['loader_step'] = loader_step
+        if isinstance(loader_function, str):
+            from maintidoc.assistant.asset_diagnostics import LOADER_FUNCTIONS
+
+            if loader_function in LOADER_FUNCTIONS:
+                result['loader_function'] = loader_function
+    for key, value in (('winerror', winerror), ('errno', errno)):
+        if type(value) is int and 0 < value <= 65535:
+            result[key] = value
+    if 'winerror' in result and winerror_source == 'native_loader_marker':
+        result['winerror_source'] = winerror_source
+    if winerror == 1455:
+        result['category'] = 'commit_limit'
+    elif winerror in (8, 14) or errno == errno_codes.ENOMEM or error in ('MemoryError', 'OutOfMemoryError'):
+        result['category'] = 'allocation_failure'
+    elif winerror in (32, 33):
+        result['category'] = 'file_sharing_conflict'
+    elif winerror in (2, 3) or errno == errno_codes.ENOENT or error == 'FileNotFoundError':
+        result['category'] = 'missing_file'
+    elif winerror == 5 or errno in (errno_codes.EACCES, errno_codes.EPERM) or error == 'PermissionError':
+        result['category'] = 'access_denied'
+    elif error in ('OSError', 'BrokenPipeError'):
+        result['category'] = 'os_io_failure'
+    return result
+
+
+def exception_diagnostic(name, error, code):
+    # Some model libraries wrap a native OSError. Keep structured numbers and names only.
+    seen = set()
+    current = error
+    while current is not None and id(current) not in seen:
+        seen.add(id(current))
+        if isinstance(current, OSError):
+            step = None
+            function = None
+            winerror = getattr(current, 'winerror', None)
+            source = None
+            if name == 'asset_load':
+                from maintidoc.assistant.asset_diagnostics import loader_step
+
+                frame = current.__traceback__
+                while frame is not None:
+                    if candidate := loader_step(frame.tb_frame):
+                        step = candidate
+                        function = frame.tb_frame.f_code.co_name
+                    frame = frame.tb_next
+                # Rust-backed loaders can put a Windows code in an OSError with no numeric fields.
+                if (sys.platform == 'win32' and step == 'weight_deserialization' and winerror is None
+                        and len(current.args) == 1 and type(current.args[0]) is str):
+                    match = re.search(r'\(os error ([1-9][0-9]{0,4})\)\s*\Z', current.args[0][-96:])
+                    if match:
+                        winerror = int(match[1])
+                        source = 'native_loader_marker'
+            return diagnostic(name, type(error).__name__, code,
+                              winerror=winerror, errno=current.errno, loader_step=step,
+                              loader_function=function, winerror_source=source)
+        current = current.__cause__ or (None if current.__suppress_context__ else current.__context__)
+    return diagnostic(name, type(error).__name__, code)
 
 
 class WorkerFailure(Exception):
@@ -58,7 +128,7 @@ def operation(name, default='ENCODING_FAILED'):
         if (type(error) is ValueError and len(error.args) == 1 and isinstance(error.args[0], str)
                 and error.args[0] in {'MODEL_UNAVAILABLE', 'INVALID_REQUEST'}):
             code = error.args[0]
-        raise WorkerFailure(diagnostic(name, type(error).__name__, code)) from None
+        raise WorkerFailure(exception_diagnostic(name, error, code)) from None
 
 
 def model_identity(payload):
@@ -103,10 +173,15 @@ def asset(kind, paths, measurements):
         measurements['cache_hits'].append(kind)
     else:
         started = perf_counter()
-        with operation('asset_load'):
-            CACHE[kind] = load_asset(kind, paths)
         key = 'processor_loading_seconds' if kind == 'clip_processor' else 'model_loading_seconds'
-        measurements[key] += perf_counter() - started
+        try:
+            with operation('asset_load'):
+                CACHE[kind] = load_asset(kind, paths)
+        except WorkerFailure as failure:
+            failure.detail['asset'] = kind
+            raise
+        finally:
+            measurements[key] += perf_counter() - started
         measurements['cache_misses'].append(kind)
     return CACHE[kind]
 
@@ -190,8 +265,8 @@ def infer(payload, torch, measurements):
 
 
 def safe_error(error):
-    detail = error.detail if isinstance(error, WorkerFailure) else diagnostic(
-        'worker_setup', type(error).__name__, 'ENCODING_FAILED')
+    detail = error.detail if isinstance(error, WorkerFailure) else exception_diagnostic(
+        'worker_setup', error, 'ENCODING_FAILED')
     return {'error': detail['code'], 'diagnostic': detail}
 
 
@@ -241,7 +316,7 @@ def run(payload):
                 torch.cuda.synchronize()
                 torch.cuda.empty_cache()
             result['execution'] = dict(
-                **measurements, device=torch.cuda.get_device_name(0), cpu_fallback=False,
+                **measurements, device=torch.cuda.get_device_name(0), placement='cuda', cpu_fallback=False,
                 seconds=perf_counter() - locked, worker_seconds=perf_counter() - started,
                 gpu_lock_wait_seconds=locked - lock_started,
                 peak_allocated_bytes=torch.cuda.max_memory_allocated(),
@@ -258,17 +333,29 @@ def guarded(payload):
         return safe_error(error)
 
 
-def serve(stdin, protocol):
+def serve(stdin, protocol, *, measure_protocol=False):
     while line := stdin.readline():
+        decoding = perf_counter()
         try:
             envelope = json.loads(line)
             request_id, payload = envelope['request_id'], envelope['payload']
         except (ValueError, KeyError, TypeError):
             # No valid request identifier to correlate. Parent observes EOF.
             return
+        decoded = perf_counter()
         with redirect_stdout(sys.stderr):
             result = guarded(payload)
-        protocol.write(json.dumps(dict(request_id=request_id, result=result)) + '\n')
+        reply = dict(request_id=request_id, result=result)
+        if measure_protocol:
+            encoding = perf_counter()
+            wire = json.dumps(reply)
+            encoded = perf_counter()
+            timings = dict(request_decode_seconds=decoded - decoding,
+                           reply_encode_seconds=encoded - encoding,
+                           child_reply_encoded_at=encoded)
+            protocol.write(wire[:-1] + ', "protocol": ' + json.dumps(timings) + '}\n')
+        else:
+            protocol.write(json.dumps(reply) + '\n')
         protocol.flush()
         if 'error' in result:
             return

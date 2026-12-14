@@ -65,7 +65,8 @@ def aligned_text_neighbors(anchor, elements):
         return []
     scope=page_key(anchor)
     candidates=[]
-    for e in elements:
+    # A caller may defer the authorized report read until it has a usable anchor.
+    for e in elements() if callable(elements) else elements:
         if (tuple(e.get(k) for k in ('document_id','version','generation_id','page'))!=scope
             or e.get('element_type')!='paragraph' or len(e.get('text','').strip())<40):
             continue

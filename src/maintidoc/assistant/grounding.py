@@ -9,16 +9,18 @@ import unicodedata
 
 from pydantic import BaseModel,ConfigDict,Field,ValidationError
 from maintidoc.ingestion.model import IngestionError,canonical,digest
+from maintidoc.observability import span
 
 NO_SUPPORT='Les preuves retrouvées ne suffisent pas. Précise l’équipement, sa référence ou la page à examiner.'
 PHOTO_UNKNOWN='Peux-tu fournir une photo nette de l’équipement et de sa plaque signalétique ?'
 CONFLICT='Quelle source ou version fait autorité ?'
 OUT_OF_ROLE='La demande dépasse le rôle d’assistance documentaire.'
 EQUIPMENT_REQUIRED='Renseigne l’identifiant confirmé de l’équipement dans le champ « Identifiant de l’équipement ». La recherche n’a pas encore été exécutée.'
+PART_SCOPE_REQUIRED='Précise le modèle de l’équipement, le manuel ou la page où figure la pièce.'
 LIST_SCOPE='Précise dans ta question le manuel ou l’équipement dont tu souhaites lister les problèmes.'
 LIST_NO_TABLE='Aucun tableau de problèmes exploitable n’a été identifié pour cette demande. Précise le manuel ou une page.'
 CITATION_REJECTED='La réponse proposée n’a pas pu être validée par ses citations. Reformule une question plus précise ; aucune réponse non vérifiée n’est affichée.'
-CLARIFICATIONS=[EQUIPMENT_REQUIRED,'',NO_SUPPORT,PHOTO_UNKNOWN,CONFLICT,OUT_OF_ROLE,LIST_SCOPE,LIST_NO_TABLE,CITATION_REJECTED]
+CLARIFICATIONS=[EQUIPMENT_REQUIRED,PART_SCOPE_REQUIRED,'',NO_SUPPORT,PHOTO_UNKNOWN,CONFLICT,OUT_OF_ROLE,LIST_SCOPE,LIST_NO_TABLE,CITATION_REJECTED]
 PhotoStatus=Literal['not_provided','readable_identified','readable_unknown','unreadable']
 ShortText=Annotated[str,Field(min_length=1,max_length=250)]
 Hex=Annotated[str,Field(pattern=r'^[0-9a-f]{64}$')]
@@ -43,7 +45,13 @@ class Answer(StrictModel):
     photo_status:PhotoStatus
 
 
+class SectionAnchor(StrictModel):
+    page:Annotated[int,Field(gt=0)]
+    text:Annotated[str,Field(min_length=1,max_length=512)]
+
+
 class Evidence(StrictModel):
+    section_anchor:SectionAnchor|None=None
     evidence_id:Annotated[str,Field(pattern=r'^S[1-9][0-9]*$')]
     kind:Literal['text','visual']
     element_id:Annotated[str,Field(min_length=1)]
@@ -81,6 +89,13 @@ def validate_packet(evidence, *, max_items=7):
         if (e.evidence_id in ids or (e.document_id,e.version,e.generation_id,e.element_id) in elements or e.point_id in points
                 or (e.kind=='visual' and e.text)):
             raise IngestionError('CONSISTENCY_FAILED')
+        if 'section_anchor' in item and (
+            e.section_anchor is None
+            or e.kind != 'text'
+            or e.section_anchor.page != e.page
+            or not e.section_anchor.text.strip()
+        ):
+            raise IngestionError('CONSISTENCY_FAILED')
         if e.text_sha256 is not None and digest(e.text.encode('utf-8'))!=e.text_sha256:
             raise IngestionError('CONSISTENCY_FAILED')
         ids.add(e.evidence_id);elements.add((e.document_id,e.version,e.generation_id,e.element_id));points.add(e.point_id)
@@ -109,7 +124,7 @@ def validate_answer(value,evidence,has_photo=False):
 
 
 def safe_response(reason=NO_SUPPORT,has_photo=False,unreadable=False):
-    return dict(decision='clarify' if reason in {PHOTO_UNKNOWN,CONFLICT,EQUIPMENT_REQUIRED,LIST_SCOPE,LIST_NO_TABLE} else 'abstain',
+    return dict(decision='clarify' if reason in {PHOTO_UNKNOWN,CONFLICT,EQUIPMENT_REQUIRED,PART_SCOPE_REQUIRED,LIST_SCOPE,LIST_NO_TABLE} else 'abstain',
         claims=[],observations=[],hypotheses=[],clarification=reason,
         photo_status=('unreadable' if unreadable else 'readable_unknown') if has_photo else 'not_provided')
 
@@ -164,27 +179,35 @@ def check_receipt(result):
 
 def authorize_packet(index,subject,index_id,policy_revision,generation_id,source_sha256,evidence,*,max_items=7):
     validate_packet(evidence,max_items=max_items)
-    row,_=index._active(subject,index_id)
-    initial_manifest=deepcopy(row.get('manifest'))
-    if row['policy_revision']!=policy_revision:raise IngestionError('ACCESS_DENIED')
+    with span('request.integrity_active'):
+        row,_=index._active(subject,index_id)
+        initial_manifest=deepcopy(row.get('manifest'))
+        if row['policy_revision']!=policy_revision:raise IngestionError('ACCESS_DENIED')
     for kind in ('text','visual'):
         selected=[e for e in evidence if e['kind']==kind]
         if not selected:continue
-        records={r.payload['element_id']:r for r in index.read(subject,index_id,kind,[e['element_id'] for e in selected])}
+        with span('request.integrity_records'):
+            records={r.payload['element_id']:r for r in index.read(subject,index_id,kind,[e['element_id'] for e in selected])}
         for e in selected:
             record=records.get(e['element_id'])
             if (record is None or str(record.id)!=e['point_id'] or record.payload['vector_sha256']!=e['vector_sha256']
                     or any(record.payload[k]!=e[k] for k in ['page','document_id','version'])
                     or (e['text'] and normalized(e['text']) not in normalized(record.payload['text']))):
                 raise IngestionError('CONSISTENCY_FAILED')
+            if 'section_anchor' in e:
+                from maintidoc.assistant.context_packing import section_metadata
+                if e['section_anchor'] != section_metadata(record.payload):
+                    raise IngestionError('CONSISTENCY_FAILED')
             for key,expected in [('generation_id',generation_id),('index_id',index_id),('source_sha256',source_sha256)]:
                 if key in e and (e[key]!=expected or record.payload.get(key)!=expected):
                     raise IngestionError('CONSISTENCY_FAILED')
-    source=index.ingestion.source(subject,generation_id)
-    if digest(source)!=source_sha256:raise IngestionError('CONSISTENCY_FAILED')
-    current,_=index._active(subject,index_id)
-    if current['policy_revision']!=policy_revision or current.get('manifest')!=initial_manifest:
-        raise IngestionError('ACCESS_DENIED')
+    with span('request.integrity_pdf'):
+        source=index.ingestion.source(subject,generation_id)
+        if digest(source)!=source_sha256:raise IngestionError('CONSISTENCY_FAILED')
+    with span('request.integrity_active'):
+        current,_=index._active(subject,index_id)
+        if current['policy_revision']!=policy_revision or current.get('manifest')!=initial_manifest:
+            raise IngestionError('ACCESS_DENIED')
     return source
 
 

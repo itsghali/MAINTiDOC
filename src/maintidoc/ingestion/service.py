@@ -19,7 +19,9 @@ class IngestionService:
     S1 uses injected local principals for synthetic demo/tests, not an HTTP identity
     provider. Call this behind verified authentication when exposing an API later.
     """
-    def __init__(self, database, objects, principals, known_groups, families, config=Config()):
+    def __init__(self, database, objects, principals, known_groups, families, config=None):
+        if config is None:
+            config = Config()
         config.validate()
         self.database=database;self.objects=objects;self.principals=dict(principals)
         self.known_groups=frozenset(known_groups);self.families=frozenset(families);self.config=config
@@ -105,16 +107,31 @@ class IngestionService:
                                     timeout=self.config.timeout_seconds,check=False)
             except subprocess.TimeoutExpired:raise IngestionError('RESOURCE_LIMIT') from None
             if proc.returncode or not out.is_file():raise IngestionError('EXTRACTION_FAILED')
+            if out.stat().st_size > self.config.max_result_bytes:
+                raise IngestionError('RESOURCE_LIMIT')
             return json.loads(out.read_text(encoding='utf-8'))
 
     def report(self, subject, generation):
+        row, elements = self._authorized_elements(subject, generation, self.database.elements)
+        return dict(generation_id=generation, status=row['status'], manifest=row['manifest'], elements=elements)
+
+    def profile_elements(self, subject, generation, *, policy_revision):
+        _, elements = self._authorized_elements(subject, generation, self.database.profile_elements,
+                                               expected_revision=policy_revision)
+        return elements
+
+    def _authorized_elements(self, subject, generation, read, *, expected_revision=None):
         principal=self.principal(subject)
         try:
             row=self.database.authorized(generation,principal.groups)
-            elements=self.database.elements(generation)
+            revision = row['policy_revision']
+            if expected_revision is not None and revision != expected_revision:
+                raise IngestionError('ACCESS_DENIED')
+            elements=read(generation)
             current=self.database.authorized(generation,principal.groups)
-            if current['policy_revision']!=row['policy_revision']:raise IngestionError('ACCESS_DENIED')
-            return dict(generation_id=generation,status=row['status'],manifest=row['manifest'],elements=elements)
+            if current['policy_revision'] != revision:
+                raise IngestionError('ACCESS_DENIED')
+            return row, elements
         except IngestionError:raise
         except Exception:raise IngestionError('STORAGE_UNAVAILABLE') from None
 

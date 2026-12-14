@@ -89,12 +89,14 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
                     ACTIVE.get().count(model_calls=budget.model,mcp_calls=budget.mcp)
                 return dict(update, events=events)
             except Exception as exc:
-                if ACTIVE.get() is not None: ACTIVE.get().status = 'error'
+                if (active := ACTIVE.get()) is not None:
+                    active.status = 'error'
+                    active.inner_failure(exc)
                 # No raw exceptions, tool payloads or model output in error result.
                 allowed = {'ACCESS_DENIED', 'RESOURCE_LIMIT', 'MODEL_UNAVAILABLE', 'STORAGE_UNAVAILABLE', 'CONSISTENCY_FAILED',
                            'HISTORY_UNAVAILABLE', 'CPU_FALLBACK_REFUSED', 'UNSUPPORTED_CITATION',
                            'INVALID_RESPONSE', 'PHOTO_CLARIFICATION_REQUIRED','UNTRUSTED_DATA','SENSITIVE_DATA',
-                           'MAINTENANCE_UNAVAILABLE', 'EQUIPMENT_NOT_FOUND'}
+                           'MAINTENANCE_UNAVAILABLE', 'EQUIPMENT_NOT_FOUND', 'ENCODING_FAILED'}
                 code = exc.code if isinstance(exc, IngestionError) and exc.code in allowed else 'STAGE_FAILED'
                 return dict(status='error', error_code=code, evidence=[], history={},
                             answer={}, ticket_draft={}, events=events,

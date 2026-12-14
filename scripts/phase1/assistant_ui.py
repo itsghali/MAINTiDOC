@@ -1,8 +1,10 @@
 """Streamlit controls for the real local documentary assistant."""
+import os
 import streamlit as st
 from assistant_service import authorize_result
 from image_import import registered_images
 from manual_import import ManualImportError
+from maintidoc.assistant.request_router import documentary_settings as automatic_settings
 from maintidoc.ingestion.model import IngestionError
 from presentation_data import render_page
 
@@ -14,17 +16,22 @@ def ask(document,question,visual,photo,pages,images,context,progress):
                         documentary_only=True,corpus_mode=True)
 
 
-def automatic_settings(question, photo=None):
-    """Server-owned resource profile; no inherited browser knobs or model choice."""
-    import re
-    from maintidoc.assistant.issue_catalogue import requested, fold
-    visual = bool(re.search(r'\b(figures?|schemas?|diagrams?|illustrations?|voyants?|etiquettes?|nameplates?|schematics?)\b',fold(question)))
-    return dict(context=4096,pages=3,images=0 if requested(question) and not photo else 1,
-                visual=question.strip()[:500] if visual else '')
+@st.cache_resource(show_spinner='Préchargement des modèles locaux…')
+def _startup():
+    from assistant_service import prewarm_local
+    return prewarm_local()
 
 
 def panel(document):
     from maintidoc.assistant.live_workflow import saved_sessions,load_session
+    if os.environ.get('MAINTIDOC_PREWARM') == '1':
+        try:
+            elapsed = _startup()
+        except Exception:
+            st.warning('Préchargement indisponible. Les modèles seront vérifiés à la prochaine demande.')
+        else:
+            from assistant_service import CPU_IDLE_SECONDS
+            st.caption(f'Préchargement initial effectué en {elapsed:.1f} s. Inactivité : CPU {CPU_IDLE_SECONDS // 60} min, Qwen/CUDA 5 min.')
     with st.expander('Questions enregistrées'):
         try:
             sessions=saved_sessions(document,corpus_mode=True)

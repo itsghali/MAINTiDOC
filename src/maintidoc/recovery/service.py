@@ -13,6 +13,9 @@ from qdrant_client import models
 from maintidoc.ingestion.model import IngestionError,canonical,digest
 from maintidoc.ingestion.storage import Postgres
 from maintidoc.indexing.model import IndexConfig
+from maintidoc.context_index import (
+    config_from_record, service_from_config
+)
 from maintidoc.indexing.vectors import COLLECTIONS
 
 log=logging.getLogger('maintidoc.recovery')
@@ -157,7 +160,7 @@ class Recovery:
             recorded=row['manifest']['models'];key=canonical(recorded)
             if key in verified:continue
             config=dict(recorded['config']);config['runtime_versions']=tuple(config['runtime_versions'].items())
-            current=IndexConfig(**config).manifest()
+            current=config_from_record(config).manifest()
             if current!=recorded:raise IngestionError('MODEL_UNAVAILABLE')
             verified.add(key)
 
@@ -266,7 +269,9 @@ class Recovery:
                     if rebuild:
                         config=dict(run['manifest']['models']['config']);config['runtime_versions']=tuple(config['runtime_versions'].items())
                         from maintidoc.indexing.service import IndexService
-                        service=IndexService(admin_ing,self.index.vectors,IndexConfig(**config))
+                        service=service_from_config(
+                            admin_ing,self.index.vectors,
+                            config_from_record(config))
                         result=service._build(subject,run['extraction_generation'])
                         if result['index_id']!=run['index_id'] or result['counts']!=run['manifest']['counts'] or result['vectors']!=run['manifest']['vectors']:raise IngestionError('CONSISTENCY_FAILED')
                     else:result=admin._rollback(subject,run['index_id'])

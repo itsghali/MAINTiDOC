@@ -15,7 +15,16 @@ import pymupdf
 from maintidoc.assistant import corpus
 from maintidoc.assistant.live_workflow import ask_workflow,load_session,saved_sessions
 from maintidoc.ingestion.model import IngestionError,Principal
+from maintidoc.observability import observed, span, ACTIVE
+from maintidoc.assistant.service_bindings import bindings_for
 from .identity import SecurityError
+
+
+def encode_photo(image):
+    image.thumbnail((1600, 1600))
+    output = io.BytesIO()
+    image.save(output, format='JPEG', quality=90)
+    return output.getvalue()
 
 
 class Photos:
@@ -43,9 +52,7 @@ class Photos:
             with Image.open(io.BytesIO(raw)) as source:
                 if source.width*source.height>20_000_000 or getattr(source,'n_frames',1)!=1:
                     raise IngestionError('RESOURCE_LIMIT')
-                image=ImageOps.exif_transpose(source).convert('RGB');image.thumbnail((1600,1600))
-                output=io.BytesIO();image.save(output,format='JPEG',quality=90)
-                clean=output.getvalue()
+                clean=encode_photo(ImageOps.exif_transpose(source).convert('RGB'))
         except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
             raise IngestionError('INVALID_IMAGE') from None
         pid=secrets.token_hex(16);sha=hashlib.sha256(clean).hexdigest()
@@ -72,6 +79,7 @@ class ScopedApp:
     def __init__(self,base,identity,guard,private_root,photos,governance=None):
         import manual_processing
         self.base=base;self.identity=identity;self.guard=guard;self.processing=manual_processing
+        self._standard_processing=manual_processing
         self.SUBJECT=identity.subject;self.ROOT=base.ROOT;self.__file__=__file__
         self.SESSION_ROOT=Path(private_root)/'documentary-sessions'
         self.photos=photos
@@ -85,13 +93,37 @@ class ScopedApp:
         checkpoint();self.guard()
     def documents(self):self.check();return self.processing.documents()
 
+    @observed('request.service_binding')
     def service(self,document):
-        self.check()
-        index=self.processing.service(document)
-        # Each service() already creates a fresh instance. Never edit the module,
-        # cached local-owner adapter, or a principal belonging to another request.
-        index.ingestion.principals={self.SUBJECT:Principal(self.identity.groups,False)}
-        index.ingestion.known_groups=index.ingestion.known_groups|self.identity.groups
+        with span('request.service_guard'):
+            self.check()
+
+        def construct():
+            with span('request.service_construct'):
+                index=self.processing.service(document)
+                # Bind a new adapter, never a shared local-owner instance.
+                index.ingestion.principals={self.SUBJECT:Principal(self.identity.groups,False)}
+                index.ingestion.known_groups=index.ingestion.known_groups|self.identity.groups
+                return index
+
+        scope=bindings_for(self)
+        if scope is None or self.processing is not self._standard_processing:
+            return construct()
+
+        def signature():
+            with span('request.service_configuration'):
+                if self.identity.subject != self.SUBJECT:
+                    raise IngestionError('ACCESS_DENIED')
+                return (self.processing.service_binding_stamp(), self.processing.service,
+                        self.processing.service_at, self.SUBJECT, frozenset(self.identity.groups))
+
+        # Only the default local factory is eligible. Alternate/rehearsal
+        # factories keep every original construction and backend identity check.
+        key=document['sha256']
+        index,hit=scope.resolve(key, int(document['pages']), signature, construct)
+        if index.ingestion.principals != {self.SUBJECT:Principal(self.identity.groups,False)}:
+            raise IngestionError('ACCESS_DENIED')
+        ACTIVE.get().count(cache_hits=int(hit),cache_misses=int(not hit))
         return index
 
     def ready_service(self,document):return self.service(document)
@@ -198,7 +230,12 @@ class Documentary:
             photo=next((p for p in app.registered_images() if p['id']==photo_id),None)
             if photo is None:raise IngestionError('ACCESS_DENIED')
             photo_sha=photo['sha256']
-        result=ask_workflow(None,question,photo_sha=photo_sha,documentary_only=True,corpus_mode=True,app=app)
+        from maintidoc.assistant.request_router import documentary_settings
+
+        settings = documentary_settings(question, photo_sha)
+        result=ask_workflow(None,question,visual_query=settings['visual'],photo_sha=photo_sha,
+                            pages=settings['pages'],images=settings['images'],context=settings['context'],
+                            documentary_only=True,corpus_mode=True,app=app)
         app.check();return public_result(result)
 
     def load(self,app,sid):

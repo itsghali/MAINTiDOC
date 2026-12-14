@@ -37,7 +37,8 @@ def test_photo_composition_has_one_chat_and_preserves_text_prompt(mode,tmp_path,
     monkeypatch.setattr(app,'api',api)
     value,meta=app.generate('Question TEST_ONLY',[SOURCE],attachments,4096,has_photo,tmp_path,candidate_only=True)
     assert value==answer and len(chats)==1 and meta['model_chat_calls']==1
-    expected=prompts['answer_v1']+('\n\n'+prompts['visual_analysis_v1'] if has_photo else '')
+    expected=(prompts['answer_v1']+('\n\n'+prompts['visual_analysis_v1'] if has_photo else '')
+              +app.ANSWER_V1_CITATION_RULES)
     assert chats[0]['messages'][0]['content']==expected
     policy=json.loads((tmp_path/'generation-prompt-policy.json').read_text(encoding='utf-8'))
     assert policy==dict(visual_analysis_applied=has_photo,effective_system_sha256=digest(expected.encode('utf-8')),prompt_assets_sha256=hashes)

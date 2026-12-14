@@ -96,15 +96,25 @@ def test_worker_diagnostic_survives_graph_error_as_operator_metadata(runtime, mo
         def close(self):
             pass
 
-    monkeypatch.setattr(app, 'ENGINE', None)
+    from maintidoc.assistant.worker_manager import WorkerManager
+
+    monkeypatch.setattr(
+        app, 'CPU_MANAGER',
+        WorkerManager(lambda profile: app.WorkerClient(profile))
+    )
+    monkeypatch.setattr(
+        app, 'CUDA_MANAGER',
+        WorkerManager(lambda profile: app.WorkerClient(profile))
+    )
     monkeypatch.setattr(app, 'WorkerClient', FailedClient)
     monkeypatch.setattr(app, 'ask', lambda document, question, *a, **kw:
                         app.worker(index, tmp_path, 'query', question=question))
-    with app.capture_worker_diagnostic() as captured, pytest.raises(IngestionError, match='^STAGE_FAILED$'):
+    with app.capture_worker_diagnostic() as captured, pytest.raises(IngestionError, match='^ENCODING_FAILED$'):
         ask_workflow(runtime, 'Private fixture question', documentary_only=True)
     assert captured == [dict(operation='bge_encode', exception_class='AttributeError', code='ENCODING_FAILED')]
     assert app.WORKER_DIAGNOSTICS.get() is None
-    assert app.ENGINE is None
+    assert app.CUDA_MANAGER._client is None
+    assert app.CPU_MANAGER._client is None
 
 
 def test_missing_equipment_never_starts_retrieval(runtime,monkeypatch):
@@ -252,3 +262,37 @@ def test_documentary_mode_keeps_citation_refusal(runtime,monkeypatch):
     assert result['answer']['claims']==[]
     assert result['answer']['decision']=='abstain'
     assert not result['orchestration']['ticket_draft']
+
+
+@pytest.mark.parametrize('code', ['INVALID_RESPONSE', 'UNSUPPORTED_CITATION'])
+def test_delivery_content_refusal_does_not_evict_qwen(runtime, monkeypatch, code):
+    retired=[]
+    monkeypatch.setattr(app,'retire_failed_qwen',lambda:retired.append(True))
+    def rejected(*a,**k):
+        charge('model','chat')
+        raise IngestionError(code)
+    monkeypatch.setattr(app,'generate',rejected)
+    result=ask_workflow(runtime,'Quelle tension ?',documentary_only=True)
+    assert result['answer']['decision']=='abstain'
+    assert result['answer']['claims']==[]
+    assert not result['orchestration']['ticket_draft']
+    assert retired==[]
+
+
+def test_delivery_runtime_failure_still_evicts_qwen(runtime, monkeypatch):
+    retired=[]
+    monkeypatch.setattr(app,'retire_failed_qwen',lambda:retired.append(True))
+    def failed(*a,**k):
+        charge('model','chat')
+        raise IngestionError('MODEL_UNAVAILABLE')
+    monkeypatch.setattr(app,'generate',failed)
+    with pytest.raises(IngestionError, match='MODEL_UNAVAILABLE'):
+        ask_workflow(runtime,'Quelle tension ?',documentary_only=True)
+    assert retired==[True]
+
+
+def test_delivery_schema_matches_minimum_claim_lengths():
+    fields=app.schema([SOURCE])['properties']['claims']['items']['properties']
+    assert fields['statement']['minLength']==1
+    assert fields['quote']['minLength']==12
+    assert fields['source_id']['enum']==['S1']

@@ -10,7 +10,9 @@ log=logging.getLogger('maintidoc.indexing')
 
 
 class IndexService:
-    def __init__(self,ingestion,vectors=None,config=IndexConfig()):
+    def __init__(self,ingestion,vectors=None,config=None):
+        if config is None:
+            config = IndexConfig()
         self.ingestion=ingestion
         self.database=IndexDatabase(ingestion.database)
         self.vectors=vectors if vectors is not None else VectorStore()

@@ -175,3 +175,113 @@ def test_provenance_and_output_types_cannot_be_relaxed(change):
         with pytest.raises(IngestionError,match='INVALID_RESPONSE'):app.validate_answer(value,evidence)
         return
     with pytest.raises(IngestionError,match='CONSISTENCY_FAILED'):validate_packet(evidence)
+
+
+def test_versioned_generation_prompt(monkeypatch):
+    import json
+    from maintidoc.assistant.generation_policy import (
+        load_candidate_prompt, SYSTEM_SHA256
+    )
+
+    source=deepcopy(SOURCE)
+    source["section_anchor"]={"page":24,"text":"Technical specifications"}
+
+    system,asset_hash=load_candidate_prompt(app.ROOT)
+
+    assert digest(system.encode("utf-8"))==SYSTEM_SHA256
+
+    prompts,_=app.load_prompts()
+    messages=[]
+
+    def api(base,path,body=None,**kwargs):
+        if path=="/api/generate":
+            return {}
+        if path=="/api/ps":
+            return {"models":[{"name":app.MODEL,"size":1,"size_vram":1}]}
+
+        messages.append(body["messages"][0]["content"])
+
+        value=ANSWER if len(messages)==1 else reviewer(ANSWER)
+
+        return {"message":{"content":json.dumps(value)}}
+
+    monkeypatch.setattr(app,"api",api)
+
+    result,meta=app.generate(
+        "Question",[source],[],4096,False,
+        prompt_policy="answer_v2"
+    )
+
+    assert result==ANSWER
+    assert messages==[system,prompts["evidence_check_v1"]]
+    assert meta["model_chat_calls"]==2
+    assert meta["effective_system_sha256"]==SYSTEM_SHA256
+    assert meta["generation_prompt_asset_sha256"]==asset_hash
+
+    messages.clear()
+
+    app.generate("Question",[source],[],4096,False)
+
+    assert len(messages) == 2
+    assert messages[0].startswith(prompts["answer_v1"])
+    assert 'extrait CONTINU' in messages[0]
+    assert messages[1] == prompts["evidence_check_v1"]
+
+
+@pytest.mark.parametrize("policy",["answer_v2","unknown"])
+def test_unqualified_prompt_policy_refused(policy,monkeypatch):
+    def forbidden(*args,**kwargs):
+        raise AssertionError("No model call expected")
+
+    monkeypatch.setattr(app,"api",forbidden)
+
+    with pytest.raises(IngestionError,match="INVALID_REQUEST"):
+        app.generate(
+            "Question",[SOURCE],[],4096,False,
+            prompt_policy=policy
+        )
+
+
+def test_candidate_visual_scope_refused():
+    from maintidoc.assistant.generation_policy import validate_prompt_policy
+
+    with pytest.raises(IngestionError,match="INVALID_REQUEST"):
+        validate_prompt_policy(
+            "answer_v2",[],[("PHOTO_UTILISATEUR",b"image")],True
+        )
+
+
+
+def test_a3_retries_rejected_citation_once_and_still_requires_review(monkeypatch):
+    import json
+    wrong = deepcopy(ANSWER)
+    wrong['claims'][0]['quote'] = 'Une citation inventée qui ne figure pas dans la source.'
+    calls = []
+    replies = iter([wrong, ANSWER, reviewer(ANSWER)])
+    monkeypatch.setattr(app, 'prepare_qwen', lambda context: {})
+    monkeypatch.setattr(app, 'gpu_residency', lambda: [])
+    def chat(operation, body):
+        calls.append((operation, deepcopy(body)))
+        return {'message': {'content': json.dumps(next(replies))}}
+    monkeypatch.setattr(app, 'timed_chat', chat)
+    answer, meta = app.generate('Quelle tension ?', [SOURCE], [], 4096, False)
+    assert answer == ANSWER
+    assert [operation for operation, _ in calls] == ['ollama.generate','ollama.generate','ollama.verify']
+    assert SOURCE['text'] in calls[1][1]['format']['properties']['claims']['items']['properties']['quote']['enum']
+    assert meta['model_chat_calls'] == 3
+    assert meta['citation_retry']['reason'] == 'UNSUPPORTED_CITATION'
+
+
+def test_question_aware_component_guard_rejects_real_quote_for_wrong_part(monkeypatch):
+    source = deepcopy(SOURCE)
+    source['text'] = 'An optional pipe mounting bracket (part number SPXCDMTBR) is available.'
+    value = deepcopy(ANSWER)
+    value['claims'] = [dict(statement='The pipe mounting bracket (duct mounting kit) has part number SPXCDMTBR.',
+                            source_id='S1', quote=source['text'])]
+    assert app.validate_answer(value, [source]) == value
+    def forbidden(*args, **kwargs):
+        raise AssertionError('No verifier model call for a deterministic wrong-component refusal')
+    monkeypatch.setattr(app, 'api', forbidden)
+    with pytest.raises(IngestionError, match='UNSUPPORTED_CITATION'):
+        app.review_value('What is the part number of the duct mounting kit for the Series 3000 MkII gas detector?',
+                         value, [source], [], 4096, False)

@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from contextvars import ContextVar
 import time
 import io
 import psycopg
@@ -41,12 +42,36 @@ CREATE TABLE IF NOT EXISTS s1_elements (
 class Postgres:
     def __init__(self, dsn):
         self._dsn = dsn
+        self._read_transaction = ContextVar('maintidoc_postgres_read_transaction', default=None)
 
     def connection(self):
         from maintidoc.security.outbound import postgres
         postgres(self._dsn)
         return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
                                options="-c statement_timeout=10000")
+
+    @contextmanager
+    def read_transaction(self):
+        """Reuse a connection for one verification, with a fresh snapshot per query."""
+        try:
+            with self.connection() as connection:
+                connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY')
+                token = self._read_transaction.set(connection)
+                try:
+                    yield
+                finally:
+                    self._read_transaction.reset(token)
+        except psycopg.Error:
+            raise IngestionError('STORAGE_UNAVAILABLE') from None
+
+    @contextmanager
+    def read_connection(self):
+        current = self._read_transaction.get()
+        if current is not None:
+            yield current
+        else:
+            with self.connection() as connection:
+                yield connection
 
     def initialize(self):
         with self.connection() as c:
@@ -101,7 +126,7 @@ class Postgres:
 
     def authorized(self, generation, groups):
         # Authoritative database filter BEFORE metadata or object retrieval.
-        with self.connection() as c:
+        with self.read_connection() as c:
             row=c.execute("""SELECT g.*,d.source_sha256,d.authorized_groups,COALESCE(p.revision,0) AS policy_revision FROM s1_generations g
                 JOIN s1_documents d USING(document_id,version) LEFT JOIN s3_document_policy p ON p.document_id=g.document_id
                 WHERE g.generation_id=%s AND g.status='EXTRACTED'
@@ -112,8 +137,20 @@ class Postgres:
             return row
 
     def elements(self, generation):
-        with self.connection() as c:
+        with self.read_connection() as c:
             return [r['metadata'] for r in c.execute("SELECT metadata FROM s1_elements WHERE generation_id=%s ORDER BY page,element_id",(generation,))]
+
+    def profile_elements(self, generation):
+        """Read the extractive profile's text fields in full-report order."""
+        with self.read_connection() as c:
+            return list(c.execute("""
+                SELECT metadata->'page' AS page, metadata->'element_id' AS element_id,
+                       metadata->'element_type' AS element_type, metadata->'text' AS text
+                FROM s1_elements
+                WHERE generation_id=%s AND page<=2
+                  AND metadata->>'element_type' IN ('paragraph', 'ocr_text')
+                ORDER BY s1_elements.page, s1_elements.element_id
+                """, (generation,)))
 
 
 class Objects:
