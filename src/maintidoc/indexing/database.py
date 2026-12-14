@@ -50,7 +50,11 @@ class IndexDatabase:
             c.execute("UPDATE s2_index_runs SET status='FAILED' WHERE index_id=%s AND status!='ACTIVE'",(index_id,))
 
     def authorized(self,index_id,groups):
-        with self.database.connection() as c:
+        # Reuse the READ COMMITTED read-only connection when the caller has
+        # opened a verification scope. Each SQL statement still reads current
+        # authority; no policy rows or manifests are cached.
+        read = getattr(self.database, 'read_connection', self.database.connection)
+        with read() as c:
             row=c.execute("""SELECT r.*,d.authorized_groups,d.source_sha256,COALESCE(p.revision,0) AS policy_revision FROM s2_index_runs r
                 JOIN s2_active_indexes a ON a.index_id=r.index_id AND a.document_id=r.document_id
                 LEFT JOIN s3_document_policy p ON p.document_id=r.document_id
