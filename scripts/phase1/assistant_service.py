@@ -27,7 +27,9 @@ from contextvars import ContextVar
 import psycopg
 
 from manual_import import ROOT, ManualImportError
-from manual_processing import SUBJECT, current_document, job_directory, process, ready_service, service, state
+from manual_processing import SUBJECT, current_document, job_directory, process, ready_service, state
+import manual_processing as _processing
+import sys
 from image_import import read_registered_image, registered_images
 from maintidoc.ingestion.model import IngestionError, canonical, digest
 from maintidoc.indexing.vectors import COLLECTIONS, selector
@@ -64,6 +66,35 @@ PATHS = dict(bge='D:/models/embeddings/bge-m3', clip='D:/models/visual_encoders/
              clip_text='D:/models/huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2',
              reranker='D:/models/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e')
 WORKER_DIAGNOSTICS = ContextVar('maintidoc_worker_diagnostics', default=None)
+
+@observed('request.service_binding')
+def service(document, initialize=False):
+    """Reuse only constructed local-owner adapters within one guarded request."""
+    from maintidoc.assistant.service_bindings import bindings_for
+    scope = bindings_for(sys.modules[__name__])
+    def construct():
+        with span('request.service_construct'):
+            return _processing.service(document, initialize=initialize)
+    if (os.environ.get('MAINTIDOC_GENERIC_PREVIEW') != '1'
+            or scope is None or initialize):
+        return construct()
+
+    def signature():
+        with span('request.service_configuration'):
+            if SUBJECT != _processing.SUBJECT:
+                raise IngestionError('ACCESS_DENIED')
+            return (_processing.service_binding_stamp(), _processing.service,
+                    _processing.service_at, SUBJECT, _processing.GROUP)
+
+    from maintidoc.ingestion.model import Principal
+    index, hit = scope.resolve(document['sha256'], int(document['pages']), signature, construct)
+    if index.ingestion.principals != {
+            SUBJECT: Principal(frozenset({_processing.GROUP}), True),
+            'denied': Principal(frozenset({'other'}))}:
+        raise IngestionError('ACCESS_DENIED')
+    ACTIVE.get().count(cache_hits=int(hit), cache_misses=int(not hit))
+    return index
+
 
 
 @contextmanager
