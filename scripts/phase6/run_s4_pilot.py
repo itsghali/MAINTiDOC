@@ -171,6 +171,8 @@ def runtime_metrics(execution):
             "candidate_rerank_depth": retrieval.get("candidate_rerank_depth"),
             "candidate_adaptive_route": retrieval.get("candidate_adaptive_route"),
             "candidate_adaptive_reason": retrieval.get("candidate_adaptive_reason"),
+            "candidate_scoped_route": retrieval.get("candidate_scoped_route"),
+            "candidate_scoped_reason": retrieval.get("candidate_scoped_reason"),
             "candidate_fast_shortlist": retrieval.get("candidate_fast_shortlist"),
             "vlm_resident_vram_bytes": [entry["size_vram"] for entry in generation.get("residency", [])]}
 
@@ -265,7 +267,7 @@ def sample_resources(enabled):
 def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False,
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
-             fast_shortlist=False, adaptive_routing=False):
+             fast_shortlist=False, adaptive_routing=False, scoped_ranking=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -283,6 +285,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
         raise ValueError('Fast shortlist requires zero rerank depth')
     if adaptive_routing and (rerank_depth is not None or fast_shortlist):
         raise ValueError('Adaptive routing cannot be combined with a fixed rerank depth')
+    if scoped_ranking and (rerank_depth is not None or fast_shortlist or adaptive_routing):
+        raise ValueError('Scoped ranking requires an independent ranking mode')
     results = []
     with TemporaryDirectory(prefix="private-", dir=out) as folder:
         private = Path(folder).resolve()
@@ -316,6 +320,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     app.CANDIDATE_FAST_SHORTLIST = True
                 if adaptive_routing:
                     app.CANDIDATE_ADAPTIVE_ROUTING = True
+                if scoped_ranking:
+                    app.CANDIDATE_SCOPED_RANKING = True
                 targets = (tracked or {}).get(case["id"], ())
                 with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
                         tracked=targets, all_passages=trace_candidates) as capture:
