@@ -129,6 +129,7 @@ def main():
                       compact_documentary=metrics.get("compact_documentary"),
                       linked_quotes=metrics.get("linked_quotes"),
                       linked_quote_count=metrics.get("linked_quote_count"),
+                      linked_quotes_used=metrics.get("linked_quotes_used"),
                       completeness_review=metrics.get("completeness_review"),
                       fact_anchors_found=row.get("fact_anchors_found"),
                       expected_page_cited=row.get("expected_page_cited"),
