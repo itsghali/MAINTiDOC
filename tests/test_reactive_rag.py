@@ -171,3 +171,44 @@ def test_index_authority_uses_scoped_connection_and_queries_again():
     assert db.authorized('index', ['group'])['policy_revision'] == 1
     assert db.authorized('index', ['group'])['policy_revision'] == 2
     assert len(calls) == 2
+
+
+def test_scoped_priority_preserves_bilingual_head_without_global_rerank(tmp_path):
+    from maintidoc.assistant.evidence_router import scoped_priority
+    records = [SimpleNamespace(id=f"{n:02d}", payload={"text": str(n)}) for n in range(8)]
+    named = {"job": {"index_id": "a"}, "profile": {"title": "Example-3000-MkII.pdf"}}
+    other = {"job": {"index_id": "b"}, "profile": {"title": "Other Instrument.pdf"}}
+    local = {"candidates": records[4:], "trace": {"candidate": {"channels": {
+        "hybrid": ["04", "05"], "dense": ["04", "06"], "bilingual": ["07", "04"]}}}}
+    unrelated = {"candidates": records[:4], "trace": {"candidate": {"channels": {
+        "hybrid": ["00", "01"], "dense": ["00", "02"]}}}}
+    retrieved = [(named, local), (other, unrelated)]
+    owners = {r.id: named if int(r.id) >= 4 else other for r in records}
+    ordered = [r.id for r in records]
+    question = "Quel indicateur de Example 3000 clignote et à quelle fréquence ?"
+    assert scoped_priority(question, ordered, retrieved, owners) == (
+        ["07", "04", "05"], "unique_scope_channel_heads")
+    assert not scoped_priority("Quel indicateur clignote ?", ordered, retrieved, owners)[0]
+    assert not scoped_priority("Compare Example 3000 et Other Instrument", ordered, retrieved, owners)[0]
+    assert not scoped_priority("Quel indicateur de Example 3000 ou Other Instrument ?", ordered, retrieved, owners)[0]
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Scoped zero-rerank route must not call the model")
+    app = SimpleNamespace(CANDIDATE_SCOPED_RANKING=True, worker=forbidden)
+    trace = {}
+    ranked = corpus.rank_candidate_corpus(app, None, tmp_path, question, records,
+        [r.payload["text"] for r in records], retrieved, owners, trace)
+    ids = [record.id for record, _ in ranked]
+    assert ids[:3] == ["07", "04", "05"]
+    assert set(ids) == set(ordered) and len(ids) == len(ordered)
+    assert trace["candidate_scoped_route"] == "fast"
+    assert trace["candidate_rerank_depth"] == 0
+    local["trace"]["candidate"]["channels"]["bilingual"] = ["00"]
+    assert not scoped_priority(question, ordered, retrieved, owners)[0]
+
+
+def test_scoped_priority_requires_unique_manual():
+    from maintidoc.assistant.evidence_router import scoped_priority
+    a = {"job": {"index_id": "a"}, "profile": {"title": "Example 3000 Rev A"}}
+    b = {"job": {"index_id": "b"}, "profile": {"title": "Example 3000 Rev B"}}
+    assert scoped_priority("What is the Example 3000 voltage?", ["a", "b"],
+                           [(a, {}), (b, {})], {}) == ([], "scope_not_unique")
