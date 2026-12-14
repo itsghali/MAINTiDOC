@@ -61,3 +61,92 @@ def test_quality_gate_and_strict_latency():
     assert summary(rows, 1)["test"]["quality_pass"]
     assert not summary(rows, 1)["test"]["target_pass"]
     assert not summary(rows, 2)["test"]["quality_pass"]
+
+
+def test_adaptive_agreement_and_safe_fallback(tmp_path):
+    from maintidoc.assistant.evidence_router import evidence_route
+
+    records = [SimpleNamespace(id=f"{n:02d}", payload={"text": str(n)}) for n in range(8)]
+    source = {"job": {"index_id": "a"}, "profile": {"title": "Searchline Excel Handbook"}}
+    channels = {"dense": ["00", "01"], "raw": ["00", "02"]}
+    found = {"candidates": records, "trace": {"candidate": {"channels": channels}}}
+    retrieved = [(source, found)]
+    owners = {r.id: source for r in records}
+    question = "What is the Searchline Excel supply voltage?"
+    ids = [r.id for r in records]
+    assert evidence_route(question, ids, retrieved, owners)[0] == "fast"
+    assert evidence_route("What is the voltage?", ids, retrieved, owners)[0] == "deep"
+    assert evidence_route("What is the Searchline Excel voltage and frequency?", ids, retrieved, owners)[0] == "deep"
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Agreement route must not invoke the reranker")
+    app = SimpleNamespace(CANDIDATE_ADAPTIVE_ROUTING=True, worker=forbidden)
+    trace = {}
+    ranked = corpus.rank_candidate_corpus(app, None, tmp_path, question, records,
+        [r.payload["text"] for r in records], retrieved, owners, trace)
+    assert [r.id for r, _ in ranked] == ids
+    assert trace["candidate_adaptive_route"] == "fast"
+    assert trace["candidate_rerank_depth"] == 0
+    channels["raw"] = ["01", "00"]
+    assert evidence_route(question, ids, retrieved, owners)[0] == "deep"
+    calls = []
+    def worker(*args, **kwargs):
+        calls.append(kwargs["texts"])
+        return {"scores": [1.0] * len(kwargs["texts"]), "execution": {}}
+    app.worker = worker
+    trace = {}
+    corpus.rank_candidate_corpus(app, None, tmp_path, question, records,
+        [r.payload["text"] for r in records], retrieved, owners, trace)
+    assert trace["candidate_adaptive_route"] == "deep"
+    assert trace["candidate_rerank_depth"] == 10
+    assert len(calls) == 1
+
+
+def test_session_display_uses_last_mandatory_guard(monkeypatch):
+    import pytest
+    from maintidoc.assistant import live_workflow
+    from maintidoc.ingestion.model import IngestionError
+
+    app = SimpleNamespace(SUBJECT="owner")
+    result = {"answer": "mock-only"}
+    calls = []
+    def load(owner, session_id, guard, stamp):
+        assert (owner, session_id, stamp) == ("owner", "session", "runtime")
+        guard(result)
+        guard(result)
+        return result
+    monkeypatch.setattr(live_workflow, "session_store", lambda _: SimpleNamespace(load=load))
+    monkeypatch.setattr(live_workflow, "runtime_stamp", lambda _: "runtime")
+    def guard(*args):
+        calls.append(True)
+        return {"source": len(calls)}
+    monkeypatch.setattr(live_workflow, "session_guard", guard)
+    assert live_workflow.load_session_with_sources(None, "session", app=app) == (result, {"source": 2})
+    assert len(calls) == 2
+    def revoked(*args):
+        raise IngestionError("ACCESS_DENIED")
+    monkeypatch.setattr(live_workflow, "session_guard", revoked)
+    with pytest.raises(IngestionError, match="ACCESS_DENIED"):
+        live_workflow.load_session_with_sources(None, "session", app=app)
+
+
+def test_reactive_startup_refuses_incompatible_corpus_before_inference(monkeypatch):
+    from contextlib import nullcontext
+    import pytest
+    from test_corpus import app
+    from maintidoc.ingestion.model import IngestionError
+    from maintidoc.assistant import corpus
+
+    def index(version):
+        return SimpleNamespace(config=SimpleNamespace(runtime_versions=(version,)),
+            _active=lambda *_: ({"manifest": {"models": {"models": {}}}}, None))
+    sources = [{"index": index(v), "job": {"index_id": v}} for v in ("one", "two")]
+    monkeypatch.setattr(corpus, "open_sources", lambda _: (sources, {}))
+    monkeypatch.setattr(app, "runtime_request", nullcontext)
+    monkeypatch.setattr(app, "gpu_session", lambda _: nullcontext())
+    monkeypatch.setattr(app, "request_models", lambda *_: ({}, False, False))
+    def forbidden(*args, **kwargs):
+        raise AssertionError("Incompatible manifest must be rejected before inference")
+    monkeypatch.setattr(app, "worker", forbidden)
+    monkeypatch.setattr(app, "prime_qwen_before_cpu", forbidden)
+    with pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):
+        app.prewarm_local(verify_corpus=True)
