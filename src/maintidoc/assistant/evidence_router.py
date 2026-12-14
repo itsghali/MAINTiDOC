@@ -63,8 +63,17 @@ def scoped_priority(question, ordered, retrieved, owners, *, limit=3):
     terms = lexical_tokens(question)
     # A conjunction may request two facts from the same manual. Comparisons,
     # alternatives, procedures and questions without a unique title stay deep.
-    complex_terms = _COMPLEX - {"and", "et"}
-    if not terms or terms[0] not in _FACTUAL or complex_terms.intersection(terms):
+    complex_terms = _COMPLEX - {"and", "et", "or", "ou"}
+    # Distinguish alternatives from a bounded negated condition, e.g.
+    # "no warning or fault". Do not treat a negation as a blanket exemption:
+    # every disjunction must immediately follow a negated single word.
+    # Multiple named manuals are still rejected by the unique-scope gate.
+    alternatives = any(
+        i < 2 or terms[i-2] not in {"no", "aucun", "aucune"}
+        or i+1 >= len(terms) or not terms[i-1].isalpha() or not terms[i+1].isalpha()
+        for i, token in enumerate(terms) if token in {"or", "ou"}
+    )
+    if not terms or terms[0] not in _FACTUAL or complex_terms.intersection(terms) or alternatives:
         return [], "non_factual_or_complex"
     if not ordered or type(limit) is not int or not 1 <= limit <= 3:
         return [], "no_candidates"
