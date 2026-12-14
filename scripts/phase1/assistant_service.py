@@ -53,6 +53,12 @@ MODEL = 'qwen3.5:4b-q8_0'
 GPU_LOCK = 'D:/models/locks/maintidoc-gpu.lock'
 QWEN_RETAINED = threading.Event()
 CANDIDATE_RETRIEVAL = os.environ.get("MAINTIDOC_CANDIDATE_RETRIEVAL") == "1"
+# Opt-in local experimental preview; normal application behavior is unchanged.
+if os.environ.get("MAINTIDOC_GENERIC_PREVIEW") == "1":
+    CANDIDATE_SCOPED_RANKING = True
+    CANDIDATE_COMPACT_DOCUMENTARY = True
+    CANDIDATE_PARALLEL_SOURCE_READS = True
+    CANDIDATE_LINKED_QUOTES = True
 QWEN_FIRST = os.environ.get("MAINTIDOC_QWEN_FIRST", "1") == "1"
 PATHS = dict(bge='D:/models/embeddings/bge-m3', clip='D:/models/visual_encoders/clip-vit-base-patch32',
              clip_text='D:/models/huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2',
