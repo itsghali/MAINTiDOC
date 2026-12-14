@@ -938,7 +938,8 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
                              'chiffré équivalent). La citation doit contenir le passage qui justifie '
                              'cette fréquence. Ne déduis ni n’invente une valeur absente de la source.')
         if linked_quotes:
-            retry_system += ('\nCette instruction remplace le format de citation de la première tentative. '\n                             'Pour cette nouvelle tentative, n’utilise aucun quote_link : '
+            retry_system += ('\nCette instruction remplace le format de citation de la première tentative. '
+                             'Pour cette nouvelle tentative, n’utilise aucun quote_link : '
                              'copie les extraits exacts autorisés dans quote. Réponds à chaque partie de la question.')
         retry_schema = schema(evidence,has_photo)
         retry_schema['properties']['claims']['items']['properties']['quote'].update(enum=choices,minLength=12)
