@@ -145,3 +145,60 @@ def test_integrity_instrumentation_keeps_fresh_verification(fault):
             code = 'ACCESS_DENIED' if fault in {'revoked', 'changed_manifest'} else 'CONSISTENCY_FAILED'
             with pytest.raises(IngestionError, match=code):
                 authorize_packet(index, 'alice', 'idx', 1, 'gen', sha, [payload])
+
+
+def test_local_preview_adapters_reused_only_within_explicit_scope(monkeypatch):
+    import assistant_service as app
+    from maintidoc.ingestion.model import Principal
+    monkeypatch.setenv('MAINTIDOC_REQUEST_SERVICE_REUSE', '1')
+    monkeypatch.setenv('MAINTIDOC_GENERIC_PREVIEW', '1')
+    processing = app._processing
+    created = []
+    stamp = ['initial']
+
+    def construct(document):
+        adapter = SimpleNamespace(ingestion=SimpleNamespace(principals={
+            app.SUBJECT: Principal(frozenset({processing.GROUP}), True),
+            'denied': Principal(frozenset({'other'}))}))
+        created.append(adapter)
+        return adapter
+
+    monkeypatch.setattr(processing, 'service', construct)
+    monkeypatch.setattr(processing, 'service_binding_stamp', lambda: stamp[0])
+    document = {'sha256': 'a'*64, 'pages': 4}
+
+    @request_service_bindings
+    def ask(*, app):
+        first = app.service(document)
+        assert app.service(document) is first
+        return first
+
+    first = ask(app=app)
+    assert bindings_for(app) is None
+    assert ask(app=app) is not first
+    assert len(created) == 2
+    assert app.service(document) is not app.service(document)
+    assert len(created) == 4
+
+    @request_service_bindings
+    def changed(*, app):
+        app.service(document)
+        stamp[0] = 'changed'
+        with pytest.raises(IngestionError, match='ACCESS_DENIED'):
+            app.service(document)
+
+    changed(app=app)
+
+    @request_service_bindings
+    def wrong_principal(*, app):
+        adapter = app.service(document)
+        adapter.ingestion.principals = {}
+        with pytest.raises(IngestionError, match='ACCESS_DENIED'):
+            app.service(document)
+
+    wrong_principal(app=app)
+    monkeypatch.delenv('MAINTIDOC_GENERIC_PREVIEW')
+    @request_service_bindings
+    def original(*, app):
+        assert app.service(document) is not app.service(document)
+    original(app=app)
