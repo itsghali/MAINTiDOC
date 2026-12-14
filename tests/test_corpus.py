@@ -539,3 +539,16 @@ def test_parallel_verification_rechecks_uncited_sources(world, monkeypatch):
     world.controls[world.docs[0]['sha256']]['revision'] += 1
     with pytest.raises(IngestionError, match='ACCESS_DENIED'):
         corpus.authorize(app, result)
+
+
+def test_parallel_retrieval_searches_all_sources_before_common_ranking(world, monkeypatch):
+    monkeypatch.setattr(app, 'CANDIDATE_PARALLEL_SOURCE_READS', True, raising=False)
+    sources,result=initial(world)
+    budget=Budget()
+    with scope(budget):
+        prepared,images=corpus.prepare(app,sources,result,'RTC Fault','',None,3,0,4096,world.root,lambda _:None)
+    assert world.events[0]=='query' and world.events[-1]=='rerank'
+    assert sorted(world.events[1:-1])==['search:i0','search:i1']
+    assert prepared['evidence'][0]['source_sha256']==world.docs[1]['sha256']
+    assert len({e['source_sha256'] for e in prepared['evidence']})==2
+    assert budget.model==2 and images==[]
