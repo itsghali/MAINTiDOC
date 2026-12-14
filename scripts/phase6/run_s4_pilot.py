@@ -268,7 +268,8 @@ def sample_resources(enabled):
 def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False,
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
-             fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False):
+             fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False,
+             parallel_source_reads=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -286,6 +287,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
         raise ValueError('Fast shortlist requires zero rerank depth')
     if adaptive_routing and (rerank_depth is not None or fast_shortlist):
         raise ValueError('Adaptive routing cannot be combined with a fixed rerank depth')
+    if parallel_source_reads and not (scoped_ranking and compact_documentary):
+        raise ValueError('Parallel source reads require the isolated scoped-compact route')
     if compact_documentary and not scoped_ranking:
         raise ValueError('Compact generation requires the isolated scoped route')
     if scoped_ranking and (rerank_depth is not None or fast_shortlist or adaptive_routing):
@@ -327,6 +330,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     app.CANDIDATE_SCOPED_RANKING = True
                 if compact_documentary:
                     app.CANDIDATE_COMPACT_DOCUMENTARY = True
+                if parallel_source_reads and mode == 'text_only':
+                    app.CANDIDATE_PARALLEL_SOURCE_READS = True
                 targets = (tracked or {}).get(case["id"], ())
                 with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
                         tracked=targets, all_passages=trace_candidates) as capture:
