@@ -74,7 +74,7 @@ def service(document, initialize=False):
     scope = bindings_for(sys.modules[__name__])
     def construct():
         with span('request.service_construct'):
-            return _processing.service(document, initialize=initialize)
+            return _processing.service(document, initialize=True) if initialize else _processing.service(document)
     if (os.environ.get('MAINTIDOC_GENERIC_PREVIEW') != '1'
             or scope is None or initialize):
         return construct()
