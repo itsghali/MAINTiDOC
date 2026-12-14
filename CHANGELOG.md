@@ -4723,3 +4723,8 @@ Owner evidence at 391f9a1: 142 focused tests PASS (75 benchmark subset), two war
 ## CHG-0291 — 2026-12-14 — P6-S4 conditional routing and compact generation
 
 Owner evidence at 84930d3: 77 focused tests PASS; Searchline fast depth 0, correct answer 13.319 s; Series deep depth 20, correct answer 25.928 s; <10 s not met. Scoped router rejected the negated disjunction; correct narrowly bounded negated-condition syntax without permitting ambiguous manual scope. Add isolated scoped-compact mode to shorten generated assertions and supporting quotes while retaining all requested facts, unchanged schema/token limits, existing prompt rules, independent review and live security checks. Include prompt contract tests and per-stage timing in benchmark output. Application defaults unchanged. New tests and live validation pending; no streaming completion, ranking promotion, P6-S4 closure or owner acceptance. Evidence and instructions in scripts/phase6/S4_REACTIVE_RAG.md.
+
+
+## CHG-0292 — 2026-12-14 — P6-S4 concurrent source-read candidate
+
+Owner evidence at b3221dc: 82 focused tests PASS; both text cases fast/depth 0/quality PASS, 14.094 and 13.743 s warm, median 13.919 s. Strict <10 s not met. Add isolated scoped-parallel benchmark flag for bounded independent source reads in admission, retrieval and reauthorization; preserve per-source current rights, original bytes/hashes, records, profiles, ordered fusion and joined failure propagation. Default application remains serial. Three new tests; local regression and performance unverified. Prime selected route to avoid redundant reference reranking. No security/cache policy change, no independent compact-prompt speedup proven, no human acceptance or phase closure. See scripts/phase6/S4_REACTIVE_RAG.md.
