@@ -1,5 +1,6 @@
 """Streamlit controls for the real local documentary assistant."""
 import os
+import time
 import streamlit as st
 from assistant_service import authorize_result
 from image_import import registered_images
@@ -25,6 +26,11 @@ def _startup(verify_corpus=False):
 def panel(document):
     from maintidoc.assistant.live_workflow import saved_sessions,load_session
     reactive = os.environ.get('MAINTIDOC_REACTIVE_UI') == '1'
+    generic_preview = os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1'
+    submitted_at = None
+    backend_seconds = None
+    if generic_preview:
+        st.caption('Aperçu expérimental : routage texte en priorité, contrôles documentaires conservés.')
     ready = not reactive
     if reactive or os.environ.get('MAINTIDOC_PREWARM') == '1':
         try:
@@ -72,6 +78,7 @@ def panel(document):
                                   format_func=lambda value:'Aucune photo' if value is None else next(p['original_filename'] for p in photos if p['sha256']==value),key='assistant_photo')
         submitted=st.form_submit_button("Poser la question",type='primary',disabled=not ready) if reactive else st.form_submit_button("Poser la question",type='primary')
     if submitted and ready:
+        submitted_at = time.perf_counter()
         st.session_state.pop('assistant_result',None)
         if not question.strip():
             st.warning("Saisis une question avant de lancer la recherche.")
@@ -90,6 +97,7 @@ def panel(document):
                         result=ask(document,question,settings['visual'],photo_sha,settings['pages'],settings['images'],settings['context'],
                                    progress=lambda message:status.update(label=message))
                     status.update(label="Recherche et contrôles terminés",state='complete',expanded=False)
+                backend_seconds = time.perf_counter() - submitted_at
                 st.session_state['assistant_result']=result
             except (IngestionError,ManualImportError) as error:
                 code=error.code if isinstance(error,IngestionError) else str(error)
@@ -155,6 +163,30 @@ def panel(document):
     if answer['hypotheses']:
         st.markdown('**Hypothèses non confirmées**')
         for value in answer['hypotheses']:st.write(value)
+    if generic_preview and submitted_at is not None and backend_seconds is not None:
+        # Server-side through the final source/session guard and answer UI
+        # enqueue, not browser paint time or a media/voice latency measurement.
+        elapsed = time.perf_counter() - submitted_at
+        execution = result.get('execution') or {}
+        retrieval = execution.get('retrieval') or {}
+        generation = execution.get('generation') or {}
+        review = execution.get('review') or {}
+        depth = retrieval.get('candidate_rerank_depth')
+        st.caption(f'Réponse vérifiée (serveur → affichage demandé) : {elapsed:.2f} s · moteur : {backend_seconds:.2f} s')
+        with st.expander('Diagnostic de réactivité (expérimental)'):
+            st.json(dict(
+                query_placement=retrieval.get('placement'),
+                visual_requested=bool(result.get('request', {}).get('visual_query')),
+                photo_attached=bool(result.get('photo_sha256')),
+                route=retrieval.get('candidate_scoped_route'),
+                route_reason=retrieval.get('candidate_scoped_reason'),
+                rerank_placement=retrieval.get('rerank_placement'),
+                rerank_depth=depth,
+                rerank_seconds=(retrieval.get('rerank') or {}).get('seconds'),
+                generation_seconds=generation.get('generation_seconds'),
+                review_seconds=review.get('review_seconds'),
+                linked_quotes_used=generation.get('linked_quotes_used'),
+                backend_seconds=round(backend_seconds,3), server_display_enqueue_seconds=round(elapsed,3)))
     workflow=result.get('orchestration',{})
     if workflow.get('history_mode')=='TEST_ONLY':
         st.warning('Démonstration : historique fictif, équipement de test. Aucun ticket créé.')
