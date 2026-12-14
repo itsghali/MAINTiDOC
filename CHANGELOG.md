@@ -4728,3 +4728,8 @@ Owner evidence at 84930d3: 77 focused tests PASS; Searchline fast depth 0, corre
 ## CHG-0292 — 2026-12-14 — P6-S4 concurrent source-read candidate
 
 Owner evidence at b3221dc: 82 focused tests PASS; both text cases fast/depth 0/quality PASS, 14.094 and 13.743 s warm, median 13.919 s. Strict <10 s not met. Add isolated scoped-parallel benchmark flag for bounded independent source reads in admission, retrieval and reauthorization; preserve per-source current rights, original bytes/hashes, records, profiles, ordered fusion and joined failure propagation. Default application remains serial. Three new tests; local regression and performance unverified. Prime selected route to avoid redundant reference reranking. No security/cache policy change, no independent compact-prompt speedup proven, no human acceptance or phase closure. See scripts/phase6/S4_REACTIVE_RAG.md.
+
+
+## CHG-0293 — 2026-12-14 — P6-S4 scoped-parallel evidence and qualification protocol
+
+Owner evidence at 208c7d6: 85 focused tests PASS; both scoped fast/depth-zero warm answers pass quality, Series 9.760 s PASS and Searchline 10.969 s FAIL against strict <10 s, median 10.364 s. Add explicit qualification switch without heavy resource sampling or all-candidate tracing, retaining all answer/authorization/citation/semantic checks and completion timing boundary. Record instrumentation and application time. No inference pipeline modification, no retrospective reclassification of failed screening, no promotion or phase closure. New qualification option not locally executed. See scripts/phase6/S4_REACTIVE_RAG.md.
