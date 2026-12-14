@@ -75,10 +75,15 @@ def profile(document, elements):
 def open_sources(app, *, start_stores=True):
     from manual_processing import documents
     sources=[];pending=0;denied=0
+    entries=[]
     for document in (app.documents() if hasattr(app,'documents') else documents()):
         job=app.state(document)
         if not job or job.get('status')!='INDEXED':pending+=1;continue
-        index=app.ready_service(document) if start_stores and not sources else app.service(document)
+        entries.append((document,job))
+
+    def admit(entry, *, startup=False):
+        document,job=entry
+        index=app.ready_service(document) if startup else app.service(document)
         try:
             # All checks remain live; reuse a READ COMMITTED connection for
             # this source. The profile requires only the already supported
@@ -98,10 +103,22 @@ def open_sources(app, *, start_stores=True):
                 if (current != row or frozenset(current_principal.groups) != groups):
                     raise IngestionError('ACCESS_DENIED')
         except IngestionError as error:
-            if error.code=='ACCESS_DENIED':denied+=1;continue
+            if error.code=='ACCESS_DENIED':return None
             raise
-        sources.append(dict(document=document,job=job,index=index,row=row,principal=principal,
-                            profile=profile(document,elements)))
+        return dict(document=document,job=job,index=index,row=row,principal=principal,
+                    profile=profile(document,elements))
+
+    # Initialize stores once, before dispatching independent reads. Retain the
+    # original retry/admission order if the first candidate is unauthorized.
+    offset=0
+    while start_stores and not sources and offset<len(entries):
+        value=admit(entries[offset],startup=True)
+        offset+=1
+        if value is None:denied+=1
+        else:sources.append(value)
+    for value in ordered_source_reads(app,admit,entries[offset:]):
+        if value is None:denied+=1
+        else:sources.append(value)
     if not sources:raise IngestionError('DOCUMENT_NOT_INDEXED')
     return sources,dict(indexed=len(sources),pending=pending,excluded=denied)
 
@@ -374,8 +391,7 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         execution=dict(query=encoded['execution'],timings=timings,manifest_hits=manifest_hits,
                        manifest_checks=len(sources),placement=placement)
         retrieval_start=time.perf_counter()
-        for s in sources:
-            progress('Recherche dans les documents autorisés…')
+        def retrieve_source(s):
             index=s['index'];iid=s['job']['index_id']
             transport = lambda path, body: app.api(index.vectors.url, path, body)
             if candidate_mode:
@@ -388,6 +404,10 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             else:
                 found = search(index, app.SUBJECT, iid, question, encoded, transport)
             if found['policy_revision']!=s['row']['policy_revision']:raise IngestionError('ACCESS_DENIED')
+            return s,found
+
+        progress('Recherche dans les documents autorisés…')
+        for s,found in ordered_source_reads(app,retrieve_source,sources):
             for record in found['candidates']:
                 if str(record.id) in owners:raise IngestionError('CONSISTENCY_FAILED')
                 owners[str(record.id)]=s;candidates.append(record)
@@ -395,6 +415,8 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         timings['retrieval_seconds']=time.perf_counter()-retrieval_start
         key='text_search_and_verification_seconds'
         if all(key in found['trace'].get('timings',{}) for _,found in retrievals):
+            # Per-index durations can overlap; their sum is cumulative work,
+            # not the elapsed corpus retrieval time reported above.
             timings[key]=sum(found['trace']['timings'][key] for _,found in retrievals)
         with span('retrieval.artifacts'):
             write_text(folder/'corpus-retrieval.json',json.dumps([
