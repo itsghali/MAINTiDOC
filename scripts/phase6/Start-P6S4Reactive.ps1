@@ -1,6 +1,7 @@
 param(
     [switch]$Benchmark,
     [switch]$Expanded,
+    [switch]$Qualification,
     [ValidateSet(1,2,3)][int]$Repetitions = 1,
     [ValidateSet("reference","zero-shortlist","depth-3","depth-5","adaptive","scoped-zero","scoped-compact","scoped-parallel")][string[]]$Mode
 )
@@ -47,10 +48,11 @@ try {
         }
         $arguments = @("-B", "-u", "scripts/phase6/run_reactive_rag.py", "--repetitions", "$Repetitions")
         if ($Expanded) { $arguments += "--expanded" }
+        if ($Qualification) { $arguments += "--qualification" }
         foreach ($item in $Mode) { $arguments += @("--mode", $item) }
         & $python @arguments
     } else {
-        if ($Expanded -or $Mode) { throw "Benchmark options require -Benchmark." }
+        if ($Expanded -or $Qualification -or $Mode) { throw "Benchmark options require -Benchmark." }
         & $python -B -m streamlit run streamlit_app.py --server.address 127.0.0.1
     }
     if ($LASTEXITCODE -ne 0) { throw "Reactive run did not pass or was interrupted (exit $LASTEXITCODE). See the preserved output." }
