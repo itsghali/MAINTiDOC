@@ -70,3 +70,62 @@ def test_compact_documentary_keeps_original_contract(tmp_path,monkeypatch):
                      candidate_only=True,compact_documentary=True)
     with pytest.raises(IngestionError,match='INVALID_REQUEST'):
         app.generate('Question TEST_ONLY',[SOURCE],[],4096,False,compact_documentary=True)
+
+
+def test_linked_quotes_restore_exact_text_and_reject_wrong_source(tmp_path,monkeypatch):
+    from maintidoc.assistant.quote_links import quote_links_for, resolve_quote_links
+    from maintidoc.ingestion.model import IngestionError
+
+    wire=deepcopy(ANSWER)
+    wire['claims'][0]['quote']='@S1'
+    links=quote_links_for([SOURCE])
+    assert resolve_quote_links(wire,links)==ANSWER
+    assert wire['claims'][0]['quote']=='@S1'
+    for bad in ('@S2','@S1 extra'):
+        invalid=deepcopy(wire)
+        invalid['claims'][0]['quote']=bad
+        with pytest.raises(IngestionError,match='UNSUPPORTED_CITATION'):
+            resolve_quote_links(invalid,links)
+    invalid=deepcopy(wire)
+    invalid['claims'][0]['source_id']='S2'
+    with pytest.raises(IngestionError,match='UNSUPPORTED_CITATION'):
+        resolve_quote_links(invalid,links)
+    long_source=dict(SOURCE,text='Original text. '*40)
+    assert not quote_links_for([long_source])
+    assert resolve_quote_links(ANSWER,links)==ANSWER
+
+    chats=[]
+    def api(base,path,body=None,**kwargs):
+        if path=='/api/ps':return dict(models=[dict(name=app.MODEL,size=1,size_vram=1)])
+        if path=='/api/generate':return {}
+        assert path=='/api/chat'
+        chats.append(body)
+        return dict(message=dict(content=json.dumps(wire)),total_duration=1)
+    monkeypatch.setattr(app,'api',api)
+    result,meta=app.generate('Question TEST_ONLY',[SOURCE],[],4096,False,tmp_path,
+                             candidate_only=True,compact_documentary=True,linked_quotes=True)
+    assert result==ANSWER
+    assert len(chats)==1 and meta['linked_quotes'] is True and meta['linked_quote_count']==1
+    assert chats[0]['format']['properties']['claims']['items']['properties']['quote']['minLength']==3
+    assert json.loads(chats[0]['messages'][1]['content'])['sources'][0]['quote_link']=='@S1'
+    assert 'Ne raccourcis jamais en omettant un fait demandé' in chats[0]['messages'][0]['content']
+    assert app.validate_answer(result,[SOURCE])==ANSWER
+
+
+def test_linked_quote_review_preserves_independent_rejection(tmp_path,monkeypatch):
+    from maintidoc.ingestion.model import IngestionError
+    from test_grounding import reviewer
+    calls=[]
+    def api(base,path,body=None,**kwargs):
+        if path=='/api/ps':return dict(models=[dict(name=app.MODEL,size=1,size_vram=1)])
+        assert path=='/api/chat'
+        calls.append(body)
+        return dict(message=dict(content=json.dumps(reviewer(ANSWER,supported=[False]))),total_duration=1)
+    monkeypatch.setattr(app,'api',api)
+    with pytest.raises(IngestionError,match='UNSUPPORTED_CITATION'):
+        app.review_value('Quelle est la tension et la fréquence ?',
+                         ANSWER,[SOURCE],[],4096,False,tmp_path,check_completeness=True)
+    assert len(calls)==1
+    assert 'TOUTES les informations demandées' in calls[0]['messages'][0]['content']
+    assert json.loads(calls[0]['messages'][1]['content'])['candidate']==ANSWER
+    assert calls[0]['format']==app.review_schema(ANSWER,False)
