@@ -224,6 +224,15 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             route = 'fallback'
     execution['candidate_route'] = route
     execution['candidate_count'] = len(ids)
+    if route != 'catalogue' and getattr(app, 'CANDIDATE_ADAPTIVE_ROUTING', False) is True:
+        from maintidoc.assistant.evidence_router import evidence_route
+        if hasattr(app, 'CANDIDATE_RERANK_DEPTH'):
+            raise IngestionError('INVALID_CONFIG')
+        path, reason = evidence_route(question, ids, retrieved, owners)
+        execution['candidate_adaptive_route'] = path
+        execution['candidate_adaptive_reason'] = reason
+        if path == 'fast':
+            depth = 0
     scores_by_text = {}
     # Explicit benchmark-only hypothesis: preserve the bilingual/focused
     # shortlist even when no cross-encoder is requested. Default ranking is
