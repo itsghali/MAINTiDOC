@@ -163,6 +163,7 @@ def runtime_metrics(execution):
             "vlm_review_seconds": review.get("review_seconds"),
             "ollama_generation": generation.get("ollama"),
             "candidate_decision": generation.get("candidate_decision"),
+            "compact_documentary": generation.get("compact_documentary", False),
             "ollama_review": review.get("ollama"),
             "ollama_preload": generation.get("preload"),
             "retrieval_seconds": retrieval.get("timings"),
@@ -267,7 +268,7 @@ def sample_resources(enabled):
 def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, smoke=False,
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
-             fast_shortlist=False, adaptive_routing=False, scoped_ranking=False):
+             fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -285,6 +286,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
         raise ValueError('Fast shortlist requires zero rerank depth')
     if adaptive_routing and (rerank_depth is not None or fast_shortlist):
         raise ValueError('Adaptive routing cannot be combined with a fixed rerank depth')
+    if compact_documentary and not scoped_ranking:
+        raise ValueError('Compact generation requires the isolated scoped route')
     if scoped_ranking and (rerank_depth is not None or fast_shortlist or adaptive_routing):
         raise ValueError('Scoped ranking requires an independent ranking mode')
     results = []
@@ -322,6 +325,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     app.CANDIDATE_ADAPTIVE_ROUTING = True
                 if scoped_ranking:
                     app.CANDIDATE_SCOPED_RANKING = True
+                if compact_documentary:
+                    app.CANDIDATE_COMPACT_DOCUMENTARY = True
                 targets = (tracked or {}).get(case["id"], ())
                 with base.capture_worker_diagnostic() as diagnostics, capture_request_diagnostics(
                         tracked=targets, all_passages=trace_candidates) as capture:
