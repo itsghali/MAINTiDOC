@@ -51,3 +51,45 @@ def evidence_route(question, ordered, retrieved, owners):
     if agreements != [(scopes[0], cid)]:
         return "deep", "independent_heads_do_not_agree"
     return "fast", "unique_scope_and_independent_head_agreement"
+
+
+def scoped_priority(question, ordered, retrieved, owners, *, limit=3):
+    """Benchmark hypothesis: protect the channel heads of one named manual.
+
+    Scope is a preference, not proof that a passage answers the question.
+    Keep every authorized candidate in the ranking; no ACL, source verification,
+    contradiction, or answer-review gate is replaced by this function.
+    """
+    terms = lexical_tokens(question)
+    # A conjunction may request two facts from the same manual. Comparisons,
+    # alternatives, procedures and questions without a unique title stay deep.
+    complex_terms = _COMPLEX - {"and", "et"}
+    if not terms or terms[0] not in _FACTUAL or complex_terms.intersection(terms):
+        return [], "non_factual_or_complex"
+    if not ordered or type(limit) is not int or not 1 <= limit <= 3:
+        return [], "no_candidates"
+    pairs = _scope_pairs(question)
+    matched = [(source, found) for source, found in retrieved
+               if pairs.intersection(_scope_pairs(source.get("profile", {}).get("title", "")))]
+    if len(matched) != 1:
+        return [], "scope_not_unique"
+    source, found = matched[0]
+    iid = source["job"]["index_id"]
+    channels = found.get("trace", {}).get("candidate", {}).get("channels", {})
+    hybrid = channels.get("hybrid") or []
+    dense = channels.get("dense") or []
+    # Protect the focused/bilingual head BEFORE the globally fused head;
+    # otherwise another manual can consume the entire small shortlist.
+    if not hybrid or not dense:
+        return [], "missing_independent_channels"
+    local = set(ordered).intersection(str(r.id) for r in found["candidates"])
+    candidates = []
+    for name in ("focus", "bilingual", "hybrid", "dense"):
+        candidates.extend((channels.get(name) or [])[:1])
+    candidates.extend(hybrid[1:3])
+    heads = []
+    for cid in dict.fromkeys(candidates):
+        if cid not in local or owners.get(cid, {}).get("job", {}).get("index_id") != iid:
+            return [], "inconsistent_channel_scope"
+        heads.append(cid)
+    return heads[:limit], "unique_scope_channel_heads"
