@@ -1,6 +1,7 @@
 """Streamlit controls for the real local documentary assistant."""
 import os
 import time
+from contextlib import nullcontext
 import streamlit as st
 from assistant_service import authorize_result
 from image_import import registered_images
@@ -83,12 +84,19 @@ def panel(document):
         if not question.strip():
             st.warning("Saisis une question avant de lancer la recherche.")
         else:
+            worker_diagnostics = []
+            settings = None
             try:
                 if reactive:
                     with st.chat_message('user'):
                         st.text(question)
                 settings=automatic_settings(question,photo_sha)
-                with st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
+                if generic_preview:
+                    from assistant_service import capture_worker_diagnostic
+                    capture = capture_worker_diagnostic()
+                else:
+                    capture = nullcontext([])
+                with capture as worker_diagnostics, st.status("Préparation du manuel et de l’assistant…",expanded=True) as status:
                     if maintenance is not None:
                         from maintenance_ui import ask_maintenance
                         result=ask_maintenance(document,question,settings,photo_sha,
@@ -112,6 +120,21 @@ def panel(document):
                 messages['MAINTENANCE_UNAVAILABLE']='Le service de maintenance de démonstration est indisponible.'
                 messages['MAINTENANCE_ACCESS_DENIED']='Accès maintenance refusé : choisis un équipement autorisé dans le catalogue maintenance, puis confirme son identifiant.'
                 st.error(messages.get(code,'Le traitement n’a pas abouti : '+code))
+                if generic_preview:
+                    from maintidoc.assistant.request_router import query_placement
+                    from maintidoc.ingestion.model import IngestionError as RoutingError
+                    placement = None
+                    if settings is not None:
+                        try:
+                            placement = query_placement(question, settings['visual'], photo_sha).value
+                        except RoutingError:
+                            pass
+                    with st.expander('Diagnostic de l’échec (sans contenu documentaire)', expanded=True):
+                        st.json(dict(code=code, placement=placement,
+                                     photo_attached=bool(photo_sha),
+                                     visual_requested=bool(settings and settings['visual']),
+                                     elapsed_seconds=round(time.perf_counter()-submitted_at,3),
+                                     worker_diagnostic=worker_diagnostics[0] if worker_diagnostics else None))
     result=st.session_state.get('assistant_result')
     if not result or ('corpus_sources' not in result and (document is None or result['source_sha256']!=document['sha256'])):
         return
