@@ -4748,3 +4748,8 @@ Owner evidence at c245095: 87 focused tests PASS, 6/6 warm quality, 2/6 strict l
 ## CHG-0296 — 2026-12-14 — P6-S4 generic low-latency recovery
 
 Owner manual tests report slow orange-indicator troubleshooting and ENCODING_FAILED for SAN-LAB 2000 RAID query. Legacy modality trigger on voyant confirmed in code; actual request durations and encoding root cause not established. Preserve c245095 (quality-screened) and fad11ac (unvalidated text-first/preview changes) as remote backup refs. New feat/p6-s4-generic-low-latency branch inherits candidate; add sanitized failure diagnostic in preview and independent recovery gates for unseen documents, mixed modality, application parity and holdout quality/latency. No main merge, phase closure, media implementation, new model, index or ACL change. New changes untested on target machine. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
+
+
+## CHG-0297 — 2026-12-14 — P6-S4 local adapter parity and source term audit
+
+Owner evidence at eef6009: 131 focused tests PASS; four real UI responses 37.72–50.66 s, median 39.42 s, prewarm 231.3 s. CPU worker reused, reranking still deep, encoding failure not reproduced. Orange clarification supported by ambiguous alarm table; RAID truth unknown pending source/extraction/index audit; AL-02 procedure completeness unverified. Bind local preview adapter reuse per guarded question/display, preserve live checks, add timing partitions and read-only generic term audit. No ranking/weights/data changes, no main merge, new local regression and performance pending. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
