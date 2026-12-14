@@ -67,7 +67,7 @@ def test_adaptive_agreement_and_safe_fallback(tmp_path):
     from maintidoc.assistant.evidence_router import evidence_route
 
     records = [SimpleNamespace(id=f"{n:02d}", payload={"text": str(n)}) for n in range(8)]
-    source = {"job": {"index_id": "a"}, "profile": {"title": "Searchline Excel Handbook"}}
+    source = {"job": {"index_id": "a"}, "profile": {"title": "Searchline-Excel-Handbook.pdf"}}
     channels = {"dense": ["00", "01"], "raw": ["00", "02"]}
     found = {"candidates": records, "trace": {"candidate": {"channels": channels}}}
     retrieved = [(source, found)]
