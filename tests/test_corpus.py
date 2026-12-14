@@ -487,3 +487,55 @@ def test_open_sources_rechecks_revision_after_pdf(world, monkeypatch):
     sources, status = corpus.open_sources(app, start_stores=False)
     assert status['excluded'] == 1
     assert all(s['document']['sha256'] != document['sha256'] for s in sources)
+
+
+def test_parallel_source_reads_preserve_context_order_and_wait_on_failure():
+    from contextvars import ContextVar
+    from threading import Barrier, Lock
+    from maintidoc.security.artifacts import PRIVATE, private_execution
+
+    flag = SimpleNamespace(CANDIDATE_PARALLEL_SOURCE_READS=True)
+    identity = ContextVar('test_identity', default=None)
+    gate = Barrier(2, timeout=5)
+    calls = []
+    lock = Lock()
+
+    def read(item):
+        assert PRIVATE.get() is True
+        assert identity.get() == 'test-owner'
+        gate.wait()
+        with lock:
+            calls.append(item)
+        if item == 'denied':
+            raise IngestionError('ACCESS_DENIED')
+        return item
+
+    token = identity.set('test-owner')
+    try:
+        with private_execution():
+            assert corpus.ordered_source_reads(flag, read, ['first', 'second']) == ['first', 'second']
+            with pytest.raises(IngestionError, match='ACCESS_DENIED'):
+                corpus.ordered_source_reads(flag, read, ['denied', 'other'])
+    finally:
+        identity.reset(token)
+    assert set(calls) == {'first', 'second', 'denied', 'other'}
+
+
+def test_parallel_verification_rechecks_uncited_sources(world, monkeypatch):
+    monkeypatch.setattr(app, 'CANDIDATE_PARALLEL_SOURCE_READS', True, raising=False)
+    sources, status = corpus.open_sources(app, start_stores=False)
+    assert [s['document']['sha256'] for s in sources] == [d['sha256'] for d in world.docs]
+    assert status['indexed'] == 2
+    result = dict(source_sha256=corpus.CORPUS_SHA, corpus_sources=corpus.manifest(sources),
+                  evidence=[], photo_sha256=None)
+    assert set(corpus.authorize(app, result)) == {d['sha256'] for d in world.docs}
+    # Re-read every original and reject corruption, even on an uncited source.
+    index = world.indexes[world.docs[1]['sha256']]
+    original = index.ingestion.source
+    monkeypatch.setattr(index.ingestion, 'source', lambda *args: b'corrupt')
+    with pytest.raises(IngestionError, match='CONSISTENCY_FAILED'):
+        corpus.authorize(app, result)
+    monkeypatch.setattr(index.ingestion, 'source', original)
+    world.controls[world.docs[0]['sha256']]['revision'] += 1
+    with pytest.raises(IngestionError, match='ACCESS_DENIED'):
+        corpus.authorize(app, result)
