@@ -253,7 +253,12 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             generation=dict(mode='extractive_issue_catalogue_v1',model_chat_calls=0,prompt_sha256={})
             return answer(result['listing'])
         start_gpu();progress('Synthèse documentaire locale…')
-        value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True)
+        options = {}
+        if (documentary_only and not photo_sha and not attachments
+                and getattr(app, 'CANDIDATE_COMPACT_DOCUMENTARY', False) is True
+                and prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'):
+            options['compact_documentary'] = True
+        value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True,**options)
         # Strict JSON decoding occurs before the LangChain parser, preserving P2's
         # refusal of malformed JSON rather than accepting partial JSON repairs.
         return PydanticOutputParser(pydantic_object=Answer).parse(json.dumps(value)).model_dump()
