@@ -150,3 +150,24 @@ def test_reactive_startup_refuses_incompatible_corpus_before_inference(monkeypat
     monkeypatch.setattr(app, "prime_qwen_before_cpu", forbidden)
     with pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):
         app.prewarm_local(verify_corpus=True)
+
+
+def test_index_authority_uses_scoped_connection_and_queries_again():
+    from contextlib import contextmanager
+    from maintidoc.indexing.database import IndexDatabase
+
+    calls = []
+    def forbidden():
+        raise AssertionError("Do not construct a second connection in verification scope")
+    def execute(sql, params):
+        assert params == ('index', ['group'])
+        assert 's4_recovery_guard' in sql and 'p.blocked' in sql
+        calls.append(params)
+        return SimpleNamespace(fetchone=lambda: {'policy_revision': len(calls)})
+    @contextmanager
+    def read_connection():
+        yield SimpleNamespace(execute=execute)
+    db = IndexDatabase(SimpleNamespace(connection=forbidden, read_connection=read_connection))
+    assert db.authorized('index', ['group'])['policy_revision'] == 1
+    assert db.authorized('index', ['group'])['policy_revision'] == 2
+    assert len(calls) == 2
