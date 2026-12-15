@@ -179,6 +179,8 @@ def runtime_metrics(execution):
             "candidate_rerank_depth": retrieval.get("candidate_rerank_depth"),
             "candidate_adaptive_route": retrieval.get("candidate_adaptive_route"),
             "candidate_adaptive_reason": retrieval.get("candidate_adaptive_reason"),
+            "candidate_generic_route": retrieval.get("candidate_generic_route"),
+            "candidate_generic_reason": retrieval.get("candidate_generic_reason"),
             "candidate_scoped_route": retrieval.get("candidate_scoped_route"),
             "candidate_scoped_reason": retrieval.get("candidate_scoped_reason"),
             "candidate_fast_shortlist": retrieval.get("candidate_fast_shortlist"),
@@ -276,7 +278,7 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
              cold_runtime=False, profile_resources=False, processing=None, tracked=None, trace_candidates=False,
              rerank_depth=None, expanded_bilingual=True, stop_on_failure=True,
              fast_shortlist=False, adaptive_routing=False, scoped_ranking=False, compact_documentary=False,
-             parallel_source_reads=False, linked_quotes=False, application_routing=False):
+             parallel_source_reads=False, linked_quotes=False, application_routing=False, generic_ranking=False):
     from tempfile import TemporaryDirectory
     from types import SimpleNamespace
 
@@ -296,9 +298,11 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
         raise ValueError('Adaptive routing cannot be combined with a fixed rerank depth')
     if linked_quotes and not parallel_source_reads:
         raise ValueError('Linked quotations require the isolated scoped-parallel route')
-    if parallel_source_reads and not (scoped_ranking and compact_documentary):
+    if generic_ranking and (scoped_ranking or adaptive_routing or rerank_depth is not None or fast_shortlist):
+        raise ValueError('Generic ranking requires an independent ranking mode')
+    if parallel_source_reads and not ((scoped_ranking or generic_ranking) and compact_documentary):
         raise ValueError('Parallel source reads require the isolated scoped-compact route')
-    if compact_documentary and not scoped_ranking:
+    if compact_documentary and not (scoped_ranking or generic_ranking):
         raise ValueError('Compact generation requires the isolated scoped route')
     if scoped_ranking and (rerank_depth is not None or fast_shortlist or adaptive_routing):
         raise ValueError('Scoped ranking requires an independent ranking mode')
@@ -337,6 +341,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                     app.CANDIDATE_ADAPTIVE_ROUTING = True
                 if scoped_ranking:
                     app.CANDIDATE_SCOPED_RANKING = True
+                if generic_ranking:
+                    app.CANDIDATE_GENERIC_RANKING = True
                 if compact_documentary:
                     app.CANDIDATE_COMPACT_DOCUMENTARY = True
                 if parallel_source_reads and mode == 'text_only':
