@@ -1,5 +1,4 @@
 """Synthetic unit tests for a generic candidate, not product-specific fixtures."""
-from copy import deepcopy
 from types import SimpleNamespace
 import pytest
 
@@ -53,9 +52,9 @@ def test_ambiguity_and_procedure_keep_neural_ranking():
 
 
 def test_cross_language_dense_leader_preserved_without_lexical_overlap():
-    args=corpus_fixture([[('Maximum permissible temperature: 70 C.',0.90)],
+    args=corpus_fixture([[('Maximum permitted duration: 3 hours.',0.90)],
                          [('Manuel technique.',0.30)]])
-    ordered,depth,reason=plan('Quelle température maximale ?',*args)
+    ordered,depth,reason=plan('Quelle est la durée autorisée ?',*args)
     assert ordered[0]=='0-0' and depth==2
     assert reason=='insufficient_independent_signals'
 
