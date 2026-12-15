@@ -21,12 +21,15 @@ class RetrievalSettings:
     rrf_k: int = 60
     text_mode: str = 'hybrid'
     expanded_bilingual: bool = True
+    generic_channels: bool = False
 
     def __post_init__(self):
         if (type(self.depth) is not int or not 1 <= self.depth <= 100
                 or type(self.rrf_k) is not int or not 1 <= self.rrf_k <= 1000
                 or not isinstance(self.text_mode,str) or self.text_mode not in {'hybrid','dense','lexical','protected','candidate'}
-                or type(self.expanded_bilingual) is not bool):
+                or type(self.expanded_bilingual) is not bool
+                or type(self.generic_channels) is not bool
+                or (self.generic_channels and self.text_mode != 'candidate')):
             raise IngestionError('INVALID_CONFIG')
 
 
@@ -132,8 +135,8 @@ def search(index, subject, index_id, question, encoded, query, settings=None):
         start = time.monotonic()
         channels, weights, raw_hits = {}, {}, {}
         normalized = ' '.join(lexical_tokens(question))
-        expansion = bilingual_expansions(question, expanded=settings.expanded_bilingual)
-        focus = documentary_focus(question) if settings.expanded_bilingual else ()
+        expansion = [] if settings.generic_channels else bilingual_expansions(question, expanded=settings.expanded_bilingual)
+        focus = documentary_focus(question) if settings.expanded_bilingual and not settings.generic_channels else ()
         variants = [('hybrid', text_query, 1),
                     ('dense', text_query['prefetch'][0], 1),
                     ('raw', text_query['prefetch'][1], 1)]
@@ -176,6 +179,9 @@ def search(index, subject, index_id, question, encoded, query, settings=None):
         elapsed = time.monotonic() - start
         trace['candidate'] = dict(channels=channels, weights=weights, candidate_count=len(pool),
                                   expanded_bilingual=settings.expanded_bilingual)
+        if settings.generic_channels:
+            trace['candidate']['dense_ranked'] = [dict(id=str(h['id']), score=h['score']) for h in raw_hits['dense']]
+            trace['candidate']['generic_channels'] = True
     else:
         channel = {'dense': 'dense', 'lexical': 'raw'}.get(settings.text_mode, 'hybrid')
         candidates, hits, elapsed = text_branch(channel, text_query)
