@@ -228,6 +228,32 @@ def choose_text(ranked,pages):
 def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution):
     """Rank the already authorized pool. Generation and citation checks are unchanged."""
     by_id = {str(record.id): record for record in candidates}
+    if getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True:
+        from maintidoc.assistant.generic_ranking import plan
+        if (hasattr(app, 'CANDIDATE_RERANK_DEPTH')
+                or getattr(app, 'CANDIDATE_SCOPED_RANKING', False)
+                or getattr(app, 'CANDIDATE_ADAPTIVE_ROUTING', False)):
+            raise IngestionError('INVALID_CONFIG')
+        ids, depth, reason = plan(question, candidates, retrieved, owners)
+        execution.update(candidate_route='generic', candidate_count=len(ids),
+                         candidate_generic_route='fast' if depth == 0 else 'deep',
+                         candidate_generic_reason=reason, candidate_rerank_depth=depth)
+        track_passages('fusion.generic', (by_id[cid].payload for cid in ids))
+        if depth:
+            representations = {cid: by_id[cid].payload['text'] for cid in ids}
+            def score(batch):
+                reply = app.worker(index, folder, 'rerank', question=question, texts=batch,
+                                   worker_placement='cpu_fp32')
+                execution['rerank_placement'] = 'cpu_fp32'
+                execution['rerank'] = reply['execution']
+                return reply['scores']
+            track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
+            try:
+                ids = rerank_prefix(ids, representations, score, limit=depth)
+            except (ValueError, TypeError, KeyError):
+                raise IngestionError('CONSISTENCY_FAILED') from None
+        track_passages('rerank.output', (by_id[cid].payload for cid in ids))
+        return [(by_id[cid], None) for cid in ids]
     channels = {source['job']['index_id']: [str(record.id) for record in found['candidates']]
                 for source, found in retrieved}
     with span('retrieval.fusion') as fusion:
@@ -353,6 +379,7 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
     placement=query_placement(question,visual_query=visual_query,photo=photo_sha).value
     candidate_mode = (placement == 'cpu_fp32' and not for_listing
                       and getattr(app, 'CANDIDATE_RETRIEVAL', False) is True)
+    generic_mode = candidate_mode and getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True
     visual_query=visual_query.strip()
     timings={}
     image_budget=images-int(bool(photo_sha))
@@ -400,7 +427,8 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                 with index.ingestion.database.read_transaction():
                     found = search(index, app.SUBJECT, iid, question, encoded, transport,
                                    RetrievalSettings(text_mode='candidate', expanded_bilingual=
-                                                     getattr(app, 'CANDIDATE_EXPANDED_BILINGUAL', True)))
+                                                     getattr(app, 'CANDIDATE_EXPANDED_BILINGUAL', True),
+                                                     generic_channels=generic_mode))
             else:
                 found = search(index, app.SUBJECT, iid, question, encoded, transport)
             if found['policy_revision']!=s['row']['policy_revision']:raise IngestionError('ACCESS_DENIED')
@@ -483,6 +511,9 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         texts=[]
         for record in candidates:
             owner = owners[str(record.id)]
+            if generic_mode:
+                texts.append(record.payload['text'])
+                continue
             texts.append(reranker_text(
                 record.payload,
                 owner['row']['manifest']['models'],
@@ -544,7 +575,7 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             # Fetch aligned cause/solution columns for any selected anchor, under its own ACL.
             # Focused questions need the chosen passages themselves. Neighboring
             # procedure columns may fill spare slots without displacing them.
-            keep_chosen = bool(photo_seeds) or execution.get('candidate_scoped_route') == 'fast' or bool(execution.get('component_lookup', {}).get('direct_match')) or (candidate_mode and any(
+            keep_chosen = bool(photo_seeds) or execution.get('candidate_generic_route') == 'fast' or execution.get('candidate_scoped_route') == 'fast' or bool(execution.get('component_lookup', {}).get('direct_match')) or (candidate_mode and any(
                 found['trace'].get('candidate', {}).get('channels', {}).get('focus')
                 for _, found in retrievals))
             expanded = list(chosen) if keep_chosen else []
