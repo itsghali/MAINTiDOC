@@ -57,7 +57,7 @@ QWEN_RETAINED = threading.Event()
 CANDIDATE_RETRIEVAL = os.environ.get("MAINTIDOC_CANDIDATE_RETRIEVAL") == "1"
 # Opt-in local experimental preview; normal application behavior is unchanged.
 if os.environ.get("MAINTIDOC_GENERIC_PREVIEW") == "1":
-    CANDIDATE_SCOPED_RANKING = True
+    CANDIDATE_GENERIC_RANKING = True
     CANDIDATE_COMPACT_DOCUMENTARY = True
     CANDIDATE_PARALLEL_SOURCE_READS = True
     CANDIDATE_LINKED_QUOTES = True
