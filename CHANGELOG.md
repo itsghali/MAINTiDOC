@@ -4753,3 +4753,8 @@ Owner manual tests report slow orange-indicator troubleshooting and ENCODING_FAI
 ## CHG-0297 — 2026-12-14 — P6-S4 local adapter parity and source term audit
 
 Owner evidence at eef6009: 131 focused tests PASS; four real UI responses 37.72–50.66 s, median 39.42 s, prewarm 231.3 s. CPU worker reused, reranking still deep, encoding failure not reproduced. Orange clarification supported by ambiguous alarm table; RAID truth unknown pending source/extraction/index audit; AL-02 procedure completeness unverified. Bind local preview adapter reuse per guarded question/display, preserve live checks, add timing partitions and read-only generic term audit. No ranking/weights/data changes, no main merge, new local regression and performance pending. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
+
+
+## CHG-0298 — 2026-12-15 — P6-S4 document-independent ranking candidate and validation launcher
+
+Owner directs Delivery First and generic RAG across arbitrary registered documents. Opt-in generic text candidate fuses verified global dense scores and corpus-local lexical coverage; adaptive neural prefix uses original passage text without title matching or specialized equipment query expansion. Preserve all candidate IDs, authority and answer verification. Five synthetic tests; wire isolated generic benchmark and actual UI preview, add TestOnly and configurable port. Provisional thresholds, cross-language and multimodal qualification pending; existing frozen cases are regression, not independent holdout. No model, data, index, dependency or main changes. New local tests/performance pending. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
