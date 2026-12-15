@@ -78,7 +78,7 @@ def panel(document):
     from maintenance_ui import request_options
     maintenance=request_options()
     with st.form('assistant_question'):
-        question=st.text_area("Votre question",placeholder="Quelle est la plage d’alimentation électrique du Searchline Excel ?",key='assistant_question_text')
+        question=st.text_area("Votre question",placeholder="Pose une question sur les documents autorisés.",key='assistant_question_text')
         photo_sha=None
         if photos:
             photo_sha=st.selectbox("Photo à joindre à la question (facultatif)",[None]+[p['sha256'] for p in photos],
@@ -221,8 +221,8 @@ def panel(document):
                 query_placement=retrieval.get('placement'),
                 visual_requested=bool(result.get('request', {}).get('visual_query')),
                 photo_attached=bool(result.get('photo_sha256')),
-                route=retrieval.get('candidate_scoped_route'),
-                route_reason=retrieval.get('candidate_scoped_reason'),
+                route=retrieval.get('candidate_generic_route',retrieval.get('candidate_scoped_route')),
+                route_reason=retrieval.get('candidate_generic_reason',retrieval.get('candidate_scoped_reason')),
                 rerank_placement=retrieval.get('rerank_placement'),
                 rerank_depth=depth,
                 rerank_seconds=(retrieval.get('rerank') or {}).get('seconds'),
