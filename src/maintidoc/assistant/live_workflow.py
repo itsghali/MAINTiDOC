@@ -257,7 +257,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         options = {}
         if (documentary_only and not photo_sha and not attachments
                 and getattr(app, 'CANDIDATE_COMPACT_DOCUMENTARY', False) is True
-                and prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'):
+                and (prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'
+                     or prepared.get('execution', {}).get('candidate_route') == 'generic')):
             options['compact_documentary'] = True
             if getattr(app, 'CANDIDATE_LINKED_QUOTES', False) is True:
                 options['linked_quotes'] = True
