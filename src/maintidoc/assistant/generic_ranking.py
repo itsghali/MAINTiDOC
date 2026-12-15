@@ -49,9 +49,9 @@ def plan(question, candidates, retrieved, owners):
     q = terms(question)
     vocab = {cid: terms(r.payload['text']) for cid, r in by_id.items()}
     df = Counter(t for tokens in vocab.values() for t in tokens & q)
-    weights = {t: 1 + log((len(by_id)+1)/(df[t]+1)) for t in q}
+    weights = {t: 1 + log((len(by_id)+1)/(df[t]+1)) for t in sorted(q)}
     denominator = sum(weights.values())
-    coverage = {cid: sum(weights[t] for t in tokens & q)/denominator
+    coverage = {cid: sum(weights[t] for t in sorted(tokens & q))/denominator
                 if denominator else 0.0 for cid, tokens in vocab.items()}
     dense = {}
     hybrid = []
@@ -82,17 +82,22 @@ def plan(question, candidates, retrieved, owners):
     fused = weighted_rrf(channels, dict.fromkeys(channels, 1)) if channels else []
     # Retain per-index hybrid leaders and all other authorized candidates.
     ordered = list(dict.fromkeys([*fused, *sorted(hybrid), *sorted(by_id)]))
+    # Reserve channel leaders before the bounded neural prefix, especially
+    # for cross-language questions whose lexical coverage is weak.
+    ordered = list(dict.fromkeys([*fused[:2], *dense_order[:2], *lexical[:2], *ordered]))
     if not q or not dense_order or not lexical:
         return ordered, min(MAX_DEEP, len(ordered)), 'insufficient_independent_signals'
     leader = dense_order[0]
-    independent = leader == lexical[0] and leader in hybrid
+    # Dense tie-breaking must not manufacture independent lexical agreement.
+    lexical_unique = len(lexical) == 1 or coverage[lexical[0]] > coverage[lexical[1]]
+    independent = leader == lexical[0] and leader in hybrid and lexical_unique
     other_owner = any(coverage[cid] >= coverage[leader] and
                       owners[cid]['job']['index_id'] != owners[leader]['job']['index_id']
                       for cid in lexical)
     complex_question = bool(_COMPLEX.intersection(lexical_tokens(question)))
     # Strict agreement and full lexical coverage are merely a conservative
     # shortcut hypothesis; all downstream verification remains mandatory.
-    if (independent and len(q) >= 3 and coverage[leader] == 1.0
+    if (independent and len(q) >= 3 and q.issubset(vocab[leader])
             and not other_owner and not complex_question):
         return [leader] + [cid for cid in ordered if cid != leader], 0, 'independent_heads_full_coverage'
     if independent and coverage[leader] >= 0.75 and not other_owner and not complex_question:
