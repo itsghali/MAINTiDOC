@@ -13,7 +13,7 @@ PRIMARY = ("control-series-icon", "text-searchline")
 MODES = {"reference": (None, False), "zero-shortlist": (0, True),
          "depth-3": (3, False), "depth-5": (5, False), "adaptive": (None, False),
          "scoped-zero": (None, False), "scoped-compact": (None, False),
-         "scoped-parallel": (None, False), "scoped-linked": (None, False)}
+         "scoped-parallel": (None, False), "scoped-linked": (None, False), "generic": (None, False)}
 SCREENING_MODES = ("scoped-linked",)
 TARGET = 10.0
 
@@ -88,9 +88,10 @@ def main():
                           trace_candidates=not args.qualification, stop_on_failure=False,
                           rerank_depth=depth, fast_shortlist=shortlist,
                           adaptive_routing=mode == 'adaptive', scoped_ranking=mode in {'scoped-zero', 'scoped-compact', 'scoped-parallel', 'scoped-linked'},
-                          compact_documentary=mode in {'scoped-compact', 'scoped-parallel', 'scoped-linked'},
-                          parallel_source_reads=mode in {'scoped-parallel', 'scoped-linked'},
-                          linked_quotes=mode == 'scoped-linked', application_routing=args.application_routing)
+                          compact_documentary=mode in {'scoped-compact', 'scoped-parallel', 'scoped-linked', 'generic'},
+                          parallel_source_reads=mode in {'scoped-parallel', 'scoped-linked', 'generic'},
+                          linked_quotes=mode in {'scoped-linked', 'generic'}, application_routing=args.application_routing,
+                          generic_ranking=mode == 'generic')
         row, = report["results"]
         quality = assess(row)
         metrics = row.get("performance") or {}
@@ -108,6 +109,14 @@ def main():
             expected_route = ((metrics.get("candidate_scoped_route") == "fast" and actual_depth == 0)
                               or (metrics.get("candidate_scoped_route") == "deep" and actual_depth in (10, 20))
                               or metrics.get("candidate_route") == "catalogue")
+        if mode == "generic" and row.get("expected_answer"):
+            expected_route = (metrics.get("candidate_route") == "generic" and
+                              ((metrics.get("candidate_generic_route") == "fast" and actual_depth == 0)
+                               or (metrics.get("candidate_generic_route") == "deep" and
+                                   type(actual_depth) is int and 1 <= actual_depth <= 20))
+                              and metrics.get("compact_documentary") is True
+                              and metrics.get("linked_quotes") is True
+                              and metrics.get("completeness_review") is True)
         if mode == "zero-shortlist" and row.get("expected_answer"):
             expected_route = expected_route and (metrics.get("candidate_fast_shortlist") is True
                                                  or metrics.get("candidate_route") == "catalogue")
@@ -127,13 +136,16 @@ def main():
                       wall_seconds=elapsed, depth=actual_depth, admission_seconds=admission,
                       resource_sampling=not args.qualification,
                       all_candidate_tracing=not args.qualification,
-                      application_seconds=((row.get("request_timing") or {}).get("application_ms") or 0)/1000,
+                      application_seconds=(row["request_timing"]["application_ms"]/1000
+                                           if row.get("request_timing") and row["request_timing"].get("application_ms") is not None else None),
                       worker_reused=reused, decision=row.get("decision"), error=row.get("error"),
                       application_routing=args.application_routing,
                       input_routing=row.get("input_routing"), query_placement=metrics.get("query_placement"),
                       rerank_placement=metrics.get("rerank_placement"),
                       adaptive_route=metrics.get("candidate_adaptive_route"),
                       adaptive_reason=metrics.get("candidate_adaptive_reason"),
+                      generic_route=metrics.get("candidate_generic_route"),
+                      generic_reason=metrics.get("candidate_generic_reason"),
                       scoped_route=metrics.get("candidate_scoped_route"),
                       scoped_reason=metrics.get("candidate_scoped_reason"),
                       compact_documentary=metrics.get("compact_documentary"),
