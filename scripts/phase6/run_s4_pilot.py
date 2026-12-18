@@ -157,7 +157,7 @@ def runtime_metrics(execution):
                                      "worker_reused", "worker_seconds", "worker_startup_seconds", "total_seconds", "gpu_lock_wait_seconds",
                                      "model_loading_seconds", "processor_loading_seconds", "h2d_seconds",
                                      "d2h_seconds", "inference_api_seconds", "idle_allocated_bytes", "idle_reserved_bytes",
-                                     "cache_hits", "cache_misses", "cache_invalidated") if key in values}
+                                     "cache_hits", "cache_misses", "cache_invalidated", "rerank_batch_size", "rerank_pairs") if key in values}
                              for stage, values in retrieval.items() if stage in {"query", "rerank"}},
             "vlm_generation_seconds": generation.get("generation_seconds"),
             "vlm_review_seconds": review.get("review_seconds"),
@@ -368,7 +368,8 @@ def run_live(cases, out, *, cold_worker=False, image_only=False, verify=None, sm
                                 photo_sha = photo["sha256"] if photo else None
                                 if application_routing:
                                     from maintidoc.assistant.request_router import documentary_settings, query_placement
-                                    settings = documentary_settings(case["question"], photo_sha, text_first=True)
+                                    settings = documentary_settings(case["question"], photo_sha, text_first=True,
+                                                                    generic_documentary=generic_ranking)
                                     row["input_routing"] = dict(
                                         placement=query_placement(case["question"],settings["visual"],photo_sha).value,
                                         visual_requested=bool(settings["visual"]),images=settings["images"])

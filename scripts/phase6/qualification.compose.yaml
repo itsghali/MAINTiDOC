@@ -1,0 +1,36 @@
+services:
+  postgres:
+    image: postgres@sha256:10a5c69a83035ab5239f5620d708520e8b28f5aa1f2b20143e6024532edadfb5
+    network_mode: bridge
+    environment:
+      POSTGRES_USER: maintidoc
+      POSTGRES_DB: maintidoc
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
+    ports: ["127.0.0.1:25490:5432"]
+    volumes: ["p6s4qual-pg:/var/lib/postgresql"]
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U maintidoc -d maintidoc"]
+      interval: 3s
+      timeout: 3s
+      retries: 20
+  minio:
+    image: maintidoc-minio:s1-20251015
+    network_mode: bridge
+    user: "0:0"
+    environment:
+      MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
+      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
+    ports: ["127.0.0.1:29190:9000"]
+    volumes: ["p6s4qual-objects:/data"]
+  qdrant:
+    image: qdrant/qdrant@sha256:9bfc89f9914fc14876a88c05270685921a55b8877b254a98bcc1cc2f0a424cd2
+    network_mode: bridge
+    environment:
+      QDRANT__CLUSTER__ENABLED: "false"
+      QDRANT__TELEMETRY_DISABLED: "true"
+    ports: ["127.0.0.1:26390:6333"]
+    volumes: ["p6s4qual-vectors:/qdrant/storage"]
+volumes:
+  p6s4qual-pg:
+  p6s4qual-objects:
+  p6s4qual-vectors:

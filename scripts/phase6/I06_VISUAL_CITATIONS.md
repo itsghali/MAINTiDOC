@@ -1,0 +1,10 @@
+# P6-S4 I06 — Candidate document-image citation contract
+
+Status: implementation candidate; not accepted or live-qualified. Scope: existing generic corpus documentary route without operator photo. No changes to weights, indexes, ingestion, physical control, ticket routes or legacy text-only prompt policy.
+
+- The existing claim fields are retained. For a text source, `quote` must be a nonempty continuous literal excerpt (existing minimum length). For a visual source, `quote` must be exactly empty; the source kind comes from authorized evidence, not model-supplied typing.
+- Only attached document images are exposed as eligible visual source IDs. The second model call must review the same image and support the assertion. Generation and review record image byte digests; the corpus guard checks current authorization, receipt, supported critique and image bytes before publication or redisplay. No generated description is stored as a literal quote.
+- Streamlit and authenticated web display link the reference to its source page. Visual references are excluded from exact-text-quotation denominators; semantic citation accuracy still requires separate review.
+- The semantic reviewer is the existing local VLM, not independent human ground truth. Wrong image selection and VLM mistakes remain possible. Re-reading cited visual objects at authorization can add latency; measure it. Uploaded-photo claims and non-generic routes retain their prior contract. Existing session runtime-stamp restrictions remain unchanged.
+- Validation: `tests/test_visual_citations_i06.py` (pure tests), `tests/test_visual_citations_adapter_i06.py` (mocked application boundary), existing grounding, corpus, prompt, workflow, security and qualification regressions. Live tests and independent semantic review remain mandatory.
+- Prior H09/H10 are regression cases, not independent holdout evidence. The official specification PDF and local private requirement files were not in the exported archive; no new specification compliance is asserted.
