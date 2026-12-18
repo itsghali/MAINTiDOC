@@ -50,6 +50,14 @@ def _check_local_assets(kind: str) -> tuple[bool, str]:
             False,
             f"requires local Phase 6 evidence under {assets / 'phase6'}",
         )
+    if kind == "ollama_store":
+        store = models / "vlm_ollama"
+        if store.is_dir():
+            return True, ""
+        return (
+            False,
+            f"requires local Ollama model store (not found at {store})",
+        )
     if kind == "live_stack":
         honeywell = assets / "benchmarks/maintenance/hon-ia-ppe-132074-digital-ui-manual-for-ffm-rev-a.pdf"
         env_s1 = ROOT / ".env.s1"

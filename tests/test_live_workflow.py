@@ -227,6 +227,7 @@ def test_unreadable_photo_validation_becomes_clarification(runtime,monkeypatch):
     assert not result['answer']['claims'] and not result['orchestration']['ticket_draft']
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_old_ui_response_cannot_bypass_mandatory_graph(monkeypatch):
     import assistant_ui
     from streamlit.testing.v1 import AppTest
