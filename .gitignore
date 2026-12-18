@@ -36,6 +36,7 @@ Desktop.ini
 # Owner-only planning notes (runtime prompts remain versioned)
 docs/
 # Private generated agentic session state
+data/
 data/agentic_sessions/
 data/phase3/**/acl-sessions/
 

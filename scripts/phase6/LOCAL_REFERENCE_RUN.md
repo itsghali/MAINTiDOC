@@ -2,7 +2,7 @@
 
 The GitHub Actions workflow `.github/workflows/reference-regression.yml` runs the `hosted-portable` job, where tests marked `requires_local_assets` auto-skip with an explicit reason because local manuals, catalogues, exports, `D:\models`, Docker, and CUDA are not present on hosted runners.
 
-The owner executes the full `local-reference` run on the workstation where all local assets are present. The local bar is unchanged: **zero failures** across the full local suite and **zero skips** on the reference suite.
+The owner executes the full `local-reference` run on the workstation where all local assets are present. The local bar is unchanged: **zero failures** across the full local suite and **692 passed, 0 skipped, 0 failed** on the reference suite.
 
 ## Commands (PowerShell)
 

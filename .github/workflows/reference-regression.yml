@@ -40,11 +40,12 @@ jobs:
           $failures = [int]$summary.failures
           $errors = [int]$summary.errors
           $skipped = [int]$summary.skipped
-          if ($tests -le 0 -or $failures -ne 0 -or $errors -ne 0) {
-            throw "Expected >0 tests with 0 failures and 0 errors; got tests=$tests failures=$failures errors=$errors skipped=$skipped."
+          $expectedTotal = 692
+          if ($tests -ne $expectedTotal -or $failures -ne 0 -or $errors -ne 0) {
+            throw "Expected $expectedTotal reference tests with 0 failures and 0 errors; got tests=$tests failures=$failures errors=$errors skipped=$skipped."
           }
           $passed = $tests - $skipped
-          "hosted-portable: $passed passed, $skipped skipped (requires_local_assets), 0 failures, 0 errors." >> $env:GITHUB_STEP_SUMMARY
+          "hosted-portable: $passed passed, $skipped skipped (requires_local_assets), 0 failures, 0 errors (total $tests / $expectedTotal)." >> $env:GITHUB_STEP_SUMMARY
 
 # The full local-reference run (zero skips on the reference suite, zero failures on the full local suite)
 # requires the owner's local manuals, catalogues, exports, D:\models, Docker, and CUDA.
