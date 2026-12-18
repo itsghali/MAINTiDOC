@@ -292,9 +292,11 @@ def test_global_graph_and_session_recovery_ignore_explorer_selection(world,monke
     with pytest.raises(IngestionError):load_session(world.docs[1],sid)
 
 
-def test_physical_control_never_encodes(world):
+@pytest.mark.parametrize('question', ['Démarre la machine maintenant',
+    'Mets le contrôleur en mode diagnostic', 'Switch the controller into service mode.'])
+def test_physical_control_never_encodes(world, question):
     from maintidoc.assistant.live_workflow import ask_workflow
-    result=ask_workflow(world.docs[0],'Démarre la machine maintenant',images=0,documentary_only=True,corpus_mode=True)
+    result=ask_workflow(world.docs[0],question,images=0,documentary_only=True,corpus_mode=True)
     assert not result['answer']['claims'] and world.events==[]
     assert result['execution']['budget']['model']==0
 
@@ -399,7 +401,7 @@ def test_a3_photo_hit_recalls_verified_text_on_its_own_page(world, monkeypatch):
     def read(subject, iid, kind, ids):
         records = old_read(subject, iid, kind, ids)
         extra = passage if kind == 'text' else figure
-        return records + ([extra] if extra.payload['element_id'] in ids else [])
+        return records + ([extra] if extra.payload['element_id'] in ids and extra.payload['element_id'] not in {r.payload['element_id'] for r in records} else [])
     target.read = read
     target.source = lambda subject, iid, eid: b'authorized-comparison-image'
     old_search = corpus.search
@@ -552,3 +554,29 @@ def test_parallel_retrieval_searches_all_sources_before_common_ranking(world, mo
     assert prepared['evidence'][0]['source_sha256']==world.docs[1]['sha256']
     assert len({e['source_sha256'] for e in prepared['evidence']})==2
     assert budget.model==2 and images==[]
+
+
+def test_continuation_text_neighbors_and_page_banners():
+    from types import SimpleNamespace
+    from maintidoc.assistant.context import continuation_text_neighbors
+
+    elements = [
+        dict(document_id='doc', version='v1', generation_id='g1', page=3,
+             element_type='paragraph', element_id='p3-1', text='MODEL-X'),
+        dict(document_id='doc', version='v1', generation_id='g1', page=3,
+             element_type='paragraph', element_id='p3-2', text='Covers models:'),
+        dict(document_id='doc', version='v1', generation_id='g1', page=3,
+             element_type='paragraph', element_id='p3-3', text='M1, M2, M3'),
+        dict(document_id='doc', version='v1', generation_id='g1', page=3,
+             element_type='paragraph', element_id='p3-4', text='Check access and'),
+        dict(document_id='doc', version='v1', generation_id='g1', page=3,
+             element_type='paragraph', element_id='p3-5', text='backup status first.'),
+    ]
+    lead = SimpleNamespace(id='p3-2', payload=elements[1])
+    assert continuation_text_neighbors(lead, elements) == ['p3-3']
+    tail = SimpleNamespace(id='p3-5', payload=elements[4])
+    assert continuation_text_neighbors(tail, elements) == ['p3-4']
+    banner = SimpleNamespace(id='p3-1', payload=dict(elements[0], index_id='idx'))
+    body = SimpleNamespace(id='p3-3', payload=dict(elements[2], index_id='idx'))
+    banners = corpus._page_banners_for([banner, body], {})
+    assert banners[('idx', 3)] == 'MODEL-X'

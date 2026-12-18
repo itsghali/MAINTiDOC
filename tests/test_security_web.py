@@ -340,3 +340,15 @@ def test_question_binding_reuses_only_clients_and_rechecks_guard(tmp_path,monkey
     assert counts=={'guard':5,'factory':1,'authority':3}
     assert app.service(document) is not app.service(document)
     assert counts['factory']==3
+
+
+def test_degraded_reranking_surfaces_without_runtime_details():
+    from maintidoc.security.documents import public_result
+
+    result = dict(orchestration={"session_id": "session"}, answer={}, evidence=[],
+                  execution={"budget": {}, "retrieval": {"candidate_generic_route": "degraded",
+                                                        "candidate_rerank_fallback": "reranker_memory_limit"}})
+    assert public_result(result) == dict(session_id="session", answer={}, evidence=[], budget={},
+                                         retrieval_degraded=True)
+    result["execution"]["retrieval"]["candidate_generic_route"] = "deep"
+    assert "retrieval_degraded" not in public_result(result)

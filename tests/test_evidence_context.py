@@ -68,3 +68,24 @@ def test_column_context_preserves_separate_sources_and_excludes_other_rows():
     assert aligned_text_neighbors(anchor,[solution,foreign,other,cause])==['cause','solution']
     assert aligned_text_neighbors(anchor,[solution,other])==[]
     assert aligned_text_neighbors(anchor,[cell('next-line',[247,478,545,730]),cause])==[]
+
+
+def test_continuation_text_neighbors_steps_vs_multiline_tables():
+    from maintidoc.assistant.context import continuation_text_neighbors
+
+    step3 = record('s3', 10)
+    step3.payload['element_type'] = 'paragraph'
+    step3.payload['text'] = '3.'
+    step4 = record('s4', 10)
+    step4.payload['element_type'] = 'paragraph'
+    step4.payload['text'] = 'Check fuse resistance before restart.'
+    table = record('tbl', 10)
+    table.payload['element_type'] = 'table'
+    table.payload['text'] = 'Part\n770018\nKit\n80871A'
+    next_el = record('after', 10)
+    next_el.payload['element_type'] = 'paragraph'
+    next_el.payload['text'] = 'Additional accessories listed below.'
+
+    elems = [step3.payload, step4.payload, table.payload, next_el.payload]
+    assert continuation_text_neighbors(step3, elems) == ['s4']
+    assert continuation_text_neighbors(table, elems) == []

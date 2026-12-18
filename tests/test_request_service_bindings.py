@@ -202,3 +202,64 @@ def test_local_preview_adapters_reused_only_within_explicit_scope(monkeypatch):
     def original(*, app):
         assert app.service(document) is not app.service(document)
     original(app=app)
+
+
+def test_verified_manifest_cache_and_observed_worker_unpack(monkeypatch, tmp_path):
+    import sys
+    sys.path.insert(0, str(tmp_path.parent))
+    import assistant_service as app
+    from maintidoc.assistant.budget import Budget, scope as budget_scope
+    from maintidoc.assistant.service_bindings import _SCOPE, bindings_for
+    from maintidoc.ingestion.model import canonical, digest
+
+    monkeypatch.setenv('MAINTIDOC_REQUEST_SERVICE_REUSE', '1')
+    unhashable_cfg = SimpleNamespace(runtime_versions=(('x', '1'),))
+    models = {
+        'bge': {'path': app.PATHS['bge']},
+        'clip': {'path': app.PATHS['clip']},
+    }
+    calls = 0
+
+    def resolver():
+        nonlocal calls
+        calls += 1
+        return models, True, False
+
+    @request_service_bindings
+    def run_req(*, app):
+        sc = bindings_for(app)
+        assert sc.verified_manifest(unhashable_cfg, models, resolver) == (models, True, False)
+        assert sc.verified_manifest(unhashable_cfg, models, resolver) == (models, True, True)
+        return sc
+
+    run_req(app=app)
+    assert calls == 1
+
+    called_phases = []
+    class _FakeSession:
+        def __init__(self):
+            self.used = True
+            self.runtime = {}
+        def call(self, payload, timeout=None):
+            called_phases.append(payload['phase'])
+            return {'execution': {}, 'vector': [0.0]}
+        def __enter__(self): return self
+        def __exit__(self, *a): pass
+
+    monkeypatch.setattr(app, 'CUDA_MANAGER', SimpleNamespace(session=lambda profile: _FakeSession()))
+    monkeypatch.setattr(app, 'verified_runtime_models', lambda cfg, exp: (models, True))
+    monkeypatch.setattr('maintidoc.assistant.runtime_selector.select_runtime', lambda cfg: ('py', 'pp'))
+    monkeypatch.setattr('maintidoc.config.subprocess_configuration_stamp', lambda: 'st')
+    idx = SimpleNamespace(
+        config=SimpleNamespace(runtime_versions=(('x', '1'),)),
+        ingestion=SimpleNamespace(config=SimpleNamespace()),
+        _assistant_cached_models=models,
+        _assistant_model_stamp=digest(canonical(models).encode()),
+    )
+    @request_service_bindings
+    def run_worker(*, app):
+        with budget_scope(Budget()):
+            app._observed_worker(idx, tmp_path, 'query', question='q')
+            assert len(_SCOPE.get().manifests) == 1
+    run_worker(app=app)
+    assert called_phases == ['query']

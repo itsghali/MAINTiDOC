@@ -219,3 +219,13 @@ def test_startup_only_after_index_admission_and_under_locks(monkeypatch):
     monkeypatch.setattr(app, 'prepare_qwen', lambda ctx: state.update(resident=True) or calls.append(ctx))
     assert app.prewarm_local() >= 0
     assert calls == ['database', 'file', 'server', 4096, ('query', 'cpu_fp32'), ('rerank', 'cpu_fp32'), 'file', 'server']
+
+
+def test_resident_qwen_can_reset_its_idle_window_without_model_input(monkeypatch):
+    calls = []
+    monkeypatch.setattr(app, 'qwen_ready', lambda *_: True)
+    monkeypatch.setattr(app, 'gpu_residency', lambda: [])
+    monkeypatch.setattr(app, 'api', lambda base, path, body: calls.append((path, body)) or {})
+    measurement = app.prepare_qwen(4096,keep_alive='5m',renew=True)
+    assert measurement['reused'] is True
+    assert calls == [('/api/generate', dict(model=app.MODEL,keep_alive='5m',options=dict(num_ctx=4096,num_gpu=99)))]

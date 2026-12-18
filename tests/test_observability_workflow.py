@@ -1,14 +1,12 @@
 import json
 from io import BytesIO
 from urllib.error import HTTPError
-from types import SimpleNamespace
 
 import pytest
 from test_live_workflow import app, runtime, history
 from maintidoc.assistant.live_workflow import ask_workflow, load_session
 from maintidoc.observability import Config, Observer, capture_request_diagnostics, use_observer
 from maintidoc.ingestion.model import IngestionError
-from maintidoc.security import outbound
 
 
 LIVE_API = app.api
@@ -23,13 +21,13 @@ LIVE_API = app.api
 def test_ollama_error_envelopes_keep_only_the_allowlisted_category(monkeypatch, code, message, category):
     raw = json.dumps({"error": message + " PRIVATE_BACKEND_SENTINEL"}).encode()
 
-    def unavailable(request, timeout):
-        raise HTTPError(request.full_url, code, "SECRET", {
+    def unavailable(method, url, **options):
+        raise HTTPError(url, code, "SECRET", {
             "Content-Type": "application/json", "Content-Length": str(len(raw)),
         }, BytesIO(raw))
 
     monkeypatch.setenv("MAINTIDOC_NETWORK_PROFILE", "local-v1")
-    monkeypatch.setattr(outbound, "opener", lambda: SimpleNamespace(open=unavailable))
+    monkeypatch.setattr(app.LOCAL_HTTP, "request", unavailable)
     with capture_request_diagnostics() as capture, pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):
         LIVE_API(app.OLLAMA, "/api/generate", {"model": app.MODEL})
     report = capture.snapshot()
@@ -39,15 +37,15 @@ def test_ollama_error_envelopes_keep_only_the_allowlisted_category(monkeypatch, 
 
 
 def test_failed_graph_preserves_http_failure_without_raw_data(runtime, monkeypatch):
-    def unavailable(request, timeout):
-        assert timeout == 240
-        raise HTTPError(request.full_url, 503, "SECRET_BACKEND_MESSAGE", {}, None)
+    def unavailable(method, url, *, timeout, **options):
+        assert timeout.total == 240
+        raise HTTPError(url, 503, "SECRET_BACKEND_MESSAGE", {}, None)
 
     def generate(*args, **kwargs):
         return app.timed_chat("ollama.generate", {"messages": [{"content": "PRIVATE_PROMPT"}]})
 
     monkeypatch.setenv("MAINTIDOC_NETWORK_PROFILE", "local-v1")
-    monkeypatch.setattr(outbound, "opener", lambda: SimpleNamespace(open=unavailable))
+    monkeypatch.setattr(app.LOCAL_HTTP, "request", unavailable)
     monkeypatch.setattr(app, "api", LIVE_API)
     monkeypatch.setattr(app, "generate", generate)
     with capture_request_diagnostics() as capture, pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):

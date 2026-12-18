@@ -160,3 +160,10 @@ def test_exact_quote_from_other_source_still_rejected_and_unknown_photo_still_re
     value['photo_status']='readable_unknown'
     with pytest.raises(IngestionError,match='PHOTO_CLARIFICATION_REQUIRED'):
         validate_answer(value,evidence,True)
+
+
+def test_exact_quote_choices_strips_leading_bullet_control_bytes_as_verbatim_substring():
+    bullet_text = 'A\t\n\x07Not for use in atmospheres below 19.5 percent oxygen.\nB\t\n\x07Not for IDLH atmospheres.'
+    choices = exact_quote_choices([{'kind': 'text', 'text': bullet_text}], max_per_source=48)
+    assert 'Not for use in atmospheres below 19.5 percent oxygen.' in choices
+    assert all(q in bullet_text for q in choices)

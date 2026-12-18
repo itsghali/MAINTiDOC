@@ -16,6 +16,16 @@ from maintidoc.ingestion.storage import Objects, Postgres
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=ROOT/'data/phase1/s1'
+OUT=Path(os.environ.get('MAINTIDOC_S1_OUTPUT', DATA))
+PROJECT=os.environ.get('MAINTIDOC_S1_PROJECT', 'maintidoc-s1')
+
+
+def compose():
+    command = ['docker', 'compose', '-p', PROJECT, '--env-file', '.env.s1',
+               '-f', 'docker/s1/compose.yaml']
+    if os.environ.get('MAINTIDOC_S4_SUBNET'):
+        command.extend(('-f', 'docker/s4.ipam.override.yaml'))
+    return command
 
 
 @pytest.fixture(scope='session')
@@ -89,7 +99,7 @@ def test_real_gpu_ocr_scan_and_mixed(setup,name,ocr_pages):
     assert setup.source('reader',report['generation_id'])==fixture(name)
     for e in report['elements']:
         if e['element_type']=='ocr_text':assert e['parent_element_id'] in {x['element_id'] for x in report['elements']}
-    (DATA/(name+'.observed.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
+    (OUT/(name+'.observed.json')).write_text(json.dumps(report,ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('subject',['other','missing','empty','unknown_group'])
@@ -203,8 +213,8 @@ def test_hostile_text_stays_data_no_network_and_sanitized_logs(setup,caplog):
 
 def test_persistence_across_real_restart(setup,native):
     gid=native[1]['generation_id'];before=setup.report('reader',gid)
-    command=['docker','compose','-p','maintidoc-s1','--env-file','.env.s1','-f','docker/s1/compose.yaml']
-    containers=['maintidoc-s1-postgres-1','maintidoc-s1-minio-1']
+    command=compose()
+    containers=[f'{PROJECT}-postgres-1', f'{PROJECT}-minio-1']
     def states():
         return {name:json.loads(subprocess.check_output(['docker','inspect','--format','{{json .State}}',name],text=True)) for name in containers}
     started_before=states()
@@ -224,14 +234,14 @@ def test_persistence_across_real_restart(setup,native):
     assert after==before and original==fixture('native.pdf')
     started_after=states()
     for name in containers:assert started_after[name]['StartedAt']!=started_before[name]['StartedAt']
-    (DATA/'restart-evidence.json').write_text(json.dumps({'before':started_before,'after':started_after,'generation_id':gid,'data_unchanged':True},indent=2))
-    (DATA/'native.observed.json').write_text(json.dumps(after,ensure_ascii=False,indent=2),encoding='utf-8')
+    (OUT/'restart-evidence.json').write_text(json.dumps({'before':started_before,'after':started_after,'generation_id':gid,'data_unchanged':True},indent=2))
+    (OUT/'native.observed.json').write_text(json.dumps(after,ensure_ascii=False,indent=2),encoding='utf-8')
 
 
 @pytest.mark.parametrize('service',['minio','postgres'])
 def test_real_storage_outage_refuses_reads_and_ingestion(setup,native,service):
     # Fault injection only against the isolated S1 containers; never delete volumes.
-    command=['docker','compose','-p','maintidoc-s1','--env-file','.env.s1','-f','docker/s1/compose.yaml']
+    command=compose()
     assert subprocess.run(command+['stop',service],cwd=ROOT,capture_output=True).returncode==0
     try:
         assert_error('STORAGE_UNAVAILABLE',lambda:setup.source('reader',native[1]['generation_id']))

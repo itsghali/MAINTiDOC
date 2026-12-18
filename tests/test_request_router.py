@@ -221,6 +221,8 @@ def test_text_first_documentary_queries_do_not_activate_visual_worker(question):
     "Décris l’illustration.",
     "Quel connecteur est indiqué dans la figure 2 ?",
     "What part is visible in the drawing?",
+    "Which connector is visible in the wiring cabinet diagram?",
+    "What is shown in the calibration board schematic?",
 ])
 def test_text_first_explicit_visual_queries_preserve_visual_path(question):
     from maintidoc.assistant.request_router import documentary_settings
@@ -240,3 +242,9 @@ def test_text_first_camera_input_and_legacy_behavior(monkeypatch):
     assert settings["images"] == 1
     assert query_placement(q, settings["visual"], photo="registered-frame") == Placement.CUDA
     assert documentary_settings("Liste tous les défauts visibles sur le schéma.", text_first=True)["visual"] == ""
+
+
+def test_document_visual_text_can_reuse_cpu_but_photo_stays_cuda():
+    question = "Which connector is visible in the wiring cabinet diagram?"
+    assert query_placement(question, question, cpu_visual_text=True) == Placement.CPU
+    assert query_placement(question, question, photo="frame", cpu_visual_text=True) == Placement.CUDA
