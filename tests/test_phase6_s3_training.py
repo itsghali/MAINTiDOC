@@ -10,6 +10,7 @@ sys.path.insert(0, str(ROOT / "src"))
 sys.path.insert(0, str(ROOT / "scripts" / "phase6"))
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_authorization_is_bound_to_honeywell_pdf():
     authorization = json.loads((ROOT / "data/phase6/s3/training-authorization.json").read_text(encoding="utf-8"))
     opening = json.loads((ROOT / "data/phase6/s3/opening-approval.json").read_text(encoding="utf-8"))
@@ -21,6 +22,7 @@ def test_authorization_is_bound_to_honeywell_pdf():
     assert opening["adaptation_source_use_confirmed"] is True
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_frozen_dataset_assignments_keep_series_3000_out_of_training():
     manifest = json.loads((ROOT / "data/phase6/s2/dataset-v2/manifest.json").read_text(encoding="utf-8"))
 
@@ -31,6 +33,7 @@ def test_frozen_dataset_assignments_keep_series_3000_out_of_training():
     assert manifest["target_triplets"]["min"] == 800
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_archived_candidate_ceiling_and_honeywell_labels():
     from s3_data import audit
 

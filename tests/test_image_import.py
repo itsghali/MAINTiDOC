@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT / "scripts/phase1"))
 import image_import as images
 from manual_import import ManualImportError, catalogue_lock
 
+pytestmark = pytest.mark.requires_local_assets(kind="manuals")
+
 
 @pytest.fixture(scope="module")
 def assets():

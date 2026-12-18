@@ -5,6 +5,8 @@ import tempfile
 import unittest
 from unittest.mock import patch
 
+import pytest
+
 from scripts.project_sync.reconcile import (
     SyncError,
     _reference_ci_event,
@@ -50,6 +52,7 @@ def write_fixture_state(root, approval, report):
     state_path.write_text(json.dumps(state), encoding="utf-8")
 
 
+@pytest.mark.requires_local_assets(kind="phase6_s1")
 class ProjectSyncTests(unittest.TestCase):
     def setUp(self):
         self.config = json.loads(CONFIG_PATH.read_text(encoding="utf-8"))

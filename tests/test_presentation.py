@@ -11,6 +11,8 @@ ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT / "scripts/phase1"))
 from presentation_data import SOURCE_SHA, BUNDLE, EVIDENCE, SOURCE, PresentationError, digest, extracted_figure, load_bundle
 
+pytestmark = pytest.mark.requires_local_assets(kind="manuals")
+
 
 @pytest.fixture
 def publication(tmp_path):

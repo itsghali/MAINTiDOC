@@ -20,6 +20,8 @@ from maintidoc.indexing.vectors import VectorStore,COLLECTIONS,point_id
 
 ROOT=Path(__file__).resolve().parents[1]
 OUT=Path(os.environ.get('MAINTIDOC_S2_OUTPUT',str(ROOT/'data/phase1/s2')))
+
+pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
 PDF=ROOT/'data/benchmarks/maintenance/hon-ia-ppe-132074-digital-ui-manual-for-ffm-rev-a.pdf'
 SHA='eddfe61d1c4bfc03846deac336da1b653e8d8e5af2c7f510b39e8dba5c3c6391'
 PROJECT=os.environ.get('MAINTIDOC_PHASE1_PROJECT','maintidoc-s1')

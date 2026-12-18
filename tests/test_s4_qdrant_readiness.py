@@ -4,11 +4,14 @@ import json
 import os
 from pathlib import Path
 import sys
+import pytest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/phase1'))
 from s4_runtime import service
 from maintidoc.indexing.vectors import COLLECTIONS
 import test_s2_honeywell as s2
+
+pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
 
 
 def test_preserved_qdrant_outage_case_after_readiness_fix():

@@ -16,6 +16,8 @@ from maintidoc.ingestion.storage import Objects, Postgres
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=ROOT/'data/phase1/s1'
+
+pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
 OUT=Path(os.environ.get('MAINTIDOC_S1_OUTPUT', DATA))
 PROJECT=os.environ.get('MAINTIDOC_S1_PROJECT', 'maintidoc-s1')
 

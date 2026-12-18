@@ -10,10 +10,14 @@ import sys
 import threading
 import uuid
 
+import pytest
+
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/phase1'))
 from s4_runtime import service
 from maintidoc.ingestion import Request
+
+pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
 
 
 def test_hostile_ocr_is_only_data_with_no_outbound_action(monkeypatch,caplog):

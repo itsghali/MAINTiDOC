@@ -34,6 +34,7 @@ def test_live_services_refuse_a_separate_catalogue_root(operation_name, tmp_path
         getattr(processing, operation_name)({}, root=tmp_path)
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_series_rehearsal_reuses_exact_registration_and_approval():
     from maintidoc.ingestion.model import IngestionError
     from s4_dependency_review import review_series, SERIES_SHA256
@@ -277,6 +278,7 @@ def test_asset_exists_but_fails_pinned_content(tmp_path):
         checked_file(settings, tmp_path / 'missing.safetensors', expected)
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_historical_ranking_counts_are_recomputed_from_positive_ids():
     results = replay_archives(ROOT / 'data/phase6/s4')
     assert results['questions'] == 224
@@ -286,6 +288,7 @@ def test_historical_ranking_counts_are_recomputed_from_positive_ids():
     assert len(results['candidate_hit_at_5_misses']) == 8
 
 
+@pytest.mark.requires_local_assets(kind="phase6_data")
 def test_rerank_depth_replay_keeps_the_same_general_query_denominator():
     from s4_recovery_evidence import replay_rerank_depths
 
