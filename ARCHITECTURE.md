@@ -1,5 +1,7 @@
 # MAINTiDOC Architecture
 
+The [P6-S4 recovery record](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery) describes the current generic documentary candidate. It records separate citation support and answer coverage, deterministic arithmetic over two cited operands, review of bound images and full reactive readiness checks. These paths are under qualification.
+
 ## Clôture humaine P5-S4 — CHG-0198 — 2026-11-20
 
 **S1–S4 validés.** Accord propriétaire « j valide » pour la clôture S4 dans la portée CHG-0197. La régression compte 608 tests réussis et les preuves réunissent 19 contrôles web distincts. Le nominal a duré 307,844 s. Le p95 reste non qualifié. L'annulation est coopérative et 16 fichiers techniques subsistent après les coupures testées. L'accord est lié au dossier vérifié dans `data/phase5/s4/human-approval.json`.

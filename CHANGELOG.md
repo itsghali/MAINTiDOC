@@ -4758,3 +4758,189 @@ Owner evidence at eef6009: 131 focused tests PASS; four real UI responses 37.72�
 ## CHG-0298 — 2026-12-15 — P6-S4 document-independent ranking candidate and validation launcher
 
 Owner directs Delivery First and generic RAG across arbitrary registered documents. Opt-in generic text candidate fuses verified global dense scores and corpus-local lexical coverage; adaptive neural prefix uses original passage text without title matching or specialized equipment query expansion. Preserve all candidate IDs, authority and answer verification. Five synthetic tests; wire isolated generic benchmark and actual UI preview, add TestOnly and configurable port. Provisional thresholds, cross-language and multimodal qualification pending; existing frozen cases are regression, not independent holdout. No model, data, index, dependency or main changes. New local tests/performance pending. See scripts/phase6/S4_GENERIC_LOW_LATENCY.md.
+## CHG-0299 — 2026-12-15 — P6-S4 bounded generic reranker and memory pressure recovery
+
+The CHG-0298 screen reproduced Windows commit exhaustion during CPU reranker weight deserialization. The generic preview now recovers that specific failure with verified hybrid ranking, keeps the query encoder resident and retains answer review and authorization. It also bounds reranker input and selects matching source excerpts without filename or equipment rules. See [P6-S4 recovery](scripts/phase6/S4_GENERIC_LOW_LATENCY.md#chg-0299--bounded-reranking-and-memory-pressure-recovery). Technical qualification remains open.
+## CHG-0300 — 2026-12-15 — P6-S4 isolated 50-question qualification
+
+Owner authorized ingesting the seven named PDFs into isolated Compose volumes and running the qualification on the current branch. Live read-only verification passed for 94 pages, 1,848 elements, 1,637 text vectors and 211 visual vectors. The frozen qualification manifest records source corrections made before any scored request, with the original preserved. A raster review verified the scanned seal reference and diagram content. The preflight control used the governed application path, returned a direct answer in 244.811 s and exposed Windows 1455 during reranker loading. The 50-question reference run uses the preserved application and captures raw decisions, ranked evidence, source bindings, stage timings and sampled host/GPU memory. An independent synthetic 12-question manifest was frozen before tuning. Details and provisional boundaries are in [P6-S4 qualification](scripts/phase6/S4_QUALIFICATION.md). Sprint acceptance remains open.
+
+## CHG-0301 — 2026-12-15 — P6-S4 stage corrections after baseline
+
+The complete 50-question reference recorded 48 completed requests, 23 fully correct outcomes, 48 degraded rankings, one Ollama verification failure and one dense Qdrant timeout. The scanned-sheet question spent 183.700 s in the CUDA worker reply and another 69.135 s reloading Qwen. Its OCR evidence ranked third before unrelated image results displaced it from the context. Other explicit image questions missed the visual route when a compound label preceded the visual noun. Generic documentary requests now recognize these references, reuse the FP32 CPU encoder for text-to-image queries, preserve the CUDA path for user photographs, and retain ranked text when retrieved images do not agree. Generation distinguishes an absent fact from ambiguity and preserves conditions on statements of use. The documented reranker fallback remains visible in Streamlit and the governed API and web response. Claim and source authorization and verification remain mandatory. The isolated baseline, source identities and frozen expected answers remain in the evidence folder.
+
+## CHG-0302 — 2026-12-15 — Qualification P6-S4 et correction du contrôle visuel
+
+Les sept index de régression sont relus et vérifiés sans réingestion. Le candidat avec le reranker original chargé atteint Recall@5 0,978, nDCG@5 0,826 et MRR@10 0,778 sur 45 classements mesurés. Il enregistre 45/50 exécutions terminées, 31/50 réponses correctes après revue et 33/39 liens de citation soutenus. Les quatre erreurs de vérification avec image et le timeout Qdrant sont conservés. La combinaison image et contrôle de complétude, refusée avant la vérification, est autorisée sur la route documentaire générique v1. Deux régressions reproduisent le refus sur image documentaire et image déposée. Après correction, 80 tests ciblés passent. Le rejeu apparié termine 8/8 requêtes. Le mode normal répond correctement à 3/4 et le texte seul à 2/4, avec un gain sur la référence du scan.
+
+Ajout d’un holdout synthétique interdocumentaire gelé, de la traçabilité MLflow locale et du lanceur de qualification avec métriques par étape, provenance et revue sémantique liée aux sorties. Les historiques de l’adaptation et ses résultats négatifs sont préservés. La cible de soutien et l’objectif à chaud restent ouverts. Aucun poids, aucun PDF original, aucun ticket réel, aucun commit et aucune ouverture de Phase 7. [Dossier Phase 6](scripts/phase6/DELIVERY_REVIEW.md)
+
+
+## CHG-0303 — P6-S4 I04 — 2026-12-15 09:57 UTC
+
+- Candidate only: explicit full CPU startup trial for BGE, CLIP text and the original reranker, then Qwen; existing default startup unchanged.
+- EOF transport diagnostics record only a bounded numeric child exit status when available; no security or recovery guard removed.
+- Existing benchmark gains an explicit isolated alternating-request startup mode; historical results and indexes unchanged.
+- Syntax and isolated source-function tests reviewed externally (8 passed); local full regression and live qualification remain pending. No sprint or phase acceptance claimed.
+
+
+## CHG-0304 — P6-S4 I04B — 2026-12-15 10:14 UTC
+
+- Qualification prewarm uses the same existing private execution context as governed requests; no isolation boundary or application code changed.
+- Live residency retest pending.
+
+
+## CHG-0305 — P6-S4 I05 — 2026-12-15 10:18 UTC
+
+- Candidate generic split-table evidence completion using contiguous geometric rows, bounded selection and original authorized source points. No source text, weights, index or citation checks changed.
+- Local tests and live regression pending; geometry applicability on actual manuals not established. Previously inspected holdout cases are now development cases.
+\n\n## CHG-0306 — P6-S4 I04C — 2026-12-15 10:43 UTC\n\n- Bounded single retry for transient cold manifest acquisition failures (missing file or Windows errors 2/3/32/33), releasing partially acquired handles before rechecking. No retry on integrity mismatch or cached invalidation; no verification bypass. Numeric sanitized failure stage and OS error codes only.\n- Allow existing explicit full-CPU private preloading for frozen holdout requests, preserving startup failure gating.\n- Six isolated mock tests passed externally; live Windows behavior and original filesystem fault still unverified. No sprint acceptance.\n
+
+## CHG-0307 — P6-S4 I06 — 2026-12-15 11:18 UTC
+
+- Candidate generic corpus documentary image citations: exact empty quote only for attached authorized visual evidence, literal text quotations unchanged; second VLM review and matching image hashes required; current source bytes and policy checked before display. Uploaded-photo and legacy routes unchanged.
+- Streamlit/web citation display and qualification quotation denominators updated; no semantic accuracy claim. Scope and limits in scripts/phase6/I06_VISUAL_CITATIONS.md.
+- External pure tests: 16 new and 46 request-router tests passed. Full mocked adapter, local regression, real Windows runtime and independent semantic qualification pending. No model execution, index change or sprint acceptance.
+
+
+## CHG-0308 — P6-S4 I07 — 2026-12-15 11:32 UTC
+
+- Generic completeness prompt and one bounded reconsideration of eligible text-only nonanswers; reserve ordinary semantic review capacity; preserve protected conflict/out-of-role decisions and existing citation validation.
+- Candidate only: independent live qualification, multi-source arithmetic and latency validation pending. No model execution, index change or sprint acceptance.
+
+
+## CHG-0309 — P6-S4 I08 — 2026-12-15 13:12 UTC
+
+- Bounded CPU reranker batch scheduling (default four), propagated via validated worker configuration; opt-in real-model calibration on archived candidate pools; compact generic prompt JSON without changing evidence or verification.
+- Candidate only: score/rank equivalence, Windows calibration and end-to-end latency and semantic acceptance pending. No model execution, index change or sprint acceptance performed by installer.
+
+
+## CHG-0310 - P6-S4 I08A - 2026-12-15 14:00 UTC
+
+- Register the visual citation integrity span.
+- Add regression tests for unregistered spans.
+- Preserve authorization and semantic verification.
+- Live qualification and human acceptance pending.
+
+## CHG-0311 — P6-S4 recovery — 2026-12-15
+
+- Restore embedded qualification imports and capture bounded synthetic candidate, citation and review evidence. Distinguish unsupported claims, incomplete coverage, justified clarification and runtime failures.
+- Add verified documentary alternatives, partial-answer status and deterministic two-source calculations on the generic path. Keep exact quotations, source authorization, visual binding and independent semantic review.
+- Require full reactive prewarm, overlap Qwen with read-only manifest verification, add bounded CPU visual-allocation recovery and restart existing qualification stores when unavailable. Add opt-in dedicated IPAM for legacy test environments with exhausted Docker address pools.
+- [Recovery evidence and gates](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery). Candidate live qualification remains in progress. Prior evidence, weights, source PDFs and indexes preserved. Sprint acceptance, merge and Phase 7 remain gated.
+
+## CHG-0312 — P6-S4 I08D — 2026-12-15
+
+- Preserve I08C development results. Twelve executions completed. Semantic rejection still suppressed correct visual candidates. Full readiness retained every model but repeated the Qwen load after its startup idle window expired.
+- Candidate changes apply the compact independent reviewer tested on synthetic replay, preserve cited ambiguous alternatives, and reconsider missing synthesis by selecting premises before deciding. Format recovery and deterministic comparison still require semantic approval. Extend Qwen retention for bounded startup and restore the normal idle policy at readiness.
+- Preserve benchmark and review artifacts for the rejected intermediate result. The I08D cold and warm rerun and fresh independent evaluation remain pending in the [recovery record](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery).
+
+## CHG-0313 — P6-S4 live retry correction — 2026-12-15
+
+- The development run returned eight fully correct responses and two correct visual answers. Full readiness took 148.07 s in the warmed filesystem setting. Warm p95 remains above 10 s.
+- Reproduce and repair a claims-first retry schema error exposed by live multi-source synthesis. Preserve original request format, protected decisions and independent review. Keep related passages together in the review packet while retaining all sources. A 119-test targeted suite passed on the repaired revision.
+- [Recovery evidence](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery). Independent qualification, production runtime verification and final approval remain open.
+
+
+## CHG-0314 - P6-S4 I10-S2 - 2026-12-15 15:56 UTC
+
+- Preserve short OCR evidence on a strongly ranked common page, retaining a competing page when budget permits. Prefer visual-channel order among text-linked pages and route explicit marker geometry questions to visual evidence. Extend the narrow bilingual operational mode-change gate. Preserve all citation and authorization checks.
+- Offline source analysis: F39 gold block was ranked sixth but omitted from the five-item packet; F19/F20/F22/F23/F28 used non-diagram pages; F24 omitted visual routing. F26 HTTP 500 followed by F27 68.86 s Qwen reload; exact cause remains unconfirmed.
+- Candidate applied locally; Windows regression and live validation pending. Previously exposed 40-case corpus is development evidence, not final independent qualification. No acceptance or merge.
+
+
+### CHG-0315 — P6-S4 I10-S3 candidate — 20261215T165247961811Z
+
+- Generic documentary generation/review prompt candidate: clarify request intent, require explicit requested attributes, and separate text/image premises. Canonical citation, authorization, safety, calculation and model budget contracts unchanged. I10-S2 224 targeted tests and 15-case development evidence retained. I10-S3 local Windows regression and live validation pending; no human acceptance or merge. Synthetic diagnostic capture restricted to the hash-bound development harness, not production.
+
+
+### CHG-0316 - P6-S4 I10-S3 rejected; restore I10-S2 reference - 20261215T171620386785Z
+
+- I10-S3: 123 software tests passed, 20/20 development requests completed; semantic regressions and higher paired warm median observed. F10 lost calculation; F19/F22 failed generation validation; F39 supported claim discarded with unsupported extra claim. F24/F28 improvements preserved as evidence, not promoted. Restore exact I10-S2 assistant service and archive S3-only source/tests outside active tree. No models, indexes, PDFs, authorization or historical benchmark evidence changed. No inference or new regression executed by this restoration. P6-S4 remains open; no acceptance or merge.
+- Evidence: review archive SHA-256 `4a9a65572cf8854c29637d6632b69a826209eee13c6dd13c8a9564b64c841270`; rejected source backup `data/phase6/s4/i10-s3-rejected-20261215T171620386785Z/candidate-source-backup.zip`.
+
+
+### CHG-0317 - P6-S4 I10-S3B candidate wire contract
+
+- Derived candidate: distinct text and attached-document-image claim alternatives; numeric quantity syntax in calculation wire schema. Short text fragments unable to supply a 12-character quotation are not offered as standalone text citations in the mixed schema. Canonical grounding, authorization, review and prompts unchanged. No model/index/data changes. Development replay excludes four previously malformed responses and admits the recorded cross-modal and arithmetic controls; provider constrained-decoding compatibility and live quality are pending. P6-S4 stays open.
+- Reference backup: `data/phase6/s4/i10-s3b-build-20261215T175624190039Z/reference-backup.zip`.
+
+
+### CHG-0318 - P6-S4 I10-S4 consolidated delivery candidate
+
+- Generic bounded same-page table-row/column guards, source-scoped independent review, explicit requested-facet hints, verified partial disclosure and a budgeted independently re-reviewed text-only subset. Cross-modal generation keeps separate textual and visual claims and existing byte-bound citations. Compact reviewer wire elides mechanically known fields; derived image encodings are request-local only. No NLI integration, weights, indexes, source documents, dependencies, ACL, or model budget changes. Local source reconstruction passed 90 selected software tests; one context policy test needs psycopg. Windows adapter/security regression, live quality, latency and independent qualification remain pending. Historical evidence retained; no acceptance, merge or Phase 7 authorization.
+- Reference backup: `data/phase6/s4/i10-s4-build-20261215T185721795294Z/reference-backup.zip`.
+
+
+### CHG-0319 - P6-S4 I10-S4 candidate rejected; restore exact I10-S3B
+
+- CHG-0318 software regression: 1290 passed; development: 40/40 complete, median 13.69 s, p95 20.97 s. Paired 15-case median 16.39 s vs 11.01 s, F22 regression and F27 improvement. No independent qualification or delivery acceptance.
+- Review showed unchanged average Ollama request time on 14 paired substantive requests; largest latency increases in adapter construction, CPU worker replies and manifest checks. Causality remains unresolved; do not infer prompt or recovery calls caused the slowdown.
+- Live review SHA-256: `e09fcb7c1ea0159d40f2a2ea0ff5d186ac7c0b4d68457a4d8250ba7e16c73681`.
+- Candidate archive: `data/phase6/s4/i10-s4-rejected-20261215T192920830235Z/candidate-source-backup.zip`, SHA-256 `e09bc4480d0a5a5b2bb514d643548d91c62d2f42a245f05e01b2ac84c2c50b09`.
+- Restored exact reviewed reference source and test bytes; all historical logs, data, indexes, weights and evidence preserved. No inference, Git writes, merge, closure or P7 authorization. Prior reference regression preserved; not a new test run.
+
+### CHG-0320 — P6-S4 I10-S5 runtime lifecycle and semantic recovery
+
+- DERIVED / MANDATORY. Retain live authorization, same-source/version and citation checks, independent semantic review and existing model budgets. See PDF §4.2, §8–10, p. 4–8. The owner targets strict accuracy ≥90% and warm end-to-end p95 <10 s on an independent set.
+- PROPOSED / BENCHMARK_HYPOTHESIS. Verify every member of an identical locked model binding, then scan the shared inventory once at each phase boundary. Recheck model-file identity in the worker, reuse bounded loopback HTTP connections and use one read-only transaction for live visual citation checks. Bind trusted qualification adapters for one request. Avoid private diagnostic code copies. Give explicit full preload its own bounded worker deadline.
+- Retain only original claims that receive a fresh positive review against the original packet and image bytes, within the active budget. Mark recovered answers partial. Keep all original decision gates for conflicts and out-of-role requests. Add narrow cross-modal and closed-question instructions. Preserve CHG-0319 rollback and evidence. [I10-S5 review](scripts/phase6/S4_MASTER_RECOVERY.md#i10-s5--chg-0320).
+
+
+### CHG-0322 — P6-S4 qualification finale et dossier Gate G1 (`delivery-p6s4-final`) — 2026-12-16
+
+- Isolation ressources vérifiée (arrêt `Start-P6S4Reactive.ps1` / Streamlit 8501, verrou GPU libéré, caches et modèles sur `D:`, conteneurs `maintidoc-p6s4-qualification-{postgres,qdrant,minio}-1` sains) et parité exacte d’empreinte confirmée sur les 9 runs finaux (`HEAD` `472042ffab5eebd6508ee6e1e167df6ab73f6353`, diff applicatif `d76a285480170f292510644bfcee6932c02d3495a4fce1ab626276e89f2c861c`).
+- Correctifs génériques conservés et retestés : ordre visuel interdocuments (`src/maintidoc/assistant/a3_quality.py`), réessai borné sur sous-ensemble ambigu (`src/maintidoc/assistant/orchestration.py`), garde de revue et consigne photo/plage/silence (`scripts/phase1/assistant_service.py`) avec tests ajoutés dans `tests/test_generic_ranking.py` et `tests/test_prompt_composition.py` (`153 passed` ciblés, puis `1 295 passed, 1 skipped` sur `data/phase6/s4/delivery-p6s4-final/local-regression.xml`).
+- Suites live, sécurité et MCP sur la révision finale : `legacy-live` `76/76 PASS`, `stdio-mcp` `PASS` (1 ticket fictif `TEST_ONLY`, 0 réel), `http-mcp` `18/18 PASS`, `reranker-replay` exécuté sur 5 pools, `7/7` audits d’index & refus croisés `PASS`, `residency` `6/6` sans rechargement répété.
+- Revues sémantiques indépendantes liées par SHA-256 et métriques strictes (`score_p6s4_qualification.py --review`) : `holdout` **11/12 (91,7 %, 10/12 < 10 s chaud, p50=8,29 s)**, `cross-document` 3/6 (**5/5 < 10 s chaud, p50=7,88 s**), `fresh-24` 17/24 (`Q19` `STORAGE_UNAVAILABLE`, `13/22 < 10 s` chaud, `p50=8,59 s`), `candidate` 30/50 strict (`Q01` timeout froid 300 s, `Q22` Ollama `HTTP 500`, `5/45 < 10 s` chaud, `p50=13,85 s`, `p95=20,18 s`), `multimodal-warm` (`Q22-normal` & `Q36-normal` PASS ; 7/8 en dégradé après `resource_limit` du reranker), `photo-control-warm` (`PHOTO01-uploaded_photo` PASS ; `PHOTO01-text_only` timeout froid 300 s).
+- Mise à jour de `scripts/phase6/DELIVERY_REVIEW.md`, `scripts/phase6/S4_MASTER_RECOVERY.md`, `PLAN.md` et `CHANGELOG.md`. Arrêt à **Gate G1 (`Awaiting Validation`)** en attente de validation explicite P6-S4 puis approbation distincte de livraison Phase 6. Aucun commit/push/merge, aucune ouverture P5-S5..S7 ni Phase 7.
+
+
+### CHG-0323 — P6-S4 qualification consolidée `v6` (`delivery-p6s4-v6`) — 2026-12-17
+
+- Correctifs génériques document-indépendants figés sur une seule révision (`HEAD` `472042ffab5eebd6508ee6e1e167df6ab73f6353`, `application_diff_sha256` `5c22c464b48e0d3dc25b2f0a721e44ea8f801e5f8fc535c20f219c83595ba778`) : normalisation de puce PDF dans `exact_quote_choices` (`src/maintidoc/assistant/a3_quality.py`), plafond de `5` pages en mode générique (`src/maintidoc/assistant/request_router.py`), `continuation_text_neighbors` & bannières transitoires de classement (`context.py`, `generic_ranking.py`, `corpus.py`), conservation des clarifications `MORE_CONTEXT_REQUIRED`/`CONFLICT` (`grounding.py`), calibrage de revue & schéma `anyOf` par `source_id` dans `citation_retry` (`scripts/phase1/assistant_service.py`), plus 3 tests unitaires (`tests/test_a3_quality.py`, `tests/test_corpus.py`, `tests/test_prompt_composition.py`).
+- Récupération d'environnement hors code vers `D:` après nettoyage de `C:` : restauration de `torchvision==0.29.2+cu132` (`D:\models\cache\uv-maintidoc\torchvision-0.29.2-cu132`, 46 chemins dans `D:\models\runtimes\maintidoc-ml-candidate\dependency-audit.json`) et de `python-doctr==1.1.0` + `ml_dtypes`, `langdetect`, `anyascii`, `validators`, `six` dans `D:\models\cache\uv-maintidoc\ocr-doctr-1.1.0` (`data/phase1/s1/environment.json`).
+- Suites logicielles, sécurité et ingestion live sur `v6` : `local-regression.xml` **1 298 PASS, 1 skip**, 0 échec (`148,82 s`) ; `legacy-live` **76/76 PASS** (`s4` 22, `contracts` 18, `regression-s2` 20, `regression-s3` 16, après libération d'Ollama/conteneurs qualification sur le poste) ; `stdio-mcp` **PASS** (1 ticket fictif `TEST_ONLY`, 0 réel) ; `http-mcp` **18/18 PASS** ; `7/7` audits d'index & refus croisés `PASS` ; `reranker-replay` (original 5/5 `3,55–4,90 s`, corrective 5/5 `3,84–4,37 s`, sans rerank 4/5+1 FAILED).
+- Qualification sémantique stricte (`score_p6s4_qualification.py --review --compare-baseline`) et latence sur `delivery-p6s4-v6/` (`0/108` panne, `0/108` dégradé, `Recall@5=1,0`) : `candidate` **34/50 strict (68,0 %, 38/50 déc. = 76,0 %, chaud `p50=9,23 s`, `p95=13,57 s`, 31/50 < 10 s)**, `cross-document` **4/6 strict (66,7 %, 5/6 déc. = 83,3 %, 6/6 < 10 s chaud, `p50=6,84 s`, `p95=8,55 s`)**, `fresh-24` **16/24 strict (66,7 %, 19/24 déc. = 79,2 %, 14/23 < 10 s chaud, `p50=9,44 s`, `p95=16,90 s`)**, `holdout` **9/12 strict (75,0 %, 10/12 déc. = 83,3 %, 9/11 < 10 s chaud, `p50=8,43 s`, `p95=11,81 s`)**, `multimodal` **6/8 (75,0 %, 0/8 dégradé, `R@5=1,0`, `p50=11,06 s`)**, `photo-control` **2/2 (100 %)**, `residency` **6/6 (0 miss, 0 unload, `MRR@10=1,0`)**.
+- Mise à jour de `scripts/phase6/DELIVERY_REVIEW.md`, `scripts/phase6/S4_MASTER_RECOVERY.md`, `PLAN.md` et `CHANGELOG.md`. Arrêt à **Gate G1 (`Awaiting Validation`)** ; aucun commit/push/merge, aucune ouverture P5-S5..S7 ni Phase 7.
+
+
+## CHG-0324 — P6-S4 I12, reprise Mission 5 et gel du candidat — 2026-12-17
+
+Le gel local I12 lie 461 fichiers au HEAD `472042ffab5eebd6508ee6e1e167df6ab73f6353` et au manifeste SHA-256 `e8238396f4a54ed68e707a19028945a91147aa6931b74de44277a74d179bb9a4`. Les empreintes d’entrée correspondent au smoke Antigravity. Les preuves antérieures restent accessibles. Régression reportée de 1 302 PASS et un skip avant les derniers changements de liaison, 15 PASS pour la liaison ensuite, puis smoke live achevé en 379,667 s avec Qwen3.5 4B Q8. Le nouveau jeu indépendant de 40 cas et cinq PDF synthétiques est figé avant inférence. [Dossier local](data/phase6/s4/delivery-p6s4-i12/README.md)
+
+Résultat intermédiaire enregistré sur les 50 cas connus. 50/50 terminés, 39/50 stricts, 46/50 décisions exactes et 50/55 liens soutenus. Latences chaudes p50/p95/max 10,88/14,90/18,42 s. Cette reprise porte sur l’exécution, les preuves et la documentation. Le code applicatif est conservé sur son état I12 figé.
+
+## CHG-0325 — P6-S4 I12, dossier Gate G1 consolidé — 2026-12-18
+
+Les 108 requêtes de référence et les 40 requêtes indépendantes terminent, zéro dégradation de classement. Candidat I12 39/50 stricts contre 30/50 pour la référence de livraison du 16 décembre et 34/50 en V6. Indépendant 27/40 stricts, 37/40 décisions, 40/47 citations soutenues et p95 chaud 12,31 s. Candidat p95 chaud 14,90 s. I40 ne déclenche pas le refus explicite de commande physique avant les trois appels modèle. Zéro appel MCP et aucun effet physique sur ce cas. Le contrôle Q24 réussit. Les seuils restent fixes.
+
+Contrôles ciblés 215 PASS et un skip, 40 PASS manifeste/worker, verrou natif vérifié, MCP HTTP 18/18 et stdio PASS avec un ticket fictif. Ingestion héritée 76/76 cas distincts sur deux tentatives. Premier passage 63 PASS et 13 erreurs de préparation S3 `ENCODING_FAILED`. Rejeu des seuls 13 scénarios affectés, 13 PASS avec preuve CUDA et capture du worker. La cause exacte de l’erreur initiale reste ouverte. Les deux JUnit sont conservés. Huit résultats MLflow dans le magasin I12 isolé après blocage du magasin partagé.
+
+La reprise du 18 décembre a corrigé le contrôle de gel des deux notes. Leurs préfixes figés et les empreintes intégrales des fichiers exécutables et tests ont été vérifiés. Aucun code applicatif ajouté par la qualification. Gate G1 **Awaiting Validation**. L’acceptation P6-S4 et la livraison Phase 6 restent deux décisions humaines. [Dossier de livraison](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--i12-mission-5) · [Vérification des preuves](data/phase6/s4/delivery-p6s4-i12/gate-evidence-summary.json)
+
+## CHG-0326 — P6-S4 corrections après Gate G1 — 2026-12-18
+
+Garde de commande physique générique. `actuation_request` refuse avant tout appel modèle les demandes impératives d’action (FR/EN, y compris après « peux-tu » ou « can you ») sur tout objet autre qu’un document ou la conversation. Elle ne dépend d’aucun nom d’équipement. Les questions, explications, intitulés à l’infinitif et « arrête de … » restent documentaires. Cause I40 établie : la garde précédente ne reconnaissait qu’une liste de noms d’équipement. Balayage de 656 questions historiques : 5 déclenchements, tous des demandes de commande physique, zéro question documentaire.
+
+Tableaux sans filets. Avec `find_tables(use_layout=False)`, un tableau sans filets devient un paragraphe par ligne et la ligne utile peut sortir du contexte. Le détecteur géométrique dormant accepte désormais un pas de 2,5 hauteurs de ligne au lieu de 1,8. Alignement des colonnes, régularité du pas et deux lignes complètes restent exigés. Sur les 17 PDF de qualification, 8 → 10 tableaux, dont I15, et aucun nouveau faux positif. `enhanced_layout` reste désactivé : son activation exige réindexation et nouvelle qualification.
+
+35 nouveaux tests ; régression hors ligne 1 332 PASS, 1 skip, 0 échec. Aucune inférence, latence ou note sémantique nouvelle. Le jeu indépendant I12 est désormais exposé (I15, I19, I40 inspectés). Preuves I12 intactes ; aucun commit, merge ni clôture. [Preuves locales](data/phase6/s4/chg0326-actuation-guard/README.md)
+
+## CHG-0327 — P6-S4 reprise S4 live, contrats et relance qualification I13 — 2026-12-18
+
+Reprise S4 live (`extd20261218133540`) : 17/18 cas restants PASS, contrats **18/18 PASS**. Le cas scan OCR a atteint le délai worker de 300 s (`RESOURCE_LIMIT`) ; le cas mixte suivant a pris 259 s, les OCR ultérieurs ~10–15 s. Reprise ciblée du seul cas scan : PASS en 20 s (setup 4,7 s, inférence 0,55 s). Cause probable non prouvée : démarrage froid du runtime OCR lu depuis D: (USB). Preuves : `D:/MAINTiDOC/diagnostics/P6S4-resume-20261218-142039` et `P6S4-scan-retry-20261218-144342`.
+
+Latence (proposé, mesure en cours) : lecture `report(..., pages=)` sous les mêmes contrôles d’autorisation ; cache de rapport par requête partagé entre rappel visuel et contexte (~0,8–1,1 s de rechargement mesuré sur les requêtes visuelles I12) ; bannières et titres lus par page (~0,4–0,6 s mesurés). Span `retrieval.element_report`. Tests : 6 nouveaux ; régression hors ligne **1 348 PASS, 1 skip**. Candidat I13 gelé (`data/phase6/s4/delivery-p6s4-i13/candidate-revision.json`) ; qualification relancée sur les index existants, résultats et revue sémantique en attente. Jeux `el-v1` préparés pour l’essai `enhanced_layout`, non indexés. Aucune clôture, aucun commit.
+
+## CHG-0328 — P6-S4 I13, lots live restants et Gate G1 — 2026-12-18
+
+Reprise des lots multimodal, photo-control et residency dans `retry-02` sur le gel I13 inchangé (260 empreintes, vérifiées par le lanceur avant et après chaque lot). Le lot multimodal de `retry-01` s'était arrêté sans résultat avec l'arrêt de Docker Desktop. Docker relancé ; l'application démarre son propre Ollama sur `D:/models/vlm_ollama` (`qwen3.5:4b-q8_0`, digest `e15635ee…`). Multimodal **7/8** (normal 4/4, texte seul 3/4 ; Q22 sans image demande une clarification), 11/11 citations soutenues, 0/8 panne, p50 13,51 s. Photo-control **2/2** ; photo déposée 272,32 s : chargement CUDA BGE/CLIP de 130,9 s hors préchauffage CPU complet, cause mesurée. Résidence **6/6**, workers réutilisés, zéro cache manquant, p50 14,62 s (I12 : 35–48 s). Revues sémantiques liées par SHA-256 aux `benchmark.json`. Les lots I13 candidate/fresh-24/holdout/cross-document restent 39/50, 19/24, 10/12 et 3/6 stricts. Les objectifs propriétaire ≥ 90 % et p95 chaud < 10 s restent non atteints. Le volume D: signale « Full Repair Needed » (lecture/écriture vérifiées). Aucun code applicatif, poids, index ni PDF modifié ; aucun commit. Gate G1 **Awaiting Validation**. [Dossier I13](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--dossier-consolidé-i13)
+
+## CHG-0329 — Clôture humaine P6-S4 — 2026-12-18
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Accepter P6-S4 », en réponse à la demande de décision P6-S4 après le dossier I13 CHG-0328. **P6-S4 VALIDÉ dans la portée présentée, avec limites enregistrées** : candidate 39/50, fresh-24 19/24, holdout 10/12, interdocumentaire 3/6, multimodal 7/8, photo 2/2, résidence 6/6 ; 48/53 citations soutenues ; régression hors ligne 1 348 PASS, 1 skip. Les objectifs propriétaire ≥ 90 % et p95 chaud < 10 s, la photo froide à 272 s, la qualification p95 PDF représentative et l'état du volume D: restent des limites acceptées, non des conformités ; aucun seuil assoupli. Gel I13 (260 empreintes) recontrôlé inchangé ; accord lié à 25 preuves dans `data/phase6/s4/closure-approval.json`. Aucun test/modèle relancé pour cet accord. **Livraison Phase 6 : décision propriétaire distincte EN ATTENTE. Phase 7 NON OUVERTE.** Aucun commit/push/merge ni synchronisation GitHub Project.
+
+## CHG-0330 — Livraison humaine Phase 6 — 2026-12-18
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Livrer Phase 6 », réponse à la demande distincte de livraison après la clôture P6-S4 CHG-0329. **Phase 6 VALIDÉE / LIVRÉE dans le périmètre documenté et testé** : P6-S1 (CHG-0214), P6-S2 (CHG-0230), P6-S3 (CHG-0240, reranker original BAAI/bge-reranker-v2-m3 retenu, résultats négatifs de l'adaptation conservés) et P6-S4 (CHG-0329, évaluation système I13). Limites reportées sans assouplissement : exactitude stricte et p95 chaud sous objectifs propriétaire, photo froide 272 s, p95 PDF non qualifié sur population représentative, indépendant I12 exposé, volume D: « Full Repair Needed ». Accords de sprint, 23 preuves S4 et gel I13 (260 fichiers) recontrôlés par empreinte ; décision dans `data/phase6/phase6-delivery-approval.json`. Aucun test/modèle relancé. **Phase 7 NON OUVERTE** : cadrage propriétaire et accord explicite préalables (CHG-0203). Aucun commit/push/merge ni synchronisation GitHub Project.

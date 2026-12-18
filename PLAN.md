@@ -1,6 +1,10 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
+Le [suivi de livraison](scripts/phase6/DELIVERY_REVIEW.md#suivi-de-livraison-du-16-décembre) porte les tâches restantes, les preuves et les validations. Priorité active **P6-S4**.
+
 ## P6-S4 — Stratégie de reprise du 14 décembre 2026
+
+Le [dossier de reprise courant](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery) suit les travaux de qualification autorisés le 15 décembre 2026.
 
 L'instruction du propriétaire impose l'ordre ci-dessous. Repartir des preuves existantes et du point de retour vérifié. Changer une variable à la fois quand possible après identification du premier stade en échec. Conserver une correction seulement après un passage réel sans régression. Après deux essais infructueux sur la même hypothèse, réexaminer les preuves. Les [plans A–C](scripts/phase6/MAINTiDOC-P6-S4-Recovery-Plan.md) et [R01–R07](scripts/phase6/S4_MASTER_RECOVERY.md) décrivent les essais antérieurs. P6-S4 reste **In Progress**.
 
@@ -754,3 +758,42 @@ La preuve propriétaire la plus récente confirme la publication autorisée de S
 ## CHG-0288 — P6-S4 Reactive RAG (<10 s)
 
 Checkpoint V4 72d712e: 664 reference tests and two targeted text fixtures PASS locally, human acceptance withheld due to latency. Owner now requires a complete verified warm answer strictly under 10 s. Candidate branch implements corpus startup readiness, reactive display, removal of redundant immediate source read, and isolated adaptive/shortlist ranking trials. I01/I02/I03 implementation candidates and partial UI optimization are awaiting technical verification; I04 integrity/retrieval refinement, verified streaming, expanded tests, end-to-end latency and owner review remain open. No Phase 6 closure, Phase 7 opening or ranking promotion. [Execution and review](scripts/phase6/S4_REACTIVE_RAG.md).
+
+## CHG-0320 — P6-S4 I10-S5
+
+P6-S4 reste ouvert pour revue technique. Le point de retour I10-S3B, les jeux historiques et les résultats rejetés sont conservés. La qualification porte sur l’exactitude stricte, le soutien des citations, la complétude, les contrôles négatifs, le cycle de vie et la latence à chaud. [Dossier I10-S5](scripts/phase6/S4_MASTER_RECOVERY.md#i10-s5--chg-0320)
+
+## CHG-0322 — P6-S4 qualification finale Gate G1 (`Awaiting Validation`) — 2026-12-16
+
+Exécution consolidée sur la révision finale figée (`HEAD` `472042ffab5eebd6508ee6e1e167df6ab73f6353`, diff applicatif `d76a285480170f292510644bfcee6932c02d3495a4fce1ab626276e89f2c861c`, dossier `data/phase6/s4/delivery-p6s4-final/`).
+- **Tests logiciels et sécurité** : `local-regression.xml` **1 295 PASS, 1 skip** (`test_worker_inventory_refuses_escaped_link`), 0 échec ; `legacy-live` **76/76 PASS** ; `stdio-mcp` **PASS** (1 ticket fictif `TEST_ONLY`, 0 réel) ; `http-mcp` **18/18 PASS** ; 7/7 audits d’index & refus croisés `PASS`.
+- **Qualification sémantique et latence** : `holdout` **11/12 (91,7 %, 10/12 < 10 s chaud, p50=8,29 s)**, `cross-document` 3/6 (**5/5 < 10 s chaud, p50=7,88 s**), `fresh-24` 17/24 (`Q19` `STORAGE_UNAVAILABLE`, 13/22 < 10 s chaud, `p50=8,59 s`), `candidate` 30/50 strict (`Q01` timeout froid, `Q22` Ollama `HTTP 500`, 5/45 < 10 s chaud, `p50=13,85 s`, `p95=20,18 s`), `multimodal-warm` (`Q22-normal` & `Q36-normal` PASS, 7/8 dégradés par `resource_limit` reranker), `photo-control-warm` (`PHOTO01-uploaded_photo` PASS), `residency` 6/6 (`0` rechargement répété).
+- **Statut Gate G1 : `Awaiting Validation`.** Décisions humaines requises séparément pour la clôture P6-S4 et la livraison Phase 6 avant toute fusion, P5-S5..S7 ou Phase 7. [Dossier de livraison](scripts/phase6/DELIVERY_REVIEW.md#suivi-de-livraison-du-16-décembre---gate-g1-delivery-p6s4-final) · [Reprise technique](scripts/phase6/S4_MASTER_RECOVERY.md#gate-g1--exécution-finale-delivery-p6s4-final)
+
+## CHG-0323 — P6-S4 qualification consolidée `v6` Gate G1 (`Awaiting Validation`) — 2026-12-17
+
+Exécution complète et homogène sur la révision applicative figée `v6` (`HEAD` `472042ffab5eebd6508ee6e1e167df6ab73f6353`, `application_diff_sha256` `5c22c464b48e0d3dc25b2f0a721e44ea8f801e5f8fc535c20f219c83595ba778`, dossier `data/phase6/s4/delivery-p6s4-v6/`).
+- **Tests logiciels, sécurité et ingestion live** : `local-regression.xml` **1 298 PASS, 1 skip**, 0 échec ; `legacy-live` **76/76 PASS** (`s4` 22, `contracts` 18, `s2` 20, `s3` 16) ; `stdio-mcp` **PASS** (1 ticket fictif `TEST_ONLY`, 0 réel) ; `http-mcp` **18/18 PASS** ; `7/7` audits d'index `PASS` ; `reranker-replay` (original 5/5, corrective 5/5, sans rerank 4/5+1 FAILED).
+- **Qualification sémantique et latence (`0/108` panne, `0/108` dégradé, `Recall@5=1,0` sur toutes les cohortes notées)** : `candidate` **34/50 strict (68,0 %, 38/50 déc. = 76,0 %, `p50=9,23 s`, `p95=13,57 s`, 31/50 < 10 s)**, `cross-document` **4/6 (66,7 %, 5/6 déc. = 83,3 %, 6/6 < 10 s chaud, `p50=6,84 s`, `p95=8,55 s`)**, `fresh-24` **16/24 (66,7 %, 19/24 déc. = 79,2 %, 14/23 < 10 s chaud, `p50=9,44 s`, `p95=16,90 s`)**, `holdout` **9/12 (75,0 %, 10/12 déc. = 83,3 %, 9/11 < 10 s chaud, `p50=8,43 s`, `p95=11,81 s`)**, `multimodal` **6/8 (75,0 %, 0/8 dégradé, `p50=11,06 s`)**, `photo-control` **2/2 (100 %)**, `residency` **6/6 (0 miss, 0 unload)**.
+- **Statut Gate G1 : `Awaiting Validation`.** Les cibles strictes `≥ 90 %` et `p95 < 10 s` restent non atteintes uniformément sous contrainte locale 4B/8 Gio VRAM ; décision explicite du propriétaire requise pour clôture P6-S4 et livraison Phase 6 avant toute fusion, P5-S5..S7 ou Phase 7. [Dossier `v6`](scripts/phase6/DELIVERY_REVIEW.md#suivi-de-livraison-du-17-décembre--gate-g1-delivery-p6s4-v6-chg-0323) · [Reprise `v6`](scripts/phase6/S4_MASTER_RECOVERY.md#gate-g1--qualification-consolidée-v6-delivery-p6s4-v6-chg-0323--2026-12-17)
+
+
+## CHG-0324 — P6-S4 I12, Mission 5 — 2026-12-17
+
+Candidat I12 figé et qualification reprise depuis les preuves du test de liaison et du smoke live. Les 50 cas connus donnent 39/50 stricts, 50/55 citations soutenues et un p95 chaud de 14,90 s. Les objectifs locaux restent ≥ 90 % d’exactitude stricte et p95 chaud < 10 s. Le lot indépendant de 40 cas reste distinct des cas de développement. L’acceptation P6-S4 et la livraison Phase 6 attendent deux décisions humaines distinctes. [Dossier Gate G1 I12](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--i12-mission-5)
+
+## CHG-0325 — P6-S4 I12, Gate G1 Awaiting Validation — 2026-12-18
+
+Mission 5 terminée sur la révision figée. 148/148 parcours documentaires terminés sans dégradation de classement. 76/76 contrôles hérités distincts validés sur deux tentatives, dont 13 reprises ciblées après erreur de préparation S3. Sécurité ciblée, MCP et refus intergroupes vérifiés dans leurs lots. Les résultats stricts, le p95 chaud et le refus explicite de commande physique en I40 restent sous les critères de G1. P6-S4 et la livraison de Phase 6 attendent leurs décisions humaines distinctes. [Verdicts, limites et preuves](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--i12-mission-5)
+
+## CHG-0328 — P6-S4 I13, Gate G1 Awaiting Validation — 2026-12-18
+
+Qualification I13 complète sur le gel inchangé : candidate 39/50, fresh-24 19/24, holdout 10/12, interdocumentaire 3/6, multimodal 7/8, photo 2/2, résidence 6/6 sans rechargement. Photo déposée froide 272 s (worker CUDA non préchauffé). Exactitude ≥ 90 % et p95 chaud < 10 s non atteints. P6-S4 et livraison Phase 6 attendent deux décisions humaines distinctes ; Phase 7 non ouverte. [Dossier I13](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--dossier-consolidé-i13)
+
+## CHG-0329 — Clôture humaine P6-S4 — 2026-12-18
+
+Accord propriétaire « Accepter P6-S4 ». P6-S4 VALIDÉ avec limites enregistrées (CHG-0328) ; P6-S1..S4 clôturés. Livraison Phase 6 en attente d'une décision distincte ; Phase 7 non ouverte. [Accord](data/phase6/s4/closure-approval.json)
+
+## CHG-0330 — Livraison humaine Phase 6 — 2026-12-18
+
+Accord propriétaire « Livrer Phase 6 ». Phase 6 VALIDÉE / LIVRÉE avec limites enregistrées ; P6-S1..S4 clôturés. Phase 7 admissible pour discussion de cadrage seulement (CHG-0203) ; implémentation non démarrée. [Décision](data/phase6/phase6-delivery-approval.json)

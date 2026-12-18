@@ -1,5 +1,13 @@
 # AGENTS.md — Global AI & Contributor Governance
 
+## Livraison humaine Phase 6 — CHG-0330 — 2026-12-18
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Livrer Phase 6 ». **Phase 6 VALIDÉE / LIVRÉE** dans le périmètre documenté et testé, P6-S1..S4 clôturés, reranker original retenu, limites publiées conservées. Décision liée aux accords de sprint et preuves : `data/phase6/phase6-delivery-approval.json`. **Phase 7 admissible pour discussion de cadrage uniquement ; implémentation non démarrée** (CHG-0203). Code applicatif modifié : NON ; tests/modèles relancés : NON ; staging/commit/push : NON.
+
+## Clôture humaine P6-S4 — CHG-0329 — 2026-12-18
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Accepter P6-S4 ». P6-S4 VALIDÉ dans la portée I13 CHG-0327/0328, limites enregistrées (exactitude stricte et p95 chaud sous objectifs propriétaire, photo froide 272 s, p95 PDF non qualifié sur population représentative). Accord lié aux preuves : `data/phase6/s4/closure-approval.json`. **Livraison Phase 6 EN ATTENTE de décision distincte ; Phase 7 NON OUVERTE.** Code applicatif modifié : NON ; staging/commit/push : NON.
+
 ## Discussion et accord avant l’implémentation de la Phase 7 — CHG-0203 — 2026-11-21
 
 **Instruction propriétaire / MANDATORY.** La Phase 7 commence par une discussion de cadrage avec le propriétaire. L’implémentation exige son accord explicite sur le périmètre convenu.
@@ -231,7 +239,7 @@ The reference architecture is defined by the PDF flow (*FROM PDF §3, P.2*):
 - **Owner instruction — 2026-11-02 / MANDATORY local organization:** Use the professor's seven phases as the single operational roadmap in `PLAN.md`: (1) vector storage including ingestion, (2) retrieval, (3) agentic orchestration, (4) MCP, (5) security/governance, (6) evaluation/reranker adaptation, (7) deployment/final product. “Current state” is the baseline, not an extra numbered phase.
 - `docs/` has seven phase folders plus transversal references and ADRs. Requirements, architecture, diagrams and tests support phases rather than creating additional numbered lifecycle gates.
 - The former 20-step / 25-sprint framework is historical, superseded as operating order by the owner's explicit alignment instruction. PDF section numbers and the indicative six-week schedule remain unchanged; the professor's image does not create new PDF requirements or mandatory technologies.
-- **Active phase:** Phases 1-5 VALIDÉES/LIVRÉES dans leurs portées documentées (CHG-0090/0110/0166/0184 et accord Phase 5 du 21 novembre). P6-S1 est clôturé par CHG-0214, P6-S2 par CHG-0230 et P6-S3 par CHG-0240. Le propriétaire retient le reranker original après la comparaison Searchline. P6-S4 est ouvert par CHG-0241 pour l'[évaluation système](scripts/phase6/S4_EVALUATION.md). La revue de sprint et la livraison de Phase 6 attendent leurs décisions distinctes. La CI hébergée reste limitée par l'absence des données de test locales. OWNER OVERRIDE CHG-0110 : plafond global60s retiré localement ; prescription PDF conservée sans conformité globale/p95/qualité inventée.
+- **Active phase:** Phases 1-6 VALIDÉES/LIVRÉES dans leurs portées documentées (CHG-0090/0110/0166/0184, accord Phase 5 du 21 novembre, CHG-0330). P6-S1 est clôturé par CHG-0214, P6-S2 par CHG-0230 et P6-S3 par CHG-0240. Le propriétaire retient le reranker original après la comparaison Searchline. P6-S4 est ouvert par CHG-0241 et clôturé par CHG-0329 avec limites enregistrées. **Phase 6 VALIDÉE/LIVRÉE par CHG-0330.** Phase 7 admissible pour cadrage avec le propriétaire, non démarrée (CHG-0203). La CI hébergée reste limitée par l'absence des données de test locales. OWNER OVERRIDE CHG-0110 : plafond global60s retiré localement ; prescription PDF conservée sans conformité globale/p95/qualité inventée.
 - For each phase: required documents/decisions and human scope review before implementation; internal sprints, tests, demonstration, explicit human delivery review. Delivery approvals remain sequential 1→7; preparatory research in later phases does not approve them.
 - Security, documentary access, provenance and testing apply from the first increment. Phase 5 consolidates controls; it does not postpone them.
 - Immediate owner target: Thursday 2026-11-05, baseline + phase 1 demonstration. Completion must be evidenced, never assumed.
