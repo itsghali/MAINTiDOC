@@ -82,6 +82,7 @@ def test_support_critic_refuses_a_claim_even_with_exact_quote(monkeypatch):
         assistant.generate('Question',EVIDENCE,[],4096,False)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_question_form_is_real_and_requires_a_question(monkeypatch):
     def forbidden(*args,**kwargs):raise AssertionError('Empty question must not start inference')
     monkeypatch.setattr(assistant_ui,'ask',forbidden)
@@ -94,6 +95,7 @@ def test_question_form_is_real_and_requires_a_question(monkeypatch):
     assert any('Saisis une question' in w.value for w in at.warning)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_question_has_no_selected_manual_and_answer_is_rendered(monkeypatch):
     calls=[]
     def run(doc,question,visual,photo,pages,images,context,progress):
@@ -112,6 +114,7 @@ def test_question_has_no_selected_manual_and_answer_is_rendered(monkeypatch):
     assert any('Précise la référence' in item.value for item in at.info)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_old_settings_cannot_change_automatic_request(monkeypatch):
     calls=[]
     monkeypatch.setattr(assistant_ui,'ask',lambda *args,**kw:calls.append(args))
@@ -137,6 +140,7 @@ def test_visual_intent_and_photo_get_bounded_automatic_settings():
     assert len(assistant_ui.automatic_settings('schéma '+ 'x'*800)['visual'])==500
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_old_preselection_is_cleared_and_explorer_cannot_scope_question(monkeypatch):
     from manual_processing import documents
     calls=[]
@@ -153,6 +157,7 @@ def test_old_preselection_is_cleared_and_explorer_cannot_scope_question(monkeypa
     assert not at.exception and calls==[None]
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 @pytest.mark.parametrize('mode', ['Consultation documentaire','Parcours maintenance avec historique et brouillon'])
 def test_public_question_always_uses_documentary_mode_even_with_legacy_state(monkeypatch,mode):
     import streamlit as st

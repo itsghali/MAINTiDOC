@@ -79,6 +79,7 @@ def test_redirect_and_environment_proxy_never_reach_sentinel(local_profile,monke
         for s in (source,sink):s.shutdown();s.server_close()
         for t in threads:t.join()
 
+@pytest.mark.requires_local_assets(kind="ollama_store")
 def test_ollama_launch_has_no_parent_credentials(tmp_path,monkeypatch):
     import assistant_service as base
     models_path = 'D:/models/vlm_ollama'

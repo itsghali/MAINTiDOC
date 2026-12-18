@@ -25,7 +25,7 @@ def _check_local_assets(kind: str) -> tuple[bool, str]:
     models = _models_root()
     if kind == "manuals":
         catalogue = assets / "benchmarks/maintenance/catalogue.json"
-        bundle = assets / "phase1/s1/bundle.json"
+        bundle = assets / "presentation/honeywell.json"
         if catalogue.is_file() and bundle.is_file():
             return True, ""
         return (
@@ -49,6 +49,14 @@ def _check_local_assets(kind: str) -> tuple[bool, str]:
         return (
             False,
             f"requires local Phase 6 evidence under {assets / 'phase6'}",
+        )
+    if kind == "ollama_store":
+        store = models / "vlm_ollama"
+        if store.is_dir():
+            return True, ""
+        return (
+            False,
+            f"requires local Ollama model store (not found at {store})",
         )
     if kind == "live_stack":
         honeywell = assets / "benchmarks/maintenance/hon-ia-ppe-132074-digital-ui-manual-for-ffm-rev-a.pdf"
