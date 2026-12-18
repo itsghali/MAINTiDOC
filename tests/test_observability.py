@@ -234,3 +234,38 @@ def test_native_pdf_extraction_real_subprocess_has_content_free_trace(tmp_path):
     assert 'error' not in result
     assert any('CANARY' in e['text'] for e in result['elements'])
     assert 'CANARY' not in json.dumps(events(tmp_path))
+
+
+@pytest.mark.parametrize('mode', ['off', 'local'])
+def test_visual_citation_integrity_span_registered(tmp_path, mode):
+    value = Observer(Config(mode=mode, directory=tmp_path))
+    with use_observer(value), span('request.corpus_reauthorization'):
+        with span('request.integrity_visual_citation'):
+            checked = True
+    assert checked
+    if mode == 'local':
+        assert any(row['name'] == 'request.integrity_visual_citation' for row in events(tmp_path))
+    else:
+        assert not events(tmp_path)
+    with pytest.raises(ValueError, match='OBSERVABILITY_UNKNOWN_SPAN'):
+        with span('unregistered.test.span'):
+            pass
+
+
+def test_literal_application_spans_registered():
+    """Catch unregistered literal spans before any model execution."""
+    import ast
+    from pathlib import Path
+    from maintidoc.observability import NAMES
+    root = Path(__file__).resolve().parents[1]
+    paths = list((root / 'src' / 'maintidoc').rglob('*.py'))
+    paths += list((root / 'scripts' / 'phase1').glob('*.py'))
+    missing = []
+    for path in paths:
+        for node in ast.walk(ast.parse(path.read_text(encoding='utf-8-sig'))):
+            if (isinstance(node, ast.Call) and isinstance(node.func, ast.Name)
+                    and node.func.id in ('span', 'observed') and node.args
+                    and isinstance(node.args[0], ast.Constant)
+                    and node.args[0].value not in NAMES):
+                missing.append((str(path.relative_to(root)), node.lineno, node.args[0].value))
+    assert not missing, missing

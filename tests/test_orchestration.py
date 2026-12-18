@@ -73,6 +73,18 @@ def test_access_denied_never_reaches_tools():
     assert result['events'] == ['verifier_acces']
 
 
+def test_encoding_failure_retains_the_safe_code_and_stops_downstream_calls():
+    from maintidoc.ingestion.model import IngestionError
+
+    def encode(request):
+        raise IngestionError('ENCODING_FAILED')
+
+    result, _ = run(replace(services(), retrieve=encode))
+    assert result['error_code'] == 'ENCODING_FAILED'
+    assert result['events'] == ['verifier_acces', 'recherche_rag']
+    assert not result['evidence'] and not result['answer']
+
+
 def test_access_revoked_during_history_erases_outputs():
     allowed = [True]
     def history(request):

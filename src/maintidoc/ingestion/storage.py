@@ -1,4 +1,5 @@
 from contextlib import contextmanager
+from contextvars import ContextVar
 import time
 import io
 import psycopg
@@ -41,12 +42,42 @@ CREATE TABLE IF NOT EXISTS s1_elements (
 class Postgres:
     def __init__(self, dsn):
         self._dsn = dsn
+        self._read_transaction = ContextVar('maintidoc_postgres_read_transaction', default=None)
 
     def connection(self):
         from maintidoc.security.outbound import postgres
         postgres(self._dsn)
-        return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
-                               options="-c statement_timeout=10000")
+        for attempt in (0, 1):
+            try:
+                return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
+                                       options="-c statement_timeout=10000")
+            except psycopg.OperationalError:
+                if attempt:
+                    raise
+                time.sleep(0.05)
+
+    @contextmanager
+    def read_transaction(self):
+        """Reuse a connection for one verification, with a fresh snapshot per query."""
+        try:
+            with self.connection() as connection:
+                connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY')
+                token = self._read_transaction.set(connection)
+                try:
+                    yield
+                finally:
+                    self._read_transaction.reset(token)
+        except psycopg.Error:
+            raise IngestionError('STORAGE_UNAVAILABLE') from None
+
+    @contextmanager
+    def read_connection(self):
+        current = self._read_transaction.get()
+        if current is not None:
+            yield current
+        else:
+            with self.connection() as connection:
+                yield connection
 
     def initialize(self):
         with self.connection() as c:
@@ -101,7 +132,7 @@ class Postgres:
 
     def authorized(self, generation, groups):
         # Authoritative database filter BEFORE metadata or object retrieval.
-        with self.connection() as c:
+        with self.read_connection() as c:
             row=c.execute("""SELECT g.*,d.source_sha256,d.authorized_groups,COALESCE(p.revision,0) AS policy_revision FROM s1_generations g
                 JOIN s1_documents d USING(document_id,version) LEFT JOIN s3_document_policy p ON p.document_id=g.document_id
                 WHERE g.generation_id=%s AND g.status='EXTRACTED'
@@ -111,9 +142,29 @@ class Postgres:
                 raise IngestionError("ACCESS_DENIED")
             return row
 
-    def elements(self, generation):
-        with self.connection() as c:
-            return [r['metadata'] for r in c.execute("SELECT metadata FROM s1_elements WHERE generation_id=%s ORDER BY page,element_id",(generation,))]
+    def elements(self, generation, *, element_ids=None, pages=None):
+        query = 'SELECT metadata FROM s1_elements WHERE generation_id=%s'
+        params = (generation,)
+        if element_ids is not None:
+            query += ' AND element_id=ANY(%s::text[])'
+            params += (list(element_ids),)
+        if pages is not None:
+            query += ' AND page=ANY(%s::int[])'
+            params += (list(pages),)
+        with self.read_connection() as c:
+            return [r['metadata'] for r in c.execute(query + ' ORDER BY page,element_id', params)]
+
+    def profile_elements(self, generation):
+        """Read the extractive profile's text fields in full-report order."""
+        with self.read_connection() as c:
+            return list(c.execute("""
+                SELECT metadata->'page' AS page, metadata->'element_id' AS element_id,
+                       metadata->'element_type' AS element_type, metadata->'text' AS text
+                FROM s1_elements
+                WHERE generation_id=%s AND page<=2
+                  AND metadata->>'element_type' IN ('paragraph', 'ocr_text')
+                ORDER BY s1_elements.page, s1_elements.element_id
+                """, (generation,)))
 
 
 class Objects:
@@ -124,7 +175,7 @@ class Objects:
         outbound.url(('https://' if secure else 'http://')+endpoint)
         manager=outbound.pool if outbound.enabled() else PoolManager
         self.client=Minio(endpoint,access_key=access_key,secret_key=secret_key,secure=secure,
-                          http_client=manager(timeout=Timeout(connect=3,read=10),retries=False))
+                          http_client=manager(timeout=Timeout(connect=3,read=10),retries=False,maxsize=10))
 
     def initialize(self):
         if not self.client.bucket_exists(self.bucket):

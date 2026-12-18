@@ -13,6 +13,8 @@ sys.path.insert(0, str(ROOT / "scripts/phase1"))
 import manual_import as imports
 from presentation_data import SOURCE
 
+pytestmark = pytest.mark.requires_local_assets(kind="manuals")
+
 
 @pytest.fixture(scope="module")
 def source_pdf():

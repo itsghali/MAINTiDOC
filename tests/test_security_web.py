@@ -254,7 +254,8 @@ def test_catalogue_uses_registered_filename_when_optional_original_name_absent(t
     assert Documentary(None,tmp_path,None).listing(app)==[dict(source_sha256='a'*64,name='manual.pdf')]
 
 
-def test_scoped_real_graph_sessions_and_revocation_never_use_local_owner(world,tmp_path,monkeypatch):
+@pytest.mark.parametrize("reuse", [False, True])
+def test_scoped_real_graph_sessions_and_revocation_never_use_local_owner(world,tmp_path,monkeypatch,reuse):
     import copy,contextlib,filelock,manual_processing,assistant_service as base
     from maintidoc.security.identity import Identity
     from maintidoc.assistant.budget import charge
@@ -273,6 +274,8 @@ def test_scoped_real_graph_sessions_and_revocation_never_use_local_owner(world,t
             return row,principal
         index._active=active;return index
     monkeypatch.setattr(manual_processing,'service',service)
+    monkeypatch.setattr(manual_processing,'service_binding_stamp',lambda:('fixture',))
+    monkeypatch.setenv('MAINTIDOC_REQUEST_SERVICE_REUSE', '1' if reuse else '0')
     monkeypatch.setattr(manual_processing,'current_document',lambda d:d)
     original=filelock.FileLock
     monkeypatch.setattr(filelock,'FileLock',lambda *a,**kw:original(tmp_path/'unit-gpu.lock',thread_local=False))
@@ -297,3 +300,55 @@ def test_scoped_real_graph_sessions_and_revocation_never_use_local_owner(world,t
     world.controls[world.docs[0]['sha256']]['denied']=True
     with pytest.raises(IngestionError,match='ACCESS_DENIED'):docs.load(alice,result['session_id'])
     assert set(seen)<={'oidc-alice','oidc-bob'} and base.SUBJECT=='local_owner'
+
+
+def test_question_binding_reuses_only_clients_and_rechecks_guard(tmp_path,monkeypatch):
+    import manual_processing
+    from maintidoc.assistant.service_bindings import request_service_bindings
+    from maintidoc.ingestion.model import Principal
+    monkeypatch.setenv('MAINTIDOC_REQUEST_SERVICE_REUSE', '1')
+    counts={'guard':0,'factory':0,'authority':0};control={'allowed':True,'revoked':False,'stamp':'a'}
+    def guard():
+        counts['guard']+=1
+        if not control['allowed']:raise IngestionError('ACCESS_DENIED')
+    def active(*args):
+        counts['authority']+=1
+        if control['revoked']:raise IngestionError('ACCESS_DENIED')
+    def factory(document):
+        counts['factory']+=1
+        return SimpleNamespace(ingestion=SimpleNamespace(principals={'local_owner':Principal(frozenset({'owner'}))},known_groups=frozenset({'owner'})),_active=active)
+    monkeypatch.setattr(manual_processing,'service',factory)
+    monkeypatch.setattr(manual_processing,'service_binding_stamp',lambda:control['stamp'])
+    app=ScopedApp(SimpleNamespace(ROOT=tmp_path,SUBJECT='local_owner'),
+                  SimpleNamespace(subject='alice',groups=frozenset({'a'})),guard,tmp_path,None)
+    document={'sha256':'a'*64,'pages':3}
+    @request_service_bindings
+    def ask(*, app):
+        first=app.service(document);first._active('alice','index')
+        second=app.service(document);second._active('alice','index')
+        assert first is second
+        control['revoked']=True
+        with pytest.raises(IngestionError,match='ACCESS_DENIED'):
+            app.service(document)._active('alice','index')
+        control['revoked']=False
+        control['allowed']=False
+        with pytest.raises(IngestionError,match='ACCESS_DENIED'):app.service(document)
+        control['allowed']=True
+        control['stamp']='b'
+        with pytest.raises(IngestionError,match='ACCESS_DENIED'):app.service(document)
+    ask(app=app)
+    assert counts=={'guard':5,'factory':1,'authority':3}
+    assert app.service(document) is not app.service(document)
+    assert counts['factory']==3
+
+
+def test_degraded_reranking_surfaces_without_runtime_details():
+    from maintidoc.security.documents import public_result
+
+    result = dict(orchestration={"session_id": "session"}, answer={}, evidence=[],
+                  execution={"budget": {}, "retrieval": {"candidate_generic_route": "degraded",
+                                                        "candidate_rerank_fallback": "reranker_memory_limit"}})
+    assert public_result(result) == dict(session_id="session", answer={}, evidence=[], budget={},
+                                         retrieval_degraded=True)
+    result["execution"]["retrieval"]["candidate_generic_route"] = "deep"
+    assert "retrieval_degraded" not in public_result(result)

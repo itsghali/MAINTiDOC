@@ -4,6 +4,7 @@ No automatic LangChain tracer is enabled: graph nodes use the same safe spans
 as custom code. LangSmith receives completed runs through its public SDK.
 """
 from contextlib import contextmanager, nullcontext
+from collections import deque
 from contextvars import ContextVar
 from dataclasses import dataclass, field
 from datetime import datetime, timezone
@@ -12,6 +13,7 @@ from pathlib import Path
 from queue import Queue, Empty, Full
 from threading import Lock, Thread
 from urllib.parse import urlsplit
+from urllib.error import HTTPError, URLError
 from uuid import uuid4
 import atexit
 import hashlib
@@ -28,6 +30,7 @@ import warnings
 
 ACTIVE = ContextVar('maintidoc_observation', default=None)
 OVERRIDE = ContextVar('maintidoc_observer_override', default=None)
+CAPTURE = ContextVar('maintidoc_request_diagnostics', default=None)
 NAMES = frozenset({
     'request.documentary', 'request.legacy', 'session.load', 'session.edit',
     'session.approve', 'retrieval.corpus', 'retrieval.hybrid', 'retrieval.visual',
@@ -37,9 +40,157 @@ NAMES = frozenset({
     'graph.synthese_reponse', 'graph.verification_references',
     'graph.preparer_brouillon_ticket', 'graph.initialiser', 'graph.stage', 'graph.appel_mcp_historique', 'graph.preparation_ticket',
     'graph.interruption_approbation_humaine',
+    'request.sources', 'request.integrity', 'request.authorization', 'request.corpus_reauthorization', 'request.finalize',
+    'request.runtime_stamp', 'request.session_start', 'request.prompt_config',
+    'request.graph_setup', 'request.graph_invoke', 'request.session_finish',
+    'request.artifacts', 'request.session_cleanup', 'request.service_binding',
+    'request.service_guard', 'request.service_construct', 'request.service_configuration',
+    'request.integrity_local_pdf', 'request.integrity_report', 'request.integrity_pdf',
+    'request.integrity_records', 'request.integrity_active', 'request.integrity_profile',
+    'request.integrity_visual_citation',
+    'rehearsal.backend_identity',
+    'runtime.manifest', 'runtime.manifest_check', 'runtime.database_lock', 'runtime.gpu_file_lock',
+    'runtime.cpu_worker', 'runtime.cuda_worker', 'runtime.worker_reply', 'runtime.worker_configuration',
+    'retrieval.qdrant.hybrid', 'retrieval.qdrant.dense', 'retrieval.qdrant.raw',
+    'retrieval.qdrant.normalized', 'retrieval.qdrant.bilingual', 'retrieval.qdrant.focus', 'retrieval.qdrant.verify',
+    'retrieval.fusion', 'retrieval.context', 'retrieval.artifacts', 'retrieval.element_report',
+    'ollama.version', 'ollama.tags', 'ollama.residency', 'ollama.model_check',
+    'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify',
+    'ollama.unload', 'ollama.request', 'storage.request',
 })
 COUNTS = frozenset({'candidate_count', 'result_count', 'index_count', 'page_count',
-                    'depth', 'rrf_k', 'timing_available', 'model_calls', 'mcp_calls'})
+                    'depth', 'rrf_k', 'timing_available', 'model_calls', 'mcp_calls',
+                    'worker_reused', 'cache_hits', 'cache_misses', 'rerank_count'})
+MEASUREMENTS = frozenset({
+    'load_duration_ns', 'prompt_eval_duration_ns', 'eval_duration_ns', 'total_duration_ns',
+    'prompt_eval_count', 'eval_count', 'model_loading_seconds', 'inference_api_seconds',
+    'worker_seconds', 'worker_startup_seconds', 'total_seconds', 'peak_allocated_bytes', 'idle_allocated_bytes',
+    'idle_reserved_bytes', 'h2d_seconds', 'd2h_seconds', 'gpu_lock_wait_seconds',
+    'resident_vram_bytes', 'resident_total_bytes', 'context_length',
+    'process_creation_seconds', 'python_pre_module_seconds', 'worker_module_import_seconds',
+    'worker_environment_setup_seconds', 'torch_import_seconds', 'torch_configuration_seconds',
+    'request_encode_seconds', 'request_pipe_write_seconds', 'request_decode_seconds',
+    'worker_reply_wait_seconds', 'reply_encode_seconds', 'reply_pipe_seconds',
+    'runtime_versions_seconds', 'asset_identity_seconds',
+})
+EXCEPTIONS = frozenset({
+    'IngestionError', 'SecurityError', 'HTTPError', 'URLError', 'TimeoutError',
+    'ConnectionTimeout', 'ConnectionRefusedError', 'ConnectionResetError', 'RemoteDisconnected',
+    'IncompleteRead', 'BrokenPipeError', 'PermissionError', 'FileNotFoundError',
+    'JSONDecodeError', 'UnicodeDecodeError', 'ValidationError', 'ValueError', 'TypeError',
+    'KeyError', 'RuntimeError', 'OperationalError', 'Timeout', 'Empty', 'OutOfMemoryError',
+    'OSError', 'KeyboardInterrupt',
+})
+CATEGORIES = {
+    'MODEL_UNAVAILABLE': 'model_unavailable', 'STORAGE_UNAVAILABLE': 'storage_unavailable',
+    'CPU_FALLBACK_REFUSED': 'residency_refused', 'RESOURCE_LIMIT': 'resource_limit',
+    'ACCESS_DENIED': 'authorization_denied', 'CONSISTENCY_FAILED': 'integrity_failure',
+    'OUTBOUND_DENIED': 'outbound_denied', 'INVALID_RESPONSE': 'invalid_response',
+    'INVALID_REQUEST': 'invalid_request', 'DOCUMENT_NOT_INDEXED': 'document_not_indexed',
+    'UNSUPPORTED_CITATION': 'unsupported_citation', 'INVALID_CONFIG': 'configuration_failure',
+    'PHOTO_CLARIFICATION_REQUIRED': 'photo_clarification_required',
+    'SENSITIVE_DATA': 'sensitive_data', 'UNTRUSTED_DATA': 'untrusted_data',
+    'ENCODING_FAILED': 'encoding_failed', 'DOCKER_IDENTITY_QUERY_FAILED': 'backend_identity_query_failed',
+    'REHEARSAL_DOCKER_UNAVAILABLE': 'backend_unavailable',
+}
+OLLAMA_FAILURE_CATEGORIES = frozenset({
+    'missing_model', 'insufficient_memory', 'runner_allocation_assertion', 'runner_startup_failure',
+})
+
+
+def describe_failure(error):
+    """Names and numbers only. Never serialize exception messages or backend bodies."""
+    kind = type(error).__name__
+    reason = error.reason if isinstance(error, URLError) and not isinstance(error, HTTPError) else error
+    cause = type(reason).__name__
+    diagnostic = {'exception_class': kind if kind in EXCEPTIONS else 'Other'}
+    if reason is not error and cause in EXCEPTIONS:
+        diagnostic['cause_class'] = cause
+    if isinstance(error, HTTPError):
+        if type(error.code) is int and 100 <= error.code <= 599:
+            diagnostic['http_status'] = error.code
+        category = 'http_error'
+    elif cause in {'TimeoutError', 'ConnectionTimeout', 'Timeout', 'Empty'}:
+        category = 'timeout'
+    elif isinstance(error, URLError) or cause in {'ConnectionRefusedError', 'ConnectionResetError', 'RemoteDisconnected'}:
+        category = 'transport_failure'
+    elif kind in {'JSONDecodeError', 'UnicodeDecodeError', 'ValidationError'}:
+        category = 'invalid_response'
+    elif isinstance(error, PermissionError):
+        category = 'permission_denied'
+    elif isinstance(error, FileNotFoundError):
+        category = 'missing_file'
+    else:
+        code = getattr(error, 'code', None)
+        category = CATEGORIES.get(code, 'operation_failed') if isinstance(code, str) else 'operation_failed'
+    diagnostic['category'] = category
+    return diagnostic
+
+
+class RequestDiagnostics:
+    def __init__(self, tracked=(), *, all_passages=False):
+        self._events = deque(maxlen=4096)
+        self._lock = Lock()
+        self._total = 0
+        self.started = time.perf_counter()
+        self._tracked = {key: position for position, key in enumerate(tracked, 1)}
+        self._all_passages = all_passages
+        self._passages = deque(maxlen=256)
+        self._passage_stages = 0
+
+    def record(self, event):
+        with self._lock:
+            self._events.append(event)
+            self._total += 1
+
+    def snapshot(self):
+        with self._lock:
+            return dict(schema_revision=3, dropped=self._total - len(self._events),
+                        stages=list(self._events), tracked_passages=list(self._passages),
+                        dropped_passage_stages=self._passage_stages - len(self._passages))
+
+    def track(self, stage, payloads, scores=None):
+        if not self._tracked and not self._all_passages:
+            return
+        hits = []
+        dropped = 0
+        identity_fields = ('source_sha256', 'document_id', 'version', 'generation_id', 'index_id', 'element_id', 'page')
+        for rank, payload in enumerate(payloads, 1):
+            ordinal = self._tracked.get((payload.get('source_sha256'), payload.get('element_id')))
+            if ordinal is None and not self._all_passages:
+                continue
+            if len(hits) >= 256:
+                dropped += 1
+                continue
+            excerpt = payload.get('text', '')
+            entry = dict(rank=rank, characters=len(excerpt), sha256=hashlib.sha256(excerpt.encode()).hexdigest())
+            if ordinal is not None:
+                entry['target'] = ordinal
+            if scores is not None and (score := scores[rank - 1]) is not None:
+                if type(score) in (int, float) and math.isfinite(score):
+                    entry['score'] = score
+            if self._all_passages:
+                entry.update({key: payload[key] for key in identity_fields if key in payload})
+            hits.append(entry)
+        with self._lock:
+            self._passages.append(dict(stage=stage, hits=hits, **({'dropped': dropped} if dropped else {})))
+            self._passage_stages += 1
+
+
+@contextmanager
+def capture_request_diagnostics(*, tracked=(), all_passages=False):
+    """Opt-in in-process capture, independent of local and external exporters."""
+    capture = RequestDiagnostics(tracked, all_passages=all_passages)
+    token = CAPTURE.set(capture)
+    try:
+        yield capture
+    finally:
+        CAPTURE.reset(token)
+
+
+def track_passages(stage, payloads, *, scores=None):
+    if (capture := CAPTURE.get()) is not None:
+        capture.track(stage, payloads, scores)
 
 
 @dataclass(frozen=True)
@@ -257,6 +408,7 @@ class Span:
     sampled: bool
     metadata: dict = field(default_factory=dict)
     status: str = 'ok'
+    failure: dict | None = None
 
     def fingerprint(self, key, value):
         if key == 'runtime_sha256' and isinstance(value,str) and len(value)==64:
@@ -277,6 +429,19 @@ class Span:
         for key, value in values.items():
             if key in COUNTS and type(value) in (int, bool) and 0 <= value <= 1_000_000:
                 self.metadata[key] = value
+
+    def measure(self, **values):
+        for key, value in values.items():
+            if key in MEASUREMENTS and type(value) in (int, float) and 0 <= value <= 10**16:
+                self.metadata[key] = value
+
+    def inner_failure(self, error):
+        self.failure = describe_failure(error)
+
+    def ollama_failure(self, error, category):
+        self.inner_failure(error)
+        if category in OLLAMA_FAILURE_CATEGORIES:
+            self.failure['category'] = category
 
 
 def correlation_id():
@@ -299,22 +464,32 @@ def span(name):
                    parent.correlation_id if parent else str(uuid4()),
                    parent.run_id if parent else None,
                    parent.dotted_order + '.' + order if parent else order,
-                   now.isoformat(), time.monotonic(), sampled)
+                   now.isoformat(), time.perf_counter(), sampled)
     token = ACTIVE.set(current)
     try:
         with _automatic_tracing_disabled():
             yield current
-    except BaseException:
+    except BaseException as error:
         current.status = 'error'
+        if current.failure is None:
+            current.failure = describe_failure(error)
         raise
     finally:
         ACTIVE.reset(token)
+        duration = (time.perf_counter()-current.started)*1000
+        if (capture := CAPTURE.get()) is not None:
+            capture.record(dict(operation=name, elapsed_ms=duration,
+                                start_ms=(current.started - capture.started)*1000, status=current.status,
+                                failure=current.failure, measurements={
+                                    key: value for key, value in current.metadata.items()
+                                    if key in COUNTS or key in MEASUREMENTS
+                                }))
         if sampled:
             owner.emit(dict(schema_revision=1, name=name, run_id=run_id, trace_id=current.trace_id,
                             correlation_id=current.correlation_id,
                             parent_run_id=current.parent_run_id, dotted_order=current.dotted_order,
                             start_time=current.start_time, end_time=datetime.now(timezone.utc).isoformat(),
-                            duration_ms=(time.monotonic()-current.started)*1000,
+                            duration_ms=duration,
                             status=current.status, metadata=dict(owner.versions, **current.metadata)))
 
 
@@ -329,7 +504,14 @@ def observed(name):
 
 
 def worker_environment(environment):
-    """GPU subprocesses are measured at parent; never give them export credentials."""
+    """Model subprocesses never receive export credentials."""
+    from maintidoc.config import (
+        RuntimeSettings,
+        subprocess_configuration,
+    )
+
+    configuration = subprocess_configuration(environment)
+    runtime = RuntimeSettings.from_environment(configuration)
     allowed={'PATH','PATHEXT','SYSTEMROOT','WINDIR','SYSTEMDRIVE','COMSPEC','TEMP','TMP',
              'HOME','USERPROFILE','APPDATA','LOCALAPPDATA','PROGRAMFILES','PROGRAMFILES(X86)',
              'NUMBER_OF_PROCESSORS','PROCESSOR_ARCHITECTURE','PYTHONPATH','PYTHONIOENCODING','PYTHONUTF8',
@@ -338,9 +520,8 @@ def worker_environment(environment):
              'OLLAMA_HOST','OLLAMA_MODELS','OLLAMA_KEEP_ALIVE','OLLAMA_MAX_LOADED_MODELS',
              'OLLAMA_NUM_PARALLEL','OLLAMA_FLASH_ATTENTION','OLLAMA_KV_CACHE_TYPE'}
     return {**{k:v for k,v in environment.items() if k.upper() in allowed},
-            'HF_HOME':'D:/models/huggingface','HF_HUB_CACHE':'D:/models/huggingface/hub',
-            'HF_HUB_OFFLINE':'1','TRANSFORMERS_OFFLINE':'1','TORCH_HOME':'D:/models/torch',
-            'SENTENCE_TRANSFORMERS_HOME':'D:/models/sentence-transformers',
+            **configuration,
+            **runtime.offline_environment(),
             'MAINTIDOC_OBSERVABILITY_MODE': 'off', 'LANGSMITH_TRACING': 'false',
             'MAINTIDOC_NETWORK_PROFILE':'offline-v1',
             'LANGCHAIN_TRACING_V2': 'false'}

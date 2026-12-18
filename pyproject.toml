@@ -34,3 +34,9 @@ maintidoc = "maintidoc:main"
 [build-system]
 requires = ["uv_build>=0.12.23,<0.13.0"]
 build-backend = "uv_build"
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+markers = [
+    "requires_local_assets: tests requiring local manuals, catalogues, exports, data/, D:\\models, Docker, or CUDA (auto-skipped only when assets are unavailable)",
+]

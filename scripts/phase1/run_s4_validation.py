@@ -9,7 +9,7 @@ import sys
 import time
 import xml.etree.ElementTree as ET
 import psutil
-from s4_runtime import ROOT,configure_regression,spec
+from s4_runtime import IPAM,ROOT,configure_regression,spec
 
 
 def sha(path):return hashlib.sha256(Path(path).read_bytes()).hexdigest()
@@ -62,6 +62,7 @@ def main():
     os.environ['MAINTIDOC_S4_RUN']=args.run_id;configure_regression(0)
     env=dict(os.environ,PYTHONPATH=str(ROOT/'src'),PYTHONUNBUFFERED='1',PYTHONIOENCODING='utf-8',MAINTIDOC_S4_OUTPUT=str(folder))
     files=list((ROOT/'src/maintidoc').rglob('*.py'))+list((ROOT/'tests').glob('*.py'))+list((ROOT/'scripts/phase1').glob('*.py'))+[ROOT/'pyproject.toml',ROOT/'docker/s4.yaml']
+    if env.get('MAINTIDOC_S4_SUBNET_POOL'):files.append(IPAM)
     frozen={str(p.relative_to(ROOT)).replace('\\','/'):sha(p) for p in files}
     manifest_name='cumulative-manifest.json' if args.resume_after_s4 else 'manifest.json'
     (folder/manifest_name).write_text(json.dumps({'parent_manifest_sha256':sha(folder/'manifest.json') if args.resume_after_s4 else None,'prior_22_s4_checks_preserved':args.resume_after_s4,'code':frozen,'source_sha256':sha(ROOT/'data/benchmarks/maintenance/hon-ia-ppe-132074-digital-ui-manual-for-ffm-rev-a.pdf'),'run_id':args.run_id,'project':spec(0)['project'],'scope':'Real Honeywell only; native/scan/mixed views retain exact source provenance; no synthetic manuals. Frozen code, live CUDA, real isolated stores.'},indent=2),encoding='utf-8')

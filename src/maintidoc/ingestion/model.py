@@ -1,8 +1,10 @@
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, field
 from pathlib import Path
 import hashlib
 import json
 import sys
+
+from maintidoc.config import get_runtime_settings
 
 
 class IngestionError(Exception):
@@ -49,7 +51,7 @@ class Request:
 class Config:
     # Local prototype choices; source PDF imposes no values for these limits.
     max_bytes: int = 50_000_000
-    max_pages: int = 50
+    max_pages: int = 100
     max_pixels: int = 25_000_000
     timeout_seconds: int = 300
     render_dpi: int = 150
@@ -57,10 +59,27 @@ class Config:
     chunk_chars: int = 2500
     worker_python: str = sys.executable
     worker_pythonpath: str = ""
-    model_dir: str = "D:/models/ocr/doctr"
+    model_dir: str = field(
+        default_factory=lambda: get_runtime_settings()
+        .model_path("ocr", "doctr").as_posix()
+    )
     schema_revision: str = "s1-v1"
+    structural_catalogue_rows: bool = False
+    optimized_extraction: bool = False
+    enhanced_layout: bool = False
+    max_result_bytes: int = 128 * 1024**2
+    job_memory_bytes: int = 8 * 1024**3
 
     def validate(self):
+        if type(self.enhanced_layout) is not bool:
+            raise IngestionError("INVALID_CONFIG")
+        if type(self.optimized_extraction) is not bool:
+            raise IngestionError("INVALID_CONFIG")
+        for value in (self.max_result_bytes, self.job_memory_bytes):
+            if type(value) is not int or value <= 0:
+                raise IngestionError("INVALID_CONFIG")
+        if type(self.structural_catalogue_rows) is not bool:
+            raise IngestionError("INVALID_CONFIG")
         for k in ("max_bytes", "max_pages", "max_pixels", "timeout_seconds", "render_dpi", "native_min_chars", "chunk_chars"):
             v = getattr(self, k)
             if type(v) is not int or v <= 0:

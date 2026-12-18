@@ -1,7 +1,67 @@
 import json
-from test_live_workflow import runtime, history
+from io import BytesIO
+from urllib.error import HTTPError
+
+import pytest
+from test_live_workflow import app, runtime, history
 from maintidoc.assistant.live_workflow import ask_workflow, load_session
-from maintidoc.observability import Config, Observer, use_observer
+from maintidoc.observability import Config, Observer, capture_request_diagnostics, use_observer
+from maintidoc.ingestion.model import IngestionError
+
+
+LIVE_API = app.api
+
+
+@pytest.mark.parametrize(("code", "message", "category"), [
+    (500, "GGML_ASSERT(ctx->mem_buffer != NULL) failed", "runner_allocation_assertion"),
+    (500, "cudaMalloc failed: out of memory", "insufficient_memory"),
+    (500, "llama-server process has terminated", "runner_startup_failure"),
+    (404, "model named CS_NOT_FOUND not found", "missing_model"),
+])
+def test_ollama_error_envelopes_keep_only_the_allowlisted_category(monkeypatch, code, message, category):
+    raw = json.dumps({"error": message + " PRIVATE_BACKEND_SENTINEL"}).encode()
+
+    def unavailable(method, url, **options):
+        raise HTTPError(url, code, "SECRET", {
+            "Content-Type": "application/json", "Content-Length": str(len(raw)),
+        }, BytesIO(raw))
+
+    monkeypatch.setenv("MAINTIDOC_NETWORK_PROFILE", "local-v1")
+    monkeypatch.setattr(app.LOCAL_HTTP, "request", unavailable)
+    with capture_request_diagnostics() as capture, pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):
+        LIVE_API(app.OLLAMA, "/api/generate", {"model": app.MODEL})
+    report = capture.snapshot()
+    assert report["stages"][0]["failure"]["category"] == category
+    assert report["stages"][0]["failure"]["http_status"] == code
+    assert "SENTINEL" not in json.dumps(report)
+
+
+def test_failed_graph_preserves_http_failure_without_raw_data(runtime, monkeypatch):
+    def unavailable(method, url, *, timeout, **options):
+        assert timeout.total == 240
+        raise HTTPError(url, 503, "SECRET_BACKEND_MESSAGE", {}, None)
+
+    def generate(*args, **kwargs):
+        return app.timed_chat("ollama.generate", {"messages": [{"content": "PRIVATE_PROMPT"}]})
+
+    monkeypatch.setenv("MAINTIDOC_NETWORK_PROFILE", "local-v1")
+    monkeypatch.setattr(app.LOCAL_HTTP, "request", unavailable)
+    monkeypatch.setattr(app, "api", LIVE_API)
+    monkeypatch.setattr(app, "generate", generate)
+    with capture_request_diagnostics() as capture, pytest.raises(IngestionError, match="MODEL_UNAVAILABLE"):
+        ask_workflow(runtime, "PRIVATE_QUESTION", documentary_only=True)
+
+    report = capture.snapshot()
+    failure = next(e for e in report["stages"] if e["operation"] == "ollama.request")
+    assert failure["status"] == "error"
+    assert failure["elapsed_ms"] >= 0
+    assert failure["failure"] == {
+        "exception_class": "HTTPError", "http_status": 503, "category": "http_error",
+    }
+    assert "SECRET_BACKEND_MESSAGE" not in json.dumps(report)
+    assert "PRIVATE_" not in json.dumps(report)
+    assert "127.0.0.1" not in json.dumps(report)
+    assert any(event["operation"] == "runtime.gpu_file_lock" for event in report["stages"])
 
 
 def test_actual_graph_matches_off_and_local_without_raw_callbacks(runtime,tmp_path,monkeypatch):

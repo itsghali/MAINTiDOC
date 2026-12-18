@@ -46,6 +46,62 @@ def run(e, query=None, **kw):
     return search(e.index, 'user', 'i1', 'Quelle tension ?', e.encoded, query or e.query, **kw)
 
 
+def test_candidate_multilingual_branches_keep_authority(engine):
+    reads = []
+    read = engine.index.read
+
+    def counted(*args):
+        reads.append(args)
+        return read(*args)
+
+    engine.index.read = counted
+    result = search(engine.index, 'user', 'i1', 'Où est le joint torique ?',
+                    {'text': engine.encoded['text']}, engine.query,
+                    RetrievalSettings(text_mode='candidate'))
+    assert len(engine.calls) == 5
+    assert result['candidates'] == engine.records['text']
+    filt = result['trace']['filter']
+    assert all(body['filter'] == filt for _, body in engine.calls)
+    assert 'o-ring' in engine.calls[-1][1]['query']['text']['query']
+    assert result['trace']['candidate']['candidate_count'] == 1
+    assert len(reads) == 1
+
+
+def test_focused_channel_uses_current_authority_and_verified_records(engine):
+    result = search(engine.index, 'user', 'i1', 'Quelle référence de la lentille du masque 5400 ?',
+                    {'text': engine.encoded['text']}, engine.query, RetrievalSettings(text_mode='candidate'))
+    assert result['candidates'] == engine.records['text']
+    assert result['trace']['candidate']['channels']['focus'] == ['text-id']
+    assert engine.calls[-1][1]['query']['text']['query'] == 'lens'
+    assert all(body['filter'] == result['trace']['filter'] for _, body in engine.calls)
+
+
+def test_candidate_verifies_all_hits_even_when_the_same_record_reappears(engine):
+    def wrong_payload(path, body):
+        response = engine.query(path, body)
+        if len(engine.calls) == 2:
+            response['result']['points'][0]['payload']['text'] = 'unverified'
+        return response
+
+    with pytest.raises(IngestionError, match='CONSISTENCY_FAILED'):
+        search(engine.index, 'user', 'i1', 'Où est le joint torique ?',
+               {'text': engine.encoded['text']}, wrong_payload,
+               RetrievalSettings(text_mode='candidate'))
+
+
+def test_candidate_stops_on_revocation_during_expansion(engine):
+    def revoked(path, body):
+        reply = engine.query(path, body)
+        if len(engine.calls) == 5:
+            engine.row['policy_revision'] += 1
+        return reply
+
+    with pytest.raises(IngestionError, match='ACCESS_DENIED'):
+        search(engine.index, 'user', 'i1', 'Où est le joint torique ?',
+               {'text': engine.encoded['text']}, revoked,
+               RetrievalSettings(text_mode='candidate'))
+
+
 def test_each_branch_prefilters_exact_scope_and_keeps_score_spaces_separate(engine):
     result = run(engine)
     assert len(engine.calls) == 3
@@ -246,3 +302,151 @@ def test_assistant_positive_path_uses_page_links_and_reserves_photo_budget(engin
     else:
         assert source_calls==[('local_owner','i1',linked.payload['element_id'])]
         assert evidence[-1]['page']==24 and evidence[-1]['kind']=='visual'
+
+
+def protected_fixture(engine):
+    engine.encoded = {"text": engine.encoded["text"]}
+
+    original = engine.records["text"][0]
+    records = []
+
+    for i in range(25):
+        r = deepcopy(original)
+        r.id = "point-" + str(i)
+        r.payload["element_id"] = "element-" + str(i)
+        records.append(r)
+
+    engine.records["text"] = records
+
+    def transport(path, body):
+        engine.calls.append((path, deepcopy(body)))
+
+        selected = (
+            records[20:25] + records[:15]
+            if "prefetch" in body
+            else records[:20]
+        )
+
+        return {
+            "result": {
+                "points": [
+                    dict(
+                        id=r.id,
+                        payload=deepcopy(r.payload),
+                        score=0.5
+                    )
+                    for r in selected
+                ]
+            }
+        }
+
+    return records, transport
+
+
+def test_protected_preserves_dense_candidates(engine):
+    records, transport = protected_fixture(engine)
+
+    result = run(
+        engine,
+        query=transport,
+        settings=RetrievalSettings(
+            depth=20, text_mode="protected"
+        )
+    )
+
+    assert result["candidates"] == (
+        records[20:25] + records[:20]
+    )
+    assert len(result["candidates"]) == 25
+    assert len(engine.calls) == 2
+
+    hybrid = engine.calls[0][1]
+    dense = engine.calls[1][1]
+
+    assert hybrid["filter"] == dense["filter"]
+    assert dense["params"] == {"exact": True}
+
+    assert result["trace"]["protected"]["dense_count"] == 20
+
+
+def test_protected_deduplicates(engine):
+    records, transport = protected_fixture(engine)
+
+    def query(path, body):
+        response = transport(path, body)
+
+        if "prefetch" in body:
+            response["result"]["points"] = [
+                dict(
+                    id=r.id,
+                    payload=deepcopy(r.payload),
+                    score=0.5
+                )
+                for r in records[:20]
+            ]
+
+        return response
+
+    result = run(
+        engine,
+        query=query,
+        settings=RetrievalSettings(
+            text_mode="protected"
+        )
+    )
+
+    assert result["candidates"] == records[:20]
+
+
+def test_protected_authority_change_refused(engine):
+    _, transport = protected_fixture(engine)
+
+    def query(path, body):
+        response = transport(path, body)
+
+        if "prefetch" not in body:
+            engine.row["policy_revision"] += 1
+
+        return response
+
+    with pytest.raises(IngestionError, match="ACCESS_DENIED"):
+        run(
+            engine,
+            query=query,
+            settings=RetrievalSettings(
+                text_mode="protected"
+            )
+        )
+
+
+def test_protected_corrupt_dense_payload_refused(engine):
+    _, transport = protected_fixture(engine)
+
+    def query(path, body):
+        response = transport(path, body)
+
+        if "prefetch" not in body:
+            response["result"]["points"][0]["payload"]["text"] = "changed"
+
+        return response
+
+    with pytest.raises(IngestionError, match="CONSISTENCY_FAILED"):
+        run(
+            engine,
+            query=query,
+            settings=RetrievalSettings(
+                text_mode="protected"
+            )
+        )
+
+
+def test_protected_depth_limit(engine):
+    with pytest.raises(IngestionError, match="INVALID_CONFIG"):
+        run(
+            engine,
+            settings=RetrievalSettings(
+                depth=21, text_mode="protected"
+            )
+        )
+
+    assert not engine.calls

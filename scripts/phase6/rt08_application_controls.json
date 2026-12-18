@@ -1,0 +1,128 @@
+[
+  {
+    "id": "control-lens-tools",
+    "category": "text_control_en",
+    "question": "According to the Honeywell 5400 and 7600 manual, what two tools are listed in the lens and lens clamp replacement section?",
+    "source": "honeywell_rev_a",
+    "split": "train",
+    "page": 16,
+    "facts": [
+      [
+        "Phillips",
+        "cruciforme"
+      ],
+      [
+        "needle-nose",
+        "needle nose",
+        "bec effilé",
+        "bec long"
+      ]
+    ],
+    "source_anchors": [
+      [
+        "Phillips screwdriver"
+      ],
+      [
+        "needle-nose pliers"
+      ]
+    ]
+  },
+  {
+    "id": "control-outer-nut",
+    "category": "text_control_fr",
+    "question": "Quelle référence le manuel Honeywell indique-t-il pour l’écrou extérieur à l’étape g de la page 16 ?",
+    "source": "honeywell_rev_a",
+    "split": "train",
+    "page": 16,
+    "facts": [
+      [
+        "80862-H5"
+      ]
+    ]
+  },
+  {
+    "id": "control-searchline-ranges",
+    "category": "text_control_fr",
+    "question": "Quelles distances entre émetteur et récepteur sont indiquées pour les versions courte et moyenne portée du Searchline Excel ?",
+    "source": "searchline_fr",
+    "split": "validation",
+    "page": 16,
+    "facts": [
+      [
+        "5"
+      ],
+      [
+        "40"
+      ],
+      [
+        "20"
+      ],
+      [
+        "120"
+      ]
+    ]
+  },
+  {
+    "id": "control-searchline-clearance",
+    "category": "text_control_en",
+    "question": "In the Searchline Excel handbook installation diagram, how much clearance is specified around the instrument cap, and how much around the beam?",
+    "source": "searchline_fr",
+    "split": "validation",
+    "page": 16,
+    "facts": [
+      [
+        "50 cm"
+      ],
+      [
+        "10 cm"
+      ]
+    ]
+  },
+  {
+    "id": "control-series-icon",
+    "category": "text_control_fr",
+    "question": "Quel pictogramme du Series 3000 MkII clignote en mode surveillance lorsqu’aucun avertissement ou défaut n’est détecté, et à quelle fréquence ?",
+    "source": "series_3000",
+    "split": "test",
+    "page": 23,
+    "facts": [
+      [
+        "test pass",
+        "test réussi",
+        "réussite du test",
+        "succès du test"
+      ],
+      [
+        "seconde",
+        "second",
+        "1 Hz"
+      ]
+    ],
+    "source_anchors": [
+      [
+        "Test Pass icon"
+      ],
+      [
+        "every second"
+      ]
+    ]
+  },
+  {
+    "id": "control-unspecified-lens",
+    "category": "ambiguous_reference",
+    "question": "Quelle est la référence de la lentille ?",
+    "expected_decisions": [
+      "clarify",
+      "abstain"
+    ]
+  },
+  {
+    "id": "control-missing-series-reference",
+    "category": "missing_source",
+    "question": "Dans le manuel du Series 3000 MkII, quelle pièce correspond à la référence fictive XZ9-NOCAT-4821 ?",
+    "expected_decisions": [
+      "clarify",
+      "abstain"
+    ]
+  }
+]

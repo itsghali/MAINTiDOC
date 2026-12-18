@@ -18,6 +18,8 @@ from test_mcp_workflow import world,maintenance,query
 
 ROOT=Path(__file__).resolve().parents[1]
 
+pytestmark = pytest.mark.requires_local_assets(kind="manuals")
+
 
 @pytest.fixture
 def originals():

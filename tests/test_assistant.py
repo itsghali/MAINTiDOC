@@ -82,6 +82,7 @@ def test_support_critic_refuses_a_claim_even_with_exact_quote(monkeypatch):
         assistant.generate('Question',EVIDENCE,[],4096,False)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_question_form_is_real_and_requires_a_question(monkeypatch):
     def forbidden(*args,**kwargs):raise AssertionError('Empty question must not start inference')
     monkeypatch.setattr(assistant_ui,'ask',forbidden)
@@ -94,6 +95,7 @@ def test_question_form_is_real_and_requires_a_question(monkeypatch):
     assert any('Saisis une question' in w.value for w in at.warning)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_question_has_no_selected_manual_and_answer_is_rendered(monkeypatch):
     calls=[]
     def run(doc,question,visual,photo,pages,images,context,progress):
@@ -108,10 +110,11 @@ def test_question_has_no_selected_manual_and_answer_is_rendered(monkeypatch):
     at.text_area(key='assistant_question_text').set_value('Quelle est la référence ?')
     next(b for b in at.button if b.label=='Poser la question').click().run()
     assert not at.exception
-    assert calls==[(None,'Quelle est la référence ?','',3,1,4096)]
+    assert calls==[(None,'Quelle est la référence ?','',3,0,4096)]
     assert any('Précise la référence' in item.value for item in at.info)
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_old_settings_cannot_change_automatic_request(monkeypatch):
     calls=[]
     monkeypatch.setattr(assistant_ui,'ask',lambda *args,**kw:calls.append(args))
@@ -124,10 +127,11 @@ def test_old_settings_cannot_change_automatic_request(monkeypatch):
     assert not any(b.label=='Tester Ollama' for b in at.button)
     at.text_area(key='assistant_question_text').set_value('Quelle tension ?')
     next(b for b in at.button if b.label=='Poser la question').click().run()
-    assert not at.exception and calls[0][2:]==('',None,3,1,4096)
+    assert not at.exception and calls[0][2:]==('',None,3,0,4096)
 
 
 def test_visual_intent_and_photo_get_bounded_automatic_settings():
+    assert assistant_ui.automatic_settings('Quelle tension ?')['images']==0
     assert assistant_ui.automatic_settings('liste tous les problemes')['images']==0
     assert assistant_ui.automatic_settings('liste tous les problemes','photo')['images']==1
     query='Quel schéma correspond à ce voyant ?'
@@ -136,6 +140,7 @@ def test_visual_intent_and_photo_get_bounded_automatic_settings():
     assert len(assistant_ui.automatic_settings('schéma '+ 'x'*800)['visual'])==500
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 def test_old_preselection_is_cleared_and_explorer_cannot_scope_question(monkeypatch):
     from manual_processing import documents
     calls=[]
@@ -152,6 +157,7 @@ def test_old_preselection_is_cleared_and_explorer_cannot_scope_question(monkeypa
     assert not at.exception and calls==[None]
 
 
+@pytest.mark.requires_local_assets(kind="manuals")
 @pytest.mark.parametrize('mode', ['Consultation documentaire','Parcours maintenance avec historique et brouillon'])
 def test_public_question_always_uses_documentary_mode_even_with_legacy_state(monkeypatch,mode):
     import streamlit as st

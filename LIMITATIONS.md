@@ -1,5 +1,14 @@
 # Fiche de Limites — MAINTiDOC
 
+## Limites mesurées P6-S4 — I13
+
+- Exactitude stricte de 39/50 sur Candidate-50 et 3/6 sur les questions interdocumentaires. L’indépendant I12 reste à 27/40. Les comparaisons, la complétude sur plusieurs passages et l’attribution des faits restent sensibles au contexte.
+- Le p95 chaud Candidate-50 vaut 16,62 s. Le démarrage jusqu’à disponibilité a pris de 222 à 778 s sur les cohortes I13. Une première tentative Fresh-24 a échoué au préchauffage. La pression mémoire, le stockage et le chargement à froid restent à isoler. Première question avec photo déposée : 272 s, dont 130,9 s de chargement CUDA BGE/CLIP non préchauffé. Le volume D: (USB) signale « Full Repair Needed ».
+- Le contrôle d’ancres est distinct du jugement de soutien. Candidate-50 comprend 48/53 citations soutenues et l’indépendant I12 40/47. Le contrôle sémantique applicatif utilise le VLM de génération dans un second passage.
+- OCR régional et géométrie enrichie ont des limites d’orientation, de contraste, de petits caractères et de tableaux atypiques. Les essais photo utilisent des documents ou vues de contrôle autorisés. La représentativité terrain reste ouverte.
+
+[Dossier de livraison I13 et critères](scripts/phase6/DELIVERY_REVIEW.md#gate-g1--dossier-consolidé-i13)
+
 ## Limites de l’extension Telegram, voix et avatar — CHG-0189
 
 [Revue d’intégration](scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md) : besoins locaux enregistrés, fonctionnalités non implémentées et non testées. Aucune conversation vocale fluide, compatibilité média Tauri/OS, build mobile/desktop ou confidentialité fournisseur certifiés. Sessions d’exécution actuelles ≠ fil partagé entre appareils ; création/approbation HTTP non exposées dans le code examiné. Telegram et éventuels prestataires reçoivent les contenus transmis ; une révocation ultérieure n’efface pas leurs copies. Pas de diagnostic vidéo continu ni d’enregistrement d’appels ajoutés par cette demande. `PROPOSED / TARGET`, choix encore candidats ; le VLM et les limites physiques/documentaires restent inchangés.

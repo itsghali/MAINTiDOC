@@ -5,14 +5,29 @@ import os
 from pathlib import Path
 import sys
 import time
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion.model import IngestionError
 from filelock import Timeout
 
 
+def configure_indexing_environment(config):
+    """Validate local model paths and configure offline caches."""
+    try:
+        settings = get_runtime_settings()
+
+        for name in ("bge_path", "clip_path"):
+            settings.validate_model_path(config[name])
+
+        environment = settings.offline_environment()
+
+    except (ValueError, TypeError, OSError, RuntimeError, KeyError):
+        raise IngestionError("MODEL_UNAVAILABLE") from None
+
+    os.environ.update(environment)
+
+
 def run(payload):
-    os.environ.update(HF_HOME='D:/models/huggingface',HF_HUB_CACHE='D:/models/huggingface/hub',
-                      HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1',TORCH_HOME='D:/models/torch',
-                      SENTENCE_TRANSFORMERS_HOME='D:/models/sentence-transformers')
+    configure_indexing_environment(payload['config'])
     from importlib.metadata import version
     actual_versions={name:version(name) for name in payload['config']['runtime_versions']}
     if actual_versions!=payload['config']['runtime_versions']:raise IngestionError('MODEL_UNAVAILABLE')

@@ -87,9 +87,9 @@ def _regression_counts(path):
 
 def _load_sync_state(root, config, allow_snapshot_only):
     state = _read_json(root / config["state_path"])
-    if state.get("last_local_change") != "CHG-0209":
-        raise SyncError("Project sync state does not identify the latest local change CHG-0209.")
     s1 = state.get("p6_s1", {})
+    if s1.get("regression_change") != "CHG-0209":
+        raise SyncError("Project sync state does not identify the P6-S1 regression snapshot CHG-0209.")
     approval_path = root / next(
         sprint["approval_path"] for sprint in config["sprints"] if sprint["sprint_id"] == "P6-S1"
     )
@@ -188,6 +188,33 @@ def _verify_owner_transition(root, config, state, allow_snapshot_only):
     return True
 
 
+def _verify_s2_closure(root, config, state, allow_snapshot_only):
+    path = config.get("p6_s2_closure_path")
+    if not path:
+        return False
+    closure = state.get("p6_s2", {}).get("closure", {})
+    evidence = closure.get("evidence_sha256", {})
+    if closure.get("change") != "CHG-0230" or not evidence or not closure.get("approval_sha256"):
+        raise SyncError("The P6-S2 closure projection is incomplete.")
+    approval_path = root / path
+    paths = (approval_path, *(root / path for path in evidence))
+    if allow_snapshot_only and not any(path.exists() for path in paths):
+        return True
+    if not all(path.is_file() for path in paths):
+        raise SyncError("The local P6-S2 closure evidence is incomplete.")
+    approval = _read_json(approval_path)
+    if (
+        hashlib.sha256(approval_path.read_bytes()).hexdigest() != closure["approval_sha256"]
+        or approval.get("change") != closure["change"]
+        or approval.get("closed_sprint") != "P6-S2"
+        or approval.get("sprint_closure") != "APPROVED_WITH_RECORDED_LIMITATIONS"
+        or approval.get("evidence_sha256") != evidence
+        or any(hashlib.sha256((root / path).read_bytes()).hexdigest() != digest for path, digest in evidence.items())
+    ):
+        raise SyncError("The local P6-S2 closure evidence differs from the versioned record.")
+    return True
+
+
 def _reference_ci_event(config, current_sha, token):
     workflow = config.get("reference_ci_workflow_file")
     if not workflow or not current_sha:
@@ -251,21 +278,24 @@ def derive_sprint_statuses(
 ):
     state, evidence_mode = _load_sync_state(root, config, allow_snapshot_only)
     transition = _verify_owner_transition(root, config, state, allow_snapshot_only)
+    s2_closed = _verify_s2_closure(root, config, state, allow_snapshot_only)
     proposals = []
     for sprint in config["sprints"]:
         sprint_id = sprint["sprint_id"]
         current = live_statuses[sprint_id]
+        closure_approved = (sprint_id == "P6-S1" and transition) or (sprint_id == "P6-S2" and s2_closed)
         if sprint_id == "P6-S1":
             if transition:
-                proposed = current
-                reason = "Owner approved closure. The Project status is maintained by manual action."
+                proposed, reason = "Done", "Owner approved closure. The Project status is set manually."
             else:
                 proposed, reason = _s1_status(sprint, state, config, event, current_sha, current)
         elif sprint_id == "P6-S2":
             state_s2 = state.get("p6_s2", {})
             if state_s2.get("predecessor") != "P6-S1":
                 raise SyncError("P6-S2 predecessor approval record is missing or mismatched.")
-            if current == "Done":
+            if s2_closed:
+                proposed, reason = "Done", "Owner approved closure in CHG-0230. The Project status is set manually."
+            elif current == "Done":
                 proposed, reason = "Done", "Preserving the manually recorded Done status."
             elif transition:
                 if live_statuses["P6-S1"] == "Done":
@@ -297,7 +327,7 @@ def derive_sprint_statuses(
                 "current": current,
                 "proposed": proposed,
                 "reason": reason,
-                "closure_approved": transition and sprint_id == "P6-S1",
+                "closure_approved": closure_approved,
             }
         )
     return proposals
@@ -415,9 +445,12 @@ def _summary(proposals, project_url, mode):
             f"{row['proposed']} | {reason} |"
         )
     pending = changes_to_apply(proposals)
+    manual = [row["sprint_id"] for row in proposals if row["current"] != "Done" and row["proposed"] == "Done"]
+    if manual:
+        lines.extend(["", "Manual status updates to Done: " + ", ".join(manual) + "."])
     if mode == "write enabled" and not pending:
-        lines.extend(["", "No-op: the live board already matches the local records."])
-    elif mode == "read-only preview" and not pending:
+        lines.extend(["", "No automatic status changes to apply."])
+    elif mode == "read-only preview" and not pending and not manual:
         lines.extend(["", "Preview no-op: no status changes are proposed."])
     if mode == "read-only preview":
         lines.extend(["", "No Project or issue writes were made."])
@@ -426,7 +459,8 @@ def _summary(proposals, project_url, mode):
 
 
 def changes_to_apply(proposals):
-    return [proposal for proposal in proposals if proposal["current"] != proposal["proposed"]]
+    return [proposal for proposal in proposals if proposal["current"] != proposal["proposed"]
+            and proposal["proposed"] != "Done"]
 
 
 def _write_summary(text):
@@ -462,7 +496,7 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
         allow_snapshot_only=environ.get("PROJECT_SYNC_ALLOW_SNAPSHOT_ONLY", "").lower() == "true",
     )
     approved_closed_sprints = {
-        row["sprint_id"] for row in proposals if row["closure_approved"] and row["current"] == "Done"
+        row["sprint_id"] for row in proposals if row["closure_approved"]
     }
     validate_live_issues(config, token=environ.get("GITHUB_TOKEN"), approved_closed_sprints=approved_closed_sprints)
     mode = "write enabled" if write_enabled else "read-only preview"
@@ -488,7 +522,6 @@ def reconcile(root=ROOT, config_path=CONFIG_PATH, environ=None):
             token=project_token,
         )
     if not changes:
-        _write_summary("No-op: the live board already matches the local records.\n")
         return
 
     _, updated_statuses = read_live_project(config, project_token)
