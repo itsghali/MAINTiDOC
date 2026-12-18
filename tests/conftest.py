@@ -25,7 +25,7 @@ def _check_local_assets(kind: str) -> tuple[bool, str]:
     models = _models_root()
     if kind == "manuals":
         catalogue = assets / "benchmarks/maintenance/catalogue.json"
-        bundle = assets / "phase1/s1/bundle.json"
+        bundle = assets / "presentation/honeywell.json"
         if catalogue.is_file() and bundle.is_file():
             return True, ""
         return (
