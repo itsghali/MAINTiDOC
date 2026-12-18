@@ -1,0 +1,5 @@
+# Pin canonical line endings in the Git index (LF) and working tree.
+* text=auto eol=lf
+*.ps1 text eol=crlf
+*.cmd text eol=crlf
+*.bat text eol=crlf
