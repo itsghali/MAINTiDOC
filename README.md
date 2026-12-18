@@ -1,5 +1,10 @@
 # MAINTiDOC
 
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Le sprint P6-S4 déjà ouvert conserve son périmètre; après sa clôture, ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
+
 ## Appel vidéo temps réel obligatoire en Phase 7 — CHG-0201 — 2026-11-21
 
 **OWNER INSTRUCTION / MANDATORY.** Instruction propriétaire exacte : « non appel video is a must ». L'appel vidéo interactif en direct (`EXT-INT-010`) est acté comme une exigence obligatoire pour l'interface finale en Phase 7 (Web, Desktop, Mobile). L’opérateur montre l’équipement à la caméra et pose sa question à voix haute. L’agent répond oralement avec des citations et des schémas consultables selon les droits. L’interface présente l’aperçu du ticket de démonstration si sa préparation est demandée. Cadrage documentaire mis à jour dans `scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md`. Phases 6 et 7 non ouvertes.
@@ -176,7 +181,7 @@ The sole primary source of truth for all business, functional, and architectural
 2. **Améliorer la recherche.** Recherche hybride texte/image, fusion, reranker pré-entraîné, exploitation des tableaux/OCR, paquet de preuves, VLM inchangé et vérification des citations.
 3. **Ajouter l’orchestration agentique.** LangChain et LangGraph : état, transitions, boucles contrôlées, clarification, stratégie outillée, prompts versionnés et sorties structurées.
 4. **Connecter MCP.** Service de maintenance de démonstration : historique, tickets ouverts, préparation et création de ticket avec approbation humaine exacte.
-5. **Sécurité et gouvernance.** Authentification, autorisation/RBAC, accès documentaire, secrets, injections, journalisation minimale et budgets. Consolidation des contrôles appliqués dès les premières phases.
+5. **Sécurité, confidentialité et gouvernance.** Socle S1–S4 livré; extension S5–S7 prévue : RGPD/CNDP, durcissement OWASP et vérification intégrée. Voir [extension sécurité](scripts/phase5/SECURITY_EXTENSION.md).
 6. **Évaluation et fine-tuning ciblé.** Jeu multi-scénarios, métriques recherche/réponses/citations/sécurité/performance, adaptation exclusive du reranker et publication avant/après.
 7. **Déploiement et produit final.** Interface finale, intégration, déploiement reproductible, suivi/observabilité, retour arrière, documentation, limites et soutenance.
 

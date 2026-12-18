@@ -8,6 +8,10 @@
 
 **OWNER INSTRUCTION / MANDATORY.** Accord exact : « Accepter P6-S4 ». P6-S4 VALIDÉ dans la portée I13 CHG-0327/0328, limites enregistrées (exactitude stricte et p95 chaud sous objectifs propriétaire, photo froide 272 s, p95 PDF non qualifié sur population représentative). Accord lié aux preuves : `data/phase6/s4/closure-approval.json`. **Livraison Phase 6 EN ATTENTE de décision distincte ; Phase 7 NON OUVERTE.** Code applicatif modifié : NON ; staging/commit/push : NON.
 
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Séquence après clôture P6-S4 et livraison Phase 6 : ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine (`P5-S5 -> S6 -> S7 -> extended Phase 5 delivery -> Phase 7 scoping`). Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
 ## Discussion et accord avant l’implémentation de la Phase 7 — CHG-0203 — 2026-11-21
 
 **Instruction propriétaire / MANDATORY.** La Phase 7 commence par une discussion de cadrage avec le propriétaire. L’implémentation exige son accord explicite sur le périmètre convenu.
