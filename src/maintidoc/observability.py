@@ -47,12 +47,13 @@ NAMES = frozenset({
     'request.service_guard', 'request.service_construct', 'request.service_configuration',
     'request.integrity_local_pdf', 'request.integrity_report', 'request.integrity_pdf',
     'request.integrity_records', 'request.integrity_active', 'request.integrity_profile',
+    'request.integrity_visual_citation',
     'rehearsal.backend_identity',
     'runtime.manifest', 'runtime.manifest_check', 'runtime.database_lock', 'runtime.gpu_file_lock',
     'runtime.cpu_worker', 'runtime.cuda_worker', 'runtime.worker_reply', 'runtime.worker_configuration',
     'retrieval.qdrant.hybrid', 'retrieval.qdrant.dense', 'retrieval.qdrant.raw',
     'retrieval.qdrant.normalized', 'retrieval.qdrant.bilingual', 'retrieval.qdrant.focus', 'retrieval.qdrant.verify',
-    'retrieval.fusion', 'retrieval.context', 'retrieval.artifacts',
+    'retrieval.fusion', 'retrieval.context', 'retrieval.artifacts', 'retrieval.element_report',
     'ollama.version', 'ollama.tags', 'ollama.residency', 'ollama.model_check',
     'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify',
     'ollama.unload', 'ollama.request', 'storage.request',
@@ -70,6 +71,7 @@ MEASUREMENTS = frozenset({
     'worker_environment_setup_seconds', 'torch_import_seconds', 'torch_configuration_seconds',
     'request_encode_seconds', 'request_pipe_write_seconds', 'request_decode_seconds',
     'worker_reply_wait_seconds', 'reply_encode_seconds', 'reply_pipe_seconds',
+    'runtime_versions_seconds', 'asset_identity_seconds',
 })
 EXCEPTIONS = frozenset({
     'IngestionError', 'SecurityError', 'HTTPError', 'URLError', 'TimeoutError',

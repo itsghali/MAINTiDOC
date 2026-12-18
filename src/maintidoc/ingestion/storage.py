@@ -47,8 +47,14 @@ class Postgres:
     def connection(self):
         from maintidoc.security.outbound import postgres
         postgres(self._dsn)
-        return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
-                               options="-c statement_timeout=10000")
+        for attempt in (0, 1):
+            try:
+                return psycopg.connect(self._dsn, connect_timeout=5, row_factory=dict_row,
+                                       options="-c statement_timeout=10000")
+            except psycopg.OperationalError:
+                if attempt:
+                    raise
+                time.sleep(0.05)
 
     @contextmanager
     def read_transaction(self):
@@ -136,9 +142,17 @@ class Postgres:
                 raise IngestionError("ACCESS_DENIED")
             return row
 
-    def elements(self, generation):
+    def elements(self, generation, *, element_ids=None, pages=None):
+        query = 'SELECT metadata FROM s1_elements WHERE generation_id=%s'
+        params = (generation,)
+        if element_ids is not None:
+            query += ' AND element_id=ANY(%s::text[])'
+            params += (list(element_ids),)
+        if pages is not None:
+            query += ' AND page=ANY(%s::int[])'
+            params += (list(pages),)
         with self.read_connection() as c:
-            return [r['metadata'] for r in c.execute("SELECT metadata FROM s1_elements WHERE generation_id=%s ORDER BY page,element_id",(generation,))]
+            return [r['metadata'] for r in c.execute(query + ' ORDER BY page,element_id', params)]
 
     def profile_elements(self, generation):
         """Read the extractive profile's text fields in full-report order."""
@@ -161,7 +175,7 @@ class Objects:
         outbound.url(('https://' if secure else 'http://')+endpoint)
         manager=outbound.pool if outbound.enabled() else PoolManager
         self.client=Minio(endpoint,access_key=access_key,secret_key=secret_key,secure=secure,
-                          http_client=manager(timeout=Timeout(connect=3,read=10),retries=False))
+                          http_client=manager(timeout=Timeout(connect=3,read=10),retries=False,maxsize=10))
 
     def initialize(self):
         if not self.client.bucket_exists(self.bucket):

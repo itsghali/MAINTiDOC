@@ -58,12 +58,12 @@ def validate_frequency_answer(answer):
         raise IngestionError('INVALID_RESPONSE')
 
 
-def photo_page_seeds(retrievals, limit=4):
-    """Rank verified photo hits within the photo channel only, by unique page."""
+def photo_page_seeds(retrievals, limit=4, *, channel='visual_photo'):
+    """Rank verified hits within one visual channel, by unique page."""
     hits = []
     for source, found in retrievals:
         records = {str(r.id): r for r in found.get('visual_records', {}).values()}
-        ranked = found.get('trace', {}).get('visual_branches', {}).get('visual_photo', {}).get('ranked', [])
+        ranked = found.get('trace', {}).get('visual_branches', {}).get(channel, {}).get('ranked', [])
         for hit in ranked:
             record = records.get(str(hit['id']))
             score = hit['score']
@@ -91,17 +91,25 @@ def photo_page_text_ids(elements, visual, question, modality, limit=2):
     """Select bounded original text elements from the exact visual source page."""
     scope = page_key(visual)
     q = set(lexical_tokens(question))
+    page_items = []
     candidates = []
     for e in elements:
         if (tuple(e.get(k) for k in ('document_id', 'version', 'generation_id', 'page')) != scope
                 or modality(e) != 'text' or not e.get('text', '').strip()):
             continue
-        text = e['text']
+        text = e['text'].strip()
+        page_items.append((len(text), e['element_id'], text))
         tokens = set(lexical_tokens(text))
         # Match the query when it is specific; otherwise favor substantive captions/paragraphs.
         coverage = len(q & tokens)
-        candidates.append(((-coverage, -min(len(text.strip()), 500), e['element_id']), e['element_id']))
-    return [eid for _, eid in sorted(candidates)[:limit]]
+        candidates.append(((-coverage, -min(len(text), 500), e['element_id']), e['element_id']))
+    selected = [eid for _, eid in sorted(candidates)[:limit]]
+    if limit >= 2 and page_items:
+        # Preserve the earliest concise non-trivial heading (e.g. model banner) on the page.
+        heading = next((eid for length, eid, _ in page_items if 8 <= length <= 120), None)
+        if heading is not None and heading not in selected:
+            selected = [heading, *selected[:limit - 1]]
+    return selected
 
 
 def prefer_photo_pages(ranked, seeds, pages):
@@ -126,7 +134,78 @@ def prefer_photo_pages(ranked, seeds, pages):
     return leaders + [pair for pair in ranked if str(pair[0].id) not in ids]
 
 
-def exact_quote_choices(evidence, cap=450):
+def documentary_visual_order(chosen, seeds, *, compare_sources=False):
+    """Order visual attachments by OCR/document rank first, preserving visual rank within each document."""
+    doc_rank = {}
+    chosen_rank = {}
+    ocr_pages = set()
+    chosen_by_key = {}
+    for pos, (record, score) in enumerate(chosen):
+        iid = record.payload['index_id']
+        key = (iid, page_key(record))
+        doc_rank.setdefault(iid, pos)
+        chosen_rank.setdefault(key, pos)
+        chosen_by_key.setdefault(key, (record, score))
+        if record.payload.get('element_type') == 'ocr_text':
+            ocr_pages.add(key)
+
+    seed_by_key = {}
+    seed_rank = {}
+    unlinked = []
+    for spos, (source, record) in enumerate(seeds):
+        key = (source['job']['index_id'], page_key(record))
+        if key in chosen_rank:
+            if key not in seed_by_key:
+                seed_by_key[key] = (record, None)
+                seed_rank[key] = spos
+        else:
+            unlinked.append((record, None))
+
+    ocr_keys = sorted(
+        ocr_pages,
+        key=lambda k: (doc_rank[k[0]], seed_rank.get(k, chosen_rank[k])),
+    )
+    linked_keys = sorted(
+        [k for k in seed_by_key if k not in ocr_pages],
+        key=lambda k: (doc_rank[k[0]], seed_rank[k]),
+    )
+    rest_keys = [
+        k for k in chosen_rank
+        if k not in ocr_pages and k not in seed_by_key
+    ]
+    ordered = (
+        [seed_by_key.get(k, chosen_by_key[k]) for k in ocr_keys]
+        + [seed_by_key[k] for k in linked_keys]
+        + [chosen_by_key[k] for k in rest_keys]
+        + unlinked
+    )
+    if compare_sources and ordered:
+        first_index = ordered[0][0].payload["index_id"]
+        # Only promote a second document when both its text and retrieved
+        # figure are present. An unlinked CLIP hit is insufficient.
+        for position, (record, _) in enumerate(ordered[1:], 1):
+            index_id = record.payload["index_id"]
+            if index_id != first_index and (index_id, page_key(record)) in seed_by_key:
+                ordered.insert(1, ordered.pop(position))
+                break
+    return ordered
+
+
+def compact_ocr_prefix(ranked):
+    """Preserve four short OCR blocks when the top three share a source page."""
+    if len(ranked) < 3:
+        return []
+    key = page_key(ranked[0][0])
+    def local(pair):
+        record = pair[0]
+        return (page_key(record) == key and record.payload.get('element_type') == 'ocr_text'
+                and 0 < len(record.payload['text'].strip()) <= 350)
+    if not all(local(pair) for pair in ranked[:3]):
+        return []
+    return [pair for pair in ranked if local(pair)][:4]
+
+
+def exact_quote_choices(evidence, cap=450, *, max_per_source=16):
     """Bounded verbatim spans, used only after a generated citation fails.
 
     Never derive quotations from generated answers, headings or images.
@@ -141,16 +220,19 @@ def exact_quote_choices(evidence, cap=450):
             value = value.strip()
             if 12 <= len(value) <= cap and value not in choices:
                 choices.append(value)
+            clean = re.sub(r'^[ \t\x07\u2022•*-]+', '', value).strip()
+            if clean != value and 12 <= len(clean) <= cap and clean not in choices:
+                choices.append(clean)
         add(text)
         for match in re.finditer(r'[^\n]+', text):
             line = match.group()
             add(line)
-            for sentence in re.split(r'(?<=[.!?])\s+', line):
+            for sentence in re.split(r'(?<=[.!?;])\s+', line):
                 add(sentence)
         # Contiguous windows also cover line-wrapped ranges and long tables.
         words = list(re.finditer(r'\S+', text))
         start = 0
-        while start < len(words) and len(choices) < 16:
+        while start < len(words) and len(choices) < max_per_source:
             end = start
             while end + 1 < len(words) and words[end + 1].end() - words[start].start() <= cap:
                 end += 1
@@ -158,7 +240,7 @@ def exact_quote_choices(evidence, cap=450):
             if end == len(words) - 1:
                 break
             start = max(start + 1, end - 8)
-        result.extend(choices[:16])
+        result.extend(choices[:max_per_source])
     return list(dict.fromkeys(result))
 
 

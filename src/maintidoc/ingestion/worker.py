@@ -1,7 +1,6 @@
 """Isolated bounded PDF extraction worker. stdout never contains source text."""
 import base64
 import gc
-import hashlib
 import json
 import os
 from pathlib import Path
@@ -18,6 +17,7 @@ from .layout_geometry import bind_adaptive_catalogue_rows
 from .heading_geometry import assess_heading
 from .table_quality import assess_table
 from .text_normalization import normalize_search_text
+from .regional_ocr import novel_line
 
 
 def resolve_ocr_model(config):
@@ -48,51 +48,13 @@ def configure_ocr_environment(model_dir):
 
 
 def ocr_image(image_bytes, config):
-    model_dir = resolve_ocr_model(config)
-    weights=[('db_resnet50-79bd7d70.pt','79bd7d70'),('crnn_vgg16_bn-0417f351.pt','0417f351')]
-    hashes={}
-    for name,prefix in weights:
-        path=model_dir/name
-        if not path.is_file():
-            raise IngestionError('MODEL_UNAVAILABLE')
-        sha=digest(path.read_bytes())
-        if not sha.startswith(prefix):
-            raise IngestionError('MODEL_UNAVAILABLE')
-        hashes[name]=sha
-    # Set all model cache roots BEFORE importing libraries; never pretrained downloads.
-    configure_ocr_environment(model_dir)
-    import torch
-    if not torch.cuda.is_available():
-        raise IngestionError('MODEL_UNAVAILABLE')
-    from filelock import FileLock
-    import doctr
-    from doctr.models import ocr_predictor
-    from doctr.io import DocumentFile
-    if doctr.__version__.lstrip('v')!='1.1.0':
-        raise IngestionError('MODEL_UNAVAILABLE')
-    lock=Path('D:/models/locks/maintidoc-gpu.lock');lock.parent.mkdir(exist_ok=True)
-    with FileLock(str(lock),timeout=10):
-        for attempt in range(2):
-            model=None
-            try:
-                model=ocr_predictor(det_arch='db_resnet50',reco_arch='crnn_vgg16_bn',
-                                    pretrained=False,pretrained_backbone=False).cuda().eval()
-                model.det_predictor.model.load_state_dict(torch.load(model_dir/weights[0][0],map_location='cuda',weights_only=True))
-                model.reco_predictor.model.load_state_dict(torch.load(model_dir/weights[1][0],map_location='cuda',weights_only=True))
-                with torch.inference_mode():
-                    result=model(DocumentFile.from_images(image_bytes)).export()
-                return result,dict(weights=hashes,doctr=doctr.__version__,torch=torch.__version__,
-                                   device=torch.cuda.get_device_name(0),peak_allocated_bytes=torch.cuda.max_memory_allocated())
-            except torch.cuda.OutOfMemoryError:
-                if attempt:raise IngestionError('OCR_FAILED') from None
-            finally:
-                del model
-                gc.collect();torch.cuda.empty_cache()
-    raise IngestionError('OCR_FAILED')
+    with reusable_ocr(config) as predict:
+        return predict(image_bytes)
 
 
 @contextmanager
 def reusable_ocr(config):
+    setup_started = time.monotonic()
     model_dir = resolve_ocr_model(config)
     weights=[('db_resnet50-79bd7d70.pt','79bd7d70'),('crnn_vgg16_bn-0417f351.pt','0417f351')]
     hashes={}
@@ -115,7 +77,9 @@ def reusable_ocr(config):
     from doctr.io import DocumentFile
     if doctr.__version__.lstrip('v')!='1.1.0':
         raise IngestionError('MODEL_UNAVAILABLE')
-    lock=Path('D:/models/locks/maintidoc-gpu.lock');lock.parent.mkdir(exist_ok=True)
+    lock = get_runtime_settings().gpu_lock
+    lock.parent.mkdir(exist_ok=True)
+    setup_seconds = time.monotonic() - setup_started
 
     with FileLock(str(lock), timeout=10):
         model = None
@@ -126,9 +90,12 @@ def reusable_ocr(config):
             for attempt in range(2):
                 reused = model is not None
                 load_seconds = 0.0
+                transfer_seconds = 0.0
 
                 try:
                     if model is None:
+                        if not attempt:
+                            torch.cuda.reset_peak_memory_stats()
                         started = time.monotonic()
 
                         model = ocr_predictor(
@@ -136,8 +103,11 @@ def reusable_ocr(config):
                             reco_arch='crnn_vgg16_bn',
                             pretrained=False,
                             pretrained_backbone=False
-                        ).cuda().eval()
+                        )
+                        load_seconds = time.monotonic() - started
 
+                        started = time.monotonic()
+                        model.cuda().eval()
                         model.det_predictor.model.load_state_dict(
                             torch.load(
                                 model_dir / weights[0][0],
@@ -155,16 +125,19 @@ def reusable_ocr(config):
                         )
 
                         torch.cuda.synchronize()
-                        load_seconds = time.monotonic() - started
+                        transfer_seconds = time.monotonic() - started
 
                     started = time.monotonic()
-
+                    images = DocumentFile.from_images(image_bytes)
+                    preparation_seconds = time.monotonic() - started
+                    started = time.monotonic()
                     with torch.inference_mode():
-                        result = model(
-                            DocumentFile.from_images(image_bytes)
-                        ).export()
-
+                        prediction = model(images)
                     torch.cuda.synchronize()
+                    inference_seconds = time.monotonic() - started
+                    started = time.monotonic()
+                    result = prediction.export()
+                    normalization_seconds = time.monotonic() - started
 
                     return result, dict(
                         weights=hashes,
@@ -174,7 +147,11 @@ def reusable_ocr(config):
                         peak_allocated_bytes=torch.cuda.max_memory_allocated(),
                         model_reused=reused,
                         model_load_seconds=load_seconds,
-                        inference_seconds=time.monotonic()-started,
+                        model_setup_seconds=0.0 if reused else setup_seconds,
+                        model_transfer_and_load_seconds=transfer_seconds,
+                        image_preparation_seconds=preparation_seconds,
+                        inference_seconds=inference_seconds,
+                        normalization_seconds=normalization_seconds,
                         retries=attempt
                     )
 
@@ -202,15 +179,21 @@ class BoundedArtifacts(dict):
         super().__init__()
         self.limit = limit
         self.total = 0
+        self.hashes = {}
+        self.seconds = 0.0
 
-    def __setitem__(self, key, value):
-        total = self.total - len(self.get(key, "")) + len(value)
+    def register(self, key, data):
+        """Record the wire representation and digest of the same bytes."""
+        started = time.monotonic()
+        total = self.total + 4 * ((len(data) + 2) // 3)
 
         if total > self.limit:
             raise IngestionError("RESOURCE_LIMIT")
 
-        super().__setitem__(key, value)
+        self.hashes[key] = digest(data)
+        self[key] = base64.b64encode(data).decode("ascii")
         self.total = total
+        self.seconds += time.monotonic() - started
 
 
 class BoundedWriter:
@@ -229,6 +212,22 @@ class BoundedWriter:
         self.total += len(raw)
 
 
+def reading_position(bbox):
+    return bbox[1], bbox[0]
+
+
+def ocr_lines(result, bbox):
+    left, top, right, bottom = bbox
+    width, height = right - left, bottom - top
+    for block in result["pages"][0]["blocks"]:
+        for line in block["lines"]:
+            text = " ".join(word["value"] for word in line["words"]).strip()
+            if text:
+                (x0, y0), (x1, y1) = line["geometry"]
+                yield text, (left + x0 * width, top + y0 * height,
+                             left + x1 * width, top + y1 * height)
+
+
 def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
     import pymupdf
     started=time.monotonic()
@@ -236,6 +235,7 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
         doc=pymupdf.open(path)
     except Exception:
         raise IngestionError('INVALID_PDF') from None
+    parse_seconds = time.monotonic() - started
     with doc, closing(prepare_pages(
         doc, path, config, cpu_workers,
         started + config.timeout_seconds
@@ -247,9 +247,22 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
         pages=[];elements=[];artifacts=BoundedArtifacts(config.max_result_bytes);warnings=[];ocr_meta=[];heading=None
         pending_rows = []
         ocr_predict = None
+        timings = dict(pdf_open_seconds=parse_seconds, render_seconds=0.0,
+                       table_seconds=0.0, native_text_seconds=0.0,
+                       chunk_seconds=0.0)
+
+        def run_ocr(image):
+            nonlocal ocr_predict
+            if not reuse_ocr:
+                return ocr_image(image, config)
+            if ocr_predict is None:
+                ocr_predict = resources.enter_context(reusable_ocr(config))
+            return ocr_predict(image)
 
         for prepared in prepared_pages:
             number = prepared["number"]
+            for stage, seconds in prepared["timings"].items():
+                timings[stage] += seconds
 
             if time.monotonic()-started>config.timeout_seconds:
                 raise IngestionError('RESOURCE_LIMIT')
@@ -263,12 +276,12 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
 
             image = prepared["image"]
             key=f'p{number}-page.png'
-            artifacts[key]=base64.b64encode(image).decode()
+            artifacts.register(key, image)
             def add(kind,text,bbox,method='native',asset=key,extra=None):
                 element_id=f'p{number}-{kind}-{len(elements)+1}'
                 e=dict(page=number,element_id=element_id,element_type=kind,text=text,bbox=list(bbox),
                        coordinate_space='pdf_points_top_left',extraction_method=method,
-                       asset=asset,asset_sha256=digest(base64.b64decode(artifacts[asset])),
+                       asset=asset,asset_sha256=artifacts.hashes[asset],
                        section_anchor=heading)
                 if extra:e.update(extra)
                 elements.append(e)
@@ -279,7 +292,69 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                 extra={'render_dpi':config.render_dpi}
             )
 
+            # Preserve vector proposals as page-level evidence.
+            # They are not independently published as verified figures.
+            if config.enhanced_layout:
+                proposals = []
+
+                for index, candidate in enumerate(
+                    prepared.get("vector_candidates", []),
+                    start=1,
+                ):
+                    if time.monotonic()-started > config.timeout_seconds:
+                        raise IngestionError("RESOURCE_LIMIT")
+
+                    mode = candidate["mode"]
+
+                    if mode == "REGION_CROP":
+                        name = f'p{number}-vector-{index}.png'
+                        artifacts.register(name, candidate["image"])
+
+                    elif mode == "PAGE_FALLBACK":
+                        name = key
+
+                    else:
+                        continue
+
+                    metadata = {
+                        field: candidate[field]
+                        for field in (
+                            "bbox",
+                            "vector_bbox",
+                            "paths",
+                            "operations",
+                            "coverage",
+                            "mode",
+                            "identification",
+                        )
+                    }
+
+                    metadata.update(
+                        page=number,
+                        parent_element_id=page_id,
+                        coordinate_space="pdf_points_top_left",
+                        artifact_name=name,
+                        artifact_sha256=artifacts.hashes[name],
+                        render_dpi=config.render_dpi,
+                        verified=False,
+                        auto_publish=False,
+                    )
+
+                    if mode == "REGION_CROP":
+                        metadata.update(
+                            width=candidate["width"],
+                            height=candidate["height"],
+                        )
+
+                    proposals.append(metadata)
+
+                if proposals:
+                    elements[-1]["vector_candidates"] = proposals
+
             if prepared["native"]:
+                chunk_started = time.monotonic()
+                paragraph_start = len(elements)
+                page_anchor = heading
                 blocks=prepared["blocks"]
                 spans=[sp for block in blocks if block['type']==0 for line in block['lines'] for sp in line['spans'] if sp['text'].strip()]
                 sizes=sorted(sp['size'] for sp in spans)
@@ -336,6 +411,36 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
 
                     pending_rows.extend(records)
 
+                timings["chunk_seconds"] += time.monotonic() - chunk_started
+                if prepared.get("ocr_regions"):
+                    native_paragraphs = elements[paragraph_start:]
+                    previous = []
+                    for index, region in enumerate(prepared["ocr_regions"], 1):
+                        if time.monotonic() - started > config.timeout_seconds:
+                            raise IngestionError("RESOURCE_LIMIT")
+                        result, meta = run_ocr(region["image"])
+                        ocr_meta.append(dict(page=number, region=index, **meta))
+                        name = f"p{number}-ocr-{index}.png"
+                        for text, bbox in ocr_lines(result, region["bbox"]):
+                            if not novel_line(bbox, prepared["words"], previous):
+                                continue
+                            if name not in artifacts:
+                                artifacts.register(name, region["image"])
+                            previous.append(bbox)
+                            preceding = [
+                                item for item in native_paragraphs
+                                if reading_position(item["bbox"]) <= reading_position(bbox)
+                            ]
+                            add("ocr_text", text, bbox, method="doctr", asset=name,
+                                extra={"parent_element_id": page_id,
+                                       "ocr_region_bbox": region["bbox"],
+                                       "section_anchor": max(
+                                           preceding, key=lambda item: reading_position(item["bbox"])
+                                       )["section_anchor"] if preceding else page_anchor})
+                    elements[paragraph_start:] = sorted(
+                        elements[paragraph_start:], key=lambda item: reading_position(item["bbox"])
+                    )
+
                 for table in prepared["tables"]:
                     cells = table["cells"]
 
@@ -348,6 +453,14 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                         table["bbox"],
                         extra={
                             'cells': cells,
+                            **(
+                                {
+                                    'cell_bboxes': table['cell_bboxes'],
+                                    'table_detection': table['table_detection'],
+                                }
+                                if table.get('table_detection') == 'borderless_geometry'
+                                else {}
+                            ),
                             **(
                                 {'table_quality': assess_table(cells)}
                                 if config.enhanced_layout else {}
@@ -365,9 +478,8 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                     xref = figure["xref"]
                     name = f'p{number}-image-{xref}.{figure["ext"]}'
 
-                    artifacts[name] = base64.b64encode(
-                        figure["image"]
-                    ).decode()
+                    if name not in artifacts:
+                        artifacts.register(name, figure["image"])
 
                     add(
                         'figure','',figure["bbox"],
@@ -375,26 +487,15 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                         extra={'identification':'embedded_image_only'}
                     )
             else:
-                if reuse_ocr:
-                    if ocr_predict is None:
-                        ocr_predict = resources.enter_context(
-                            reusable_ocr(config)
-                        )
-                    result, meta = ocr_predict(image)
-                else:
-                    result, meta = ocr_image(image, config)
-
+                result, meta = run_ocr(image)
                 ocr_meta.append(dict(page=number, **meta))
-                lines=0
-                for block in result['pages'][0]['blocks']:
-                    for line in block['lines']:
-                        words=line['words'];text=' '.join(w['value'] for w in words).strip()
-                        if not text:continue
-                        (x0,y0),(x1,y1)=line['geometry']
-                        add('ocr_text',text,(x0*prepared["width"],y0*prepared["height"],x1*prepared["width"],y1*prepared["height"]),
-                            method='doctr',extra={'parent_element_id':page_id})
-                        lines+=1
-                if not lines:raise IngestionError('OCR_FAILED')
+                lines = list(ocr_lines(result, prepared["bbox"]))
+                if not lines:
+                    raise IngestionError('OCR_FAILED')
+                for text, bbox in lines:
+                    add("ocr_text", text, bbox, method="doctr", extra={"parent_element_id": page_id})
+            if time.monotonic() - started > config.timeout_seconds:
+                raise IngestionError("RESOURCE_LIMIT")
         for row in pending_rows:
             row["element_id"] = (
                 f'p{row["page"]}-paragraph-{len(elements)+1}'
@@ -414,7 +515,9 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                     element["ocr_quality"] = "UNVERIFIED_OCR"
 
         return dict(pages=pages,elements=elements,artifacts=artifacts,warnings=warnings,
-                    extraction=dict(pymupdf=pymupdf.VersionBind,ocr=ocr_meta,seconds=time.monotonic()-started))
+                    extraction=dict(pymupdf=pymupdf.VersionBind,ocr=ocr_meta,
+                                    artifact_seconds=artifacts.seconds,seconds=time.monotonic()-started,
+                                    stage_seconds=timings))
 
 
 

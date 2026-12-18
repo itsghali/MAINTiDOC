@@ -23,18 +23,21 @@ peut peux pouvez doit dois doivent je tu nous vous me moi
 """.split())
 _COMPLEX = frozenset("compare versus comparison comparer comparaison difference differences how why comment pourquoi procedure procedures steps etapes".split())
 # Initial candidate bounds; calibrate on independent development/validation data.
-MAX_DEEP = 20
-MAX_NORMAL = 10
-MAX_NARROW = 5
+MAX_DEEP = 12
+MAX_NORMAL = 6
+MAX_NARROW = 3
 
 
 def terms(text):
-    return {word for token in lexical_tokens(text)
-            for word in re.findall(r'[^\W_]+', token)
-            if word not in _STOP and len(word) > 1}
+    tokens = lexical_tokens(text)
+    words = {word for token in tokens for word in re.findall(r'[^\W_]+', token)
+             if word not in _STOP and (len(word) > 1 or word.isnumeric() or ord(word) > 127)}
+    # Keep identifiers as a whole as well as their searchable components.
+    return words | {token for token in tokens if any(c.isdigit() for c in token)
+                    and any(c in '-.:/' for c in token)}
 
 
-def plan(question, candidates, retrieved, owners):
+def plan(question, candidates, retrieved, owners, *, page_banners=None):
     """Return full ranking, neural prefix depth and explicit route reason.
 
     Use no file title, profile, product taxonomy, fixture ID or expected answer.
@@ -48,11 +51,25 @@ def plan(question, candidates, retrieved, owners):
         return [], 0, 'empty_pool'
     q = terms(question)
     vocab = {cid: terms(r.payload['text']) for cid, r in by_id.items()}
-    df = Counter(t for tokens in vocab.values() for t in tokens & q)
-    weights = {t: 1 + log((len(by_id)+1)/(df[t]+1)) for t in sorted(q)}
+    banner_terms = {}
+    if page_banners:
+        for key, text in page_banners.items():
+            if text:
+                banner_terms[key] = terms(text)
+    def _stem(toks):
+        return toks | {w[:-1] for w in toks if len(w) > 4 and w.endswith('s')}
+    q_match = _stem(q)
+    vocab_match = {
+        cid: _stem(
+            tokens | banner_terms.get((by_id[cid].payload.get('index_id'), by_id[cid].payload.get('page')), set())
+        )
+        for cid, tokens in vocab.items()
+    }
+    df = Counter(t for tokens in vocab_match.values() for t in tokens & q_match)
+    weights = {t: 1 + log((len(by_id)+1)/(df[t]+1)) for t in sorted(q_match)}
     denominator = sum(weights.values())
-    coverage = {cid: sum(weights[t] for t in sorted(tokens & q))/denominator
-                if denominator else 0.0 for cid, tokens in vocab.items()}
+    coverage = {cid: sum(weights[t] for t in sorted(tokens & q_match))/denominator
+                if denominator else 0.0 for cid, tokens in vocab_match.items()}
     dense = {}
     hybrid = []
     seen = set()
@@ -85,9 +102,15 @@ def plan(question, candidates, retrieved, owners):
     # Reserve channel leaders before the bounded neural prefix, especially
     # for cross-language questions whose lexical coverage is weak.
     ordered = list(dict.fromkeys([*fused[:2], *dense_order[:2], *lexical[:2], *ordered]))
+    from maintidoc.assistant.corpus import _is_header_banner
+    substantive = [cid for cid in ordered if not _is_header_banner(by_id[cid].payload)]
+    if substantive:
+        banners = [cid for cid in ordered if _is_header_banner(by_id[cid].payload)]
+        ordered = [*substantive, *banners]
     if not q or not dense_order or not lexical:
         return ordered, min(MAX_DEEP, len(ordered)), 'insufficient_independent_signals'
     leader = dense_order[0]
+    leader_is_banner = bool(substantive) and _is_header_banner(by_id[leader].payload)
     # Dense tie-breaking must not manufacture independent lexical agreement.
     lexical_unique = len(lexical) == 1 or coverage[lexical[0]] > coverage[lexical[1]]
     independent = leader == lexical[0] and leader in hybrid and lexical_unique
@@ -97,10 +120,10 @@ def plan(question, candidates, retrieved, owners):
     complex_question = bool(_COMPLEX.intersection(lexical_tokens(question)))
     # Strict agreement and full lexical coverage are merely a conservative
     # shortcut hypothesis; all downstream verification remains mandatory.
-    if (independent and len(q) >= 3 and q.issubset(vocab[leader])
+    if (not leader_is_banner and independent and len(q) >= 3 and q.issubset(vocab[leader])
             and not other_owner and not complex_question):
         return [leader] + [cid for cid in ordered if cid != leader], 0, 'independent_heads_full_coverage'
-    if independent and coverage[leader] >= 0.75 and not other_owner and not complex_question:
+    if not leader_is_banner and independent and coverage[leader] >= 0.75 and not other_owner and not complex_question:
         return ordered, min(MAX_NARROW, len(ordered)), 'agreement_partial_coverage'
     if complex_question or other_owner or coverage[lexical[0]] < 0.5:
         return ordered, min(MAX_DEEP, len(ordered)), 'complex_or_competing_or_weak_evidence'

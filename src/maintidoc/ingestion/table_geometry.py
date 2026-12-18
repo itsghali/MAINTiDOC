@@ -2,6 +2,11 @@ from statistics import median
 from bisect import bisect_right
 from math import isfinite
 
+# Maximum vertical step between consecutive rows, in header-row heights.
+# Spaced industrial tables commonly leave a blank line between rows (about 2x);
+# column alignment, row-pitch consistency and two complete rows still apply.
+MAX_ROW_STEP = 2.5
+
 
 def bbox(words):
     return [
@@ -112,7 +117,7 @@ def detect_borderless_tables(words):
             delta = rb[1]-last[1]
             row_height = hb[3]-hb[1]
 
-            if not 0.5*row_height <= delta <= 1.8*row_height:
+            if not 0.5*row_height <= delta <= MAX_ROW_STEP*row_height:
                 break
 
             if (

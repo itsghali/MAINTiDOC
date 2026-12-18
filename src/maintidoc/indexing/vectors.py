@@ -1,4 +1,6 @@
+import time
 import uuid
+import httpx
 from qdrant_client import QdrantClient, models
 from maintidoc.ingestion.model import IngestionError, canonical
 from .model import vector_hash
@@ -81,7 +83,14 @@ class VectorStore:
     def read(self,kind,filter_,with_vectors=True):
         name,_=COLLECTIONS[kind];offset=None;result=[]
         while True:
-            points,offset=self.client.scroll(name,scroll_filter=filter_,limit=256,offset=offset,
-                                             with_payload=True,with_vectors=with_vectors)
+            for attempt in (0, 1):
+                try:
+                    points,offset=self.client.scroll(name,scroll_filter=filter_,limit=256,offset=offset,
+                                                     with_payload=True,with_vectors=with_vectors)
+                    break
+                except (httpx.TransportError, OSError):
+                    if attempt:
+                        raise
+                    time.sleep(0.05)
             result.extend(points)
             if offset is None:return result

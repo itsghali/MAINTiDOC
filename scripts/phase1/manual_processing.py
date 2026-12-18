@@ -90,7 +90,7 @@ def publish_state(directory, value):
 def start_services():
     command = ["docker", "compose", "-p", PROJECT, "--env-file", str(ROOT / ".env.s1"),
                "-f", str(ROOT / "docker/s4.yaml"), "-f", str(ROOT / "docker/presentation.override.yaml"),
-               "up", "-d", "--wait", "--pull", "never"]
+               "up", "-d", "--wait", "--wait-timeout", "90", "--no-recreate", "--pull", "never"]
     try:
         result = subprocess.run(command, cwd=ROOT, env=dict(os.environ, **PORTS),
                                 capture_output=True, timeout=120)

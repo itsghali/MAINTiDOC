@@ -1,3 +1,4 @@
+import inspect
 import logging
 import uuid
 from maintidoc.ingestion.model import IngestionError,canonical,digest
@@ -24,13 +25,17 @@ class IndexService:
         except IngestionError:raise
         except Exception:raise IngestionError('STORAGE_UNAVAILABLE') from None
 
-    def _source(self,subject,generation,write=False):
+    def _source(self,subject,generation,write=False,element_ids=None):
         principal=self.ingestion.principal(subject,write=write)
         row=self.ingestion.database.authorized(generation,principal.groups)
         if (not row['authorized_groups'] or not set(row['authorized_groups'])<=self.ingestion.known_groups
             or (write and not set(row['authorized_groups'])<=principal.groups)):
             raise IngestionError('ACCESS_DENIED')
-        report=self.ingestion.report(subject,generation)
+        params=inspect.signature(self.ingestion.report).parameters
+        if element_ids is not None and ('element_ids' in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())):
+            report=self.ingestion.report(subject,generation,element_ids=element_ids)
+        else:
+            report=self.ingestion.report(subject,generation)
         for element in report['elements']:
             if (set(element['authorized_groups'])!=set(row['authorized_groups'])
                 or element['document_id']!=row['document_id'] or element['version']!=row['version']
@@ -146,7 +151,7 @@ class IndexService:
     def read(self,subject,index_id,kind,element_ids=None):
         try:
             row,_=self._active(subject,index_id)
-            _,report=self._source(subject,row['extraction_generation'])
+            _,report=self._source(subject,row['extraction_generation'],element_ids=element_ids)
             records=self._records(subject,kind,index_id,row['manifest'],report,element_ids)
             current,_=self._active(subject,index_id)
             if current['manifest']!=row['manifest'] or current['authorized_groups']!=row['authorized_groups'] or current['policy_revision']!=row['policy_revision']:
@@ -158,7 +163,7 @@ class IndexService:
     def source(self,subject,index_id,element_id):
         try:
             row,_=self._active(subject,index_id)
-            _,report=self._source(subject,row['extraction_generation'])
+            _,report=self._source(subject,row['extraction_generation'],element_ids=[element_id])
             element=next((e for e in report['elements'] if e['element_id']==element_id),None)
             if element is None:raise IngestionError('ACCESS_DENIED')
             kind=modality(element)

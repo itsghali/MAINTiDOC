@@ -5,7 +5,18 @@ function clear(){epoch++;jobId='';$('cancel').hidden=true;$('jobs').replaceChild
 function message(text){$('status').textContent=text;}
 async function request(url,options={}){const started=epoch;let response;try{response=await fetch(url,{credentials:'same-origin',cache:'no-store',...options});}catch(e){clear();throw Error('Connexion indisponible. Réessayez.');}if(started!==epoch)throw Error('Session modifiée. Reconnectez-vous.');if(!response.ok){if([401,403].includes(response.status))clear();throw Error(response.status===401?'Connexion nécessaire.':response.status===403?'Accès refusé sous vos droits actuels.':'Traitement indisponible. Réessayez.');}return response.json();}
 function mutation(body){return {method:'POST',headers:{'Content-Type':'application/json','X-CSRF-Token':csrf},body:JSON.stringify(body)};}
-function show(result){$('claims').replaceChildren();$('citations').replaceChildren();$('page').hidden=true;$('page').removeAttribute('src');const a=result.answer;for(const c of a.claims){const p=document.createElement('p');p.textContent=c.statement;$('claims').append(p);}for(const [label,items] of [['Observations photographiques',a.observations],['Hypothèses non confirmées',a.hypotheses]]){if(items.length){const p=document.createElement('p');p.textContent=label+' : '+items.join(' ; ');$('claims').append(p);}}if(a.clarification){const p=document.createElement('p');p.textContent=a.clarification;$('claims').append(p);}for(const e of result.evidence){const b=document.createElement('button');b.type='button';b.textContent=e.evidence_id+' · page '+e.page;b.onclick=()=>{$('page').src='/api/v1/documents/'+encodeURIComponent(e.source_sha256)+'/pages/'+e.page;$('page').hidden=false;};$('citations').append(b);}$('answer').hidden=false;}
+function show(result){$('claims').replaceChildren();$('citations').replaceChildren();$('page').hidden=true;$('page').removeAttribute('src');const a=result.answer;if(result.retrieval_degraded){const p=document.createElement('p');p.setAttribute('role','status');p.textContent='Reclassement indisponible. La recherche hybride a été utilisée.';$('claims').append(p);}for(const c of a.claims){const p=document.createElement('p');p.textContent=c.statement+' ['+c.source_id+']';$('claims').append(p);}
+  if(result.calculation){
+    const p=document.createElement('p');
+    p.textContent=result.calculation.statement+' ['+result.calculation.source_ids.join(', ')+']';
+    $('claims').append(p);
+  }
+  if(result.partial_answer){
+    const p=document.createElement('p');
+    p.textContent='Les sources permettent de répondre à une partie de la question.';
+    $('claims').append(p);
+  }
+  for(const [label,items] of [['Observations photographiques',a.observations],['Hypothèses non confirmées',a.hypotheses]]){if(items.length){const p=document.createElement('p');p.textContent=label+' : '+items.join(' ; ');$('claims').append(p);}}if(a.clarification){const p=document.createElement('p');p.textContent=a.clarification;$('claims').append(p);}for(const e of result.evidence){const b=document.createElement('button');b.type='button';b.textContent=e.evidence_id+' · page '+e.page+(e.kind==='visual'?' · preuve visuelle':'');b.onclick=()=>{$('page').src='/api/v1/documents/'+encodeURIComponent(e.source_sha256)+'/pages/'+e.page;$('page').hidden=false;};$('citations').append(b);}$('answer').hidden=false;}
 async function watch(id){
   if(jobId){if(jobId===id)return;throw Error('Une demande est déjà suivie.');}
   jobId=id;const started=epoch;$('ask').querySelector('button').disabled=true;

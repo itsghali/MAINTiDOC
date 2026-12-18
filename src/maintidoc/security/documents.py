@@ -76,10 +76,11 @@ class Photos:
 
 
 class ScopedApp:
-    def __init__(self,base,identity,guard,private_root,photos,governance=None):
+    def __init__(self,base,identity,guard,private_root,photos,governance=None,*,processing=None):
         import manual_processing
-        self.base=base;self.identity=identity;self.guard=guard;self.processing=manual_processing
-        self._standard_processing=manual_processing
+        self.base=base;self.identity=identity;self.guard=guard
+        self.processing=manual_processing if processing is None else processing
+        self._bound_processing=self.processing
         self.SUBJECT=identity.subject;self.ROOT=base.ROOT;self.__file__=__file__
         self.SESSION_ROOT=Path(private_root)/'documentary-sessions'
         self.photos=photos
@@ -107,7 +108,8 @@ class ScopedApp:
                 return index
 
         scope=bindings_for(self)
-        if scope is None or self.processing is not self._standard_processing:
+        if (scope is None or self.processing is not self._bound_processing
+                or not callable(getattr(self.processing,'service_binding_stamp',None))):
             return construct()
 
         def signature():
@@ -115,10 +117,10 @@ class ScopedApp:
                 if self.identity.subject != self.SUBJECT:
                     raise IngestionError('ACCESS_DENIED')
                 return (self.processing.service_binding_stamp(), self.processing.service,
-                        self.processing.service_at, self.SUBJECT, frozenset(self.identity.groups))
+                        getattr(self.processing,'service_at',None), self.SUBJECT, frozenset(self.identity.groups))
 
-        # Only the default local factory is eligible. Alternate/rehearsal
-        # factories keep every original construction and backend identity check.
+        # Only a trusted factory bound at construction can opt into reuse.
+        # Replaced factories still construct fresh adapters.
         key=document['sha256']
         index,hit=scope.resolve(key, int(document['pages']), signature, construct)
         if index.ingestion.principals != {self.SUBJECT:Principal(self.identity.groups,False)}:
@@ -175,10 +177,21 @@ class ScopedApp:
 
 def public_result(result):
     """Approved display data only; no local paths/runtime requests/checkpoints."""
-    return dict(session_id=result['orchestration']['session_id'],answer=result['answer'],
+    execution = result['execution']
+    outcome = dict(session_id=result['orchestration']['session_id'],answer=result['answer'],
                 evidence=[{k:e[k] for k in ('evidence_id','page','document_id','source_sha256','kind','text') if k in e}
                           for e in result['evidence']],
-                budget=result['execution']['budget'])
+                budget=execution['budget'])
+    if 'calculation' in outcome['answer']:
+        from maintidoc.assistant.calculations import presentation
+        from maintidoc.assistant.grounding import normalized
+        outcome['calculation'] = presentation(outcome['answer'],normalize=normalized)
+    if (outcome['answer'].get('decision')=='answer'
+            and (execution.get('review') or {}).get('critique',{}).get('answer_coverage')=='partial'):
+        outcome['partial_answer'] = True
+    if (execution.get('retrieval') or {}).get('candidate_generic_route') == 'degraded':
+        outcome['retrieval_degraded'] = True
+    return outcome
 
 
 class Documentary:
@@ -232,7 +245,8 @@ class Documentary:
             photo_sha=photo['sha256']
         from maintidoc.assistant.request_router import documentary_settings
 
-        settings = documentary_settings(question, photo_sha)
+        settings = documentary_settings(question, photo_sha,
+                                        generic_documentary=getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True)
         result=ask_workflow(None,question,visual_query=settings['visual'],photo_sha=photo_sha,
                             pages=settings['pages'],images=settings['images'],context=settings['context'],
                             documentary_only=True,corpus_mode=True,app=app)

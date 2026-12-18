@@ -17,13 +17,13 @@ import yaml
 from maintidoc.observability import observed, span, correlation_id, track_passages, ACTIVE
 from maintidoc.assistant.budget import Budget, scope
 from maintidoc.assistant.service_bindings import request_service_bindings
-from maintidoc.assistant.grounding import (Answer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
+from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
                                          NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response, validate_answer)
 from maintidoc.assistant.candidate_ranking import unscoped_part_lookup
-from maintidoc.assistant.orchestration import Ports, TicketDraft, build_graph
+from maintidoc.assistant.orchestration import Ports, ReviewedSubset, TicketDraft, build_graph
 from maintidoc.ingestion.model import IngestionError, digest
 from maintidoc.assistant.sessions import SessionStore, draft_digest
-from maintidoc.security.artifacts import write_text,write_bytes
+from maintidoc.security.artifacts import PRIVATE,write_text,write_bytes
 
 
 def runtime_stamp(app):
@@ -164,14 +164,17 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         folder=app.job_directory(document)/'agentic_runs'/uuid4().hex
     started=time.monotonic()
     folder.mkdir(parents=True)
-    import shutil
-    snapshot=folder/'code';snapshot.mkdir()
-    for path in [Path(__file__),Path(__file__).with_name('orchestration.py'),
-                 Path(__file__).with_name('budget.py'),Path(__file__).with_name('grounding.py'),Path(__file__).with_name('sessions.py'),
-                 Path(app.__file__),app.ROOT/'scripts/phase1/assistant_ui.py']:
-        if path.is_file():shutil.copy2(path,snapshot/path.name)
+    if not PRIVATE.get():
+        import shutil
+        snapshot=folder/'code';snapshot.mkdir()
+        for path in [Path(__file__),Path(__file__).with_name('orchestration.py'),
+                     Path(__file__).with_name('budget.py'),Path(__file__).with_name('grounding.py'),Path(__file__).with_name('sessions.py'),
+                     Path(app.__file__),app.ROOT/'scripts/phase1/assistant_ui.py']:
+            if path.is_file():shutil.copy2(path,snapshot/path.name)
     budget=Budget(); prepared={}; attachments=[]; generation={}; verification={}
-    part_scope_required = (corpus_mode and documentary_only and not photo_sha and not visual_query.strip()
+    generic_documentary = (corpus_mode and documentary_only
+                           and getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True)
+    part_scope_required = (not generic_documentary and corpus_mode and documentary_only and not photo_sha and not visual_query.strip()
                            and not (equipment_id or '').strip() and unscoped_part_lookup(question))
     result=dict(correlation_id=correlation_id(),question=question,source_sha256=session_source,photo_sha256=photo_sha,
                 index_id=job['index_id'],policy_revision=row['policy_revision'],evidence=[],
@@ -193,10 +196,17 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     write_bytes(folder/prompt_path.name,prompt_bytes)
     template=PromptTemplate.from_template(config['description_template'])
     parser=PydanticOutputParser(pydantic_object=TicketDraft)
+    verified_pdfs = (
+        {(app.SUBJECT, s['job']['index_id'], s['row']['policy_revision'],
+          s['job']['generation_id'], s['document']['sha256']) for s in sources}
+        if corpus_mode else set()
+    )
     @observed('request.authorization')
     def authorize(request):
+        from maintidoc.assistant.grounding import verified_pdf_context
         if request.user_id!=app.SUBJECT or set(request.groups)!=set(principal.groups):return False
-        app.authorize_result(document,result,index)
+        with verified_pdf_context(verified_pdfs):
+            app.authorize_result(document,result,index)
         if maintenance_bridge is not None and (equipment_id or '').strip():
             maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
         return True
@@ -213,7 +223,7 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         if corpus_mode:
             from maintidoc.assistant.corpus import prepare
             from maintidoc.assistant import issue_catalogue
-            for_listing=not photo_sha and issue_catalogue.requested(question)
+            for_listing=not generic_documentary and not photo_sha and issue_catalogue.requested(question)
             prepared,attachments=prepare(app,sources,result,question,visual_query,photo_sha,pages,images,context,folder,progress,
                 for_listing=for_listing)
             if for_listing:
@@ -241,9 +251,42 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             # this ExitStack releases the shared lock after graph invocation.
             with span('runtime.gpu_file_lock'):
                 stack.enter_context(FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60,thread_local=False))
-            if photo_sha and prepared.get('execution', {}).get('placement') == 'cuda':
+            if (photo_sha or generic_documentary) and prepared.get('execution', {}).get('placement') == 'cuda':
                 app.release_cuda_worker()
-            app.ensure_ollama();gpu_started=True
+            ready = getattr(app,'qwen_ready',None) if generic_documentary else None
+            resident = False
+            if callable(ready):
+                try:
+                    resident = ready(context,timeout=2)
+                except IngestionError:
+                    pass
+            if not resident:
+                app.ensure_ollama()
+            gpu_started=True
+    def _multi_doc_titles(evidence):
+        if not (corpus_mode and generic_documentary):
+            return {}
+        ev_shas = {item.get('source_sha256') for item in evidence if item.get('source_sha256')}
+        if len(ev_shas) <= 1:
+            return {}
+        titles = {}
+        for src in sources:
+            sha_i = src['document']['sha256']
+            if sha_i not in ev_shas:
+                continue
+            try:
+                els = src['index'].ingestion.report(app.SUBJECT, src['job']['generation_id'],
+                                                    pages=[1]).get('elements', [])
+            except Exception:
+                continue
+            p1 = [e for e in els if e.get('page') == 1 and isinstance(e.get('text'), str) and e['text'].strip()]
+            for cand_el in p1[:3]:
+                txt = ' '.join(cand_el['text'].strip().split())
+                if 4 <= len(txt) <= 100 and txt[-1] not in '.?!':
+                    titles[sha_i] = txt
+                    break
+        return titles
+
     def generate(request,evidence):
         nonlocal generation
         if 'diagram_answer' in prepared:
@@ -254,7 +297,7 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             generation=dict(mode='extractive_issue_catalogue_v1',model_chat_calls=0,prompt_sha256={})
             return answer(result['listing'])
         start_gpu();progress('Synthèse documentaire locale…')
-        options = {}
+        options = {'generic_documentary': True} if generic_documentary else {}
         if (documentary_only and not photo_sha and not attachments
                 and getattr(app, 'CANDIDATE_COMPACT_DOCUMENTARY', False) is True
                 and (prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'
@@ -262,10 +305,13 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             options['compact_documentary'] = True
             if getattr(app, 'CANDIDATE_LINKED_QUOTES', False) is True:
                 options['linked_quotes'] = True
-        value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True,**options)
+        from maintidoc.assistant.context_packing import document_titles_context
+        with document_titles_context(_multi_doc_titles(evidence)):
+            value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True,**options)
         # Strict JSON decoding occurs before the LangChain parser, preserving P2's
         # refusal of malformed JSON rather than accepting partial JSON repairs.
-        return PydanticOutputParser(pydantic_object=Answer).parse(json.dumps(value)).model_dump()
+        model=DocumentaryAnswer if generic_documentary and not photo_sha else Answer
+        return PydanticOutputParser(pydantic_object=model).parse(json.dumps(value)).model_dump(exclude_unset=True)
     def review(request,answer,evidence):
         nonlocal verification
         if 'diagram_answer' in prepared:
@@ -286,9 +332,15 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             return verification['critique']
         progress('Vérification des références…')
         review_options = {'check_completeness': True} if generation.get('linked_quotes') is True else {}
-        _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
+        if generic_documentary:
+            review_options.update(generic_documentary=True, check_completeness=True)
+        from maintidoc.assistant.context_packing import document_titles_context
+        with document_titles_context(_multi_doc_titles(evidence)):
+            _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
         if verification['prompt_sha256']!=generation['prompt_sha256']:
             raise IngestionError('CONSISTENCY_FAILED')
+        if 'retained_claim_indices' in verification:
+            return ReviewedSubset(tuple(verification['retained_claim_indices']), verification['critique'])
         return verification['critique']
     def draft(request,answer):
         if digest(prompt_path.read_bytes())!=prompt_hash:raise IngestionError('CONSISTENCY_FAILED')
@@ -307,7 +359,9 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     with span('request.graph_setup'):
         graph=build_graph(Ports(authorize,assess,retrieve,history_provider or unavailable_history,
                                 generate,review),budget=budget,draft_builder=draft,checkpointer=handle.checkpointer,
-                                documentary_only=documentary_only,ticket_requested=ticket_requested)
+                                documentary_only=documentary_only,ticket_requested=ticket_requested,
+                                allow_visual=generic_documentary and not photo_sha,
+                                generic_documentary=generic_documentary and not photo_sha)
     graph_config=handle.config
     try:
         with app.runtime_request(),scope(budget),stack:
@@ -365,13 +419,16 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                     maintenance_epoch=maintenance_bridge.epoch,maintenance_user=maintenance_bridge.user_id)
             result['verification']=app.receipt(result)
         with span('request.authorization'):
-            app.authorize_result(document,result,index)
+            from maintidoc.assistant.grounding import verified_pdf_context
+            with verified_pdf_context(verified_pdfs):
+                app.authorize_result(document,result,index)
         result.update(elapsed_seconds=time.monotonic()-started,recorded_at=datetime.now(timezone.utc).isoformat(),
                       trace=folder.name if hasattr(app,'EXECUTION_ROOT') else str(folder.relative_to(app.ROOT)))
         with span('request.session_finish'):
             handle.finish(result)
         with span('request.authorization'):
-            app.authorize_result(document,result,index)
+            with verified_pdf_context(verified_pdfs):
+                app.authorize_result(document,result,index)
         cited = {claim['source_id'] for claim in answer['claims']}
         track_passages('citation.verified', (item for item in result['evidence']
                                              if item['evidence_id'] in cited))

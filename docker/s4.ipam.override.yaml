@@ -1,0 +1,6 @@
+# Optional dedicated test subnet when Docker's automatic pools are exhausted.
+networks:
+  default:
+    ipam:
+      config:
+        - subnet: ${MAINTIDOC_S4_SUBNET:?dedicated S4 subnet required}

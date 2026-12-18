@@ -135,6 +135,11 @@ def search(index, subject, index_id, question, encoded, query, settings=None):
         start = time.monotonic()
         channels, weights, raw_hits = {}, {}, {}
         normalized = ' '.join(lexical_tokens(question))
+        if settings.generic_channels:
+            from maintidoc.assistant.generic_ranking import _STOP
+            raw_toks = [t for t in lexical_tokens(question) if t not in _STOP]
+            if raw_toks:
+                normalized = ' '.join(dict.fromkeys(raw_toks))
         expansion = [] if settings.generic_channels else bilingual_expansions(question, expanded=settings.expanded_bilingual)
         focus = documentary_focus(question) if settings.expanded_bilingual and not settings.generic_channels else ()
         variants = [('hybrid', text_query, 1),

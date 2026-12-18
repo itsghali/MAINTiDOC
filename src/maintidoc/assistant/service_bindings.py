@@ -16,6 +16,20 @@ class _Bindings:
         self.closed = False
         self.signature = None
         self.entries = {}
+        self.manifests = {}
+
+    def verified_manifest(self, config, expected, resolver):
+        from maintidoc.ingestion.model import canonical, digest
+        with self.lock:
+            if self.closed:
+                raise IngestionError('ACCESS_DENIED')
+            key = (id(config), repr(config), digest(canonical(expected).encode('utf-8')))
+            if key in self.manifests:
+                models, enabled = self.manifests[key]
+                return models, enabled, True
+            models, enabled, hit = resolver()
+            self.manifests[key] = (models, enabled)
+            return models, enabled, hit
 
     def resolve(self, key, document_signature, signature, factory):
         # Only constructed adapters are retained. Do not put rows, ACL results,
@@ -48,6 +62,7 @@ class _Bindings:
         with self.lock:
             self.closed = True
             self.entries.clear()
+            self.manifests.clear()
             self.signature = None
 
 

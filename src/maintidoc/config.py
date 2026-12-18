@@ -120,6 +120,17 @@ def get_runtime_settings():
 
 CPU_THREADS_VARIABLE = "MAINTIDOC_CPU_THREADS"
 CPU_INTEROP_THREADS_VARIABLE = "MAINTIDOC_CPU_INTEROP_THREADS"
+RERANK_BATCH_VARIABLE = "MAINTIDOC_RERANK_BATCH_SIZE"
+RERANK_BATCH_SIZES = (2, 4, 8)
+
+
+def get_rerank_batch_size(environ=None):
+    """Bounded, opt-in CPU inference scheduling; default remains four."""
+    env = os.environ if environ is None else environ
+    value = env.get(RERANK_BATCH_VARIABLE, "4")
+    if not isinstance(value, str) or value not in {str(n) for n in RERANK_BATCH_SIZES}:
+        raise ValueError("Invalid CPU reranker batch size.")
+    return int(value)
 
 DEFAULT_CPU_THREAD_CAP = 8
 DEFAULT_CPU_INTEROP_THREADS = 1
@@ -188,6 +199,7 @@ def subprocess_configuration(environ=None):
         MODEL_ROOT_VARIABLE: runtime.model_root.as_posix(),
         CPU_THREADS_VARIABLE: str(cpu.threads),
         CPU_INTEROP_THREADS_VARIABLE: str(cpu.interop_threads),
+        RERANK_BATCH_VARIABLE: str(get_rerank_batch_size(env)),
     }
 
 

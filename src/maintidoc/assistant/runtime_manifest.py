@@ -4,6 +4,7 @@ import ctypes
 import os
 import re
 import threading
+import time
 
 from copy import deepcopy
 from ctypes import wintypes
@@ -177,54 +178,72 @@ class RuntimeManifestCache:
 
                 return deepcopy(self._manifest["models"]), True
 
-            handles = []
-
-            try:
-                # The index supplies the expected inventory. Resolve it before
-                # locking, and verify the complete locally computed manifest
-                # against it while the locks deny writes and deletion.
-                paths = _asset_paths(config, {"models": expected_models})
-
-                signature = _signature(paths)
-
-                for path in paths:
-                    handles.append(_lock_file(path))
-
-                if _signature(paths) != signature:
-                    raise IngestionError("CONSISTENCY_FAILED")
-
-                verified = config.manifest()
-                if verified["models"] != expected_models:
-                    raise IngestionError("MODEL_UNAVAILABLE")
-
-                if (
-                    _signature(
-                        _asset_paths(config, verified)
-                    ) != signature
-                ):
-                    raise IngestionError("CONSISTENCY_FAILED")
-
-                self._manifest = deepcopy(verified)
-                self._configuration = deepcopy(configuration)
-                self._signature = signature
-                self._handles = handles
-
-                return deepcopy(verified["models"]), False
-
-            except BaseException as error:
-
-                for handle in reversed(handles):
-                    _close_file(handle)
-
-                if isinstance(error, OSError):
+            # Retry only a transient cold acquisition failure. A cache hit with
+            # a changed identity remains invalidated above, without any retry.
+            for attempt in range(2):
+                try:
+                    return self._initialize(config, expected_models, configuration)
+                except OSError as error:
+                    transient = (isinstance(error, FileNotFoundError)
+                                 or getattr(error, "winerror", None) in (2, 3, 32, 33))
+                    if attempt == 0 and transient and not self._invalid:
+                        if (current_span := ACTIVE.get()) is not None:
+                            current_span.measure(manifest_cold_retry=1)
+                        time.sleep(0.25)
+                        continue
                     if (current_span := ACTIVE.get()) is not None:
                         current_span.inner_failure(error)
-                    raise IngestionError(
-                        "MODEL_UNAVAILABLE"
-                    ) from None
+                    raise IngestionError("MODEL_UNAVAILABLE") from None
 
-                raise
+    def _initialize(self, config, expected_models, configuration):
+        handles = []
+        stage = 1
+        try:
+            paths = _asset_paths(config, {"models": expected_models})
+            stage = 2
+            signature = _signature(paths)
 
+            stage = 3
+            for path in paths:
+                handles.append(_lock_file(path))
+
+            stage = 4
+            if _signature(paths) != signature:
+                raise IngestionError("CONSISTENCY_FAILED")
+
+            stage = 5
+            verified = config.manifest()
+            if verified["models"] != expected_models:
+                raise IngestionError("MODEL_UNAVAILABLE")
+
+            stage = 6
+            if _signature(_asset_paths(config, verified)) != signature:
+                raise IngestionError("CONSISTENCY_FAILED")
+
+            self._manifest = deepcopy(verified)
+            self._configuration = deepcopy(configuration)
+            self._signature = signature
+            self._handles = handles
+            return deepcopy(verified["models"]), False
+
+        except BaseException as error:
+            close_failed = False
+            for handle in reversed(handles):
+                try:
+                    _close_file(handle)
+                except OSError:
+                    close_failed = True
+            if isinstance(error, OSError) and (current_span := ACTIVE.get()) is not None:
+                # Only numeric, non-sensitive diagnostics; never paths or error messages.
+                current_span.measure(
+                    manifest_failure_stage=stage,
+                    manifest_os_errno=getattr(error, "errno", None) or 0,
+                    manifest_winerror=getattr(error, "winerror", None) or 0,
+                )
+            if close_failed:
+                self._invalid = True
+                raise IngestionError("CONSISTENCY_FAILED") from None
+            raise
 
 # Keep verified asset handles for the lifetime of the process.
 # Invalidated caches refuse further requests until restart.

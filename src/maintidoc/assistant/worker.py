@@ -10,11 +10,13 @@ import json
 import os
 from pathlib import Path
 import re
+import stat
 import sys
 from time import perf_counter
 
 
 from maintidoc.config import get_runtime_settings
+from maintidoc.ingestion.model import IngestionError
 
 MODEL_ROOT = get_runtime_settings().model_root
 GPU_LOCK = Path('D:/models/locks/maintidoc-gpu.lock')
@@ -40,10 +42,15 @@ OPERATIONS = frozenset({
 
 
 def diagnostic(operation, error, code, *, winerror=None, errno=None, asset=None, loader_step=None,
-               loader_function=None, winerror_source=None):
+               loader_function=None, winerror_source=None, process_returncode=None):
     result = dict(operation=operation if isinstance(operation, str) and operation in OPERATIONS else 'worker_setup',
                 exception_class=error if isinstance(error, str) and error in EXCEPTION_CLASSES else 'OtherError',
                 code=code if isinstance(code, str) and code in ERROR_CODES else 'ENCODING_FAILED')
+    # Only a bounded numeric exit status from the helper transport is allowed.
+    # Do not capture stderr, command lines, document content or traceback text.
+    if (operation == 'read_reply' and type(process_returncode) is int
+            and -(2**31) <= process_returncode <= 2**32 - 1):
+        result['process_returncode'] = process_returncode
     if isinstance(asset, str) and asset in {'bge', 'clip', 'clip_text', 'clip_processor', 'reranker'}:
         result['asset'] = asset
     if isinstance(loader_step, str) and loader_step in {
@@ -116,6 +123,25 @@ class WorkerFailure(Exception):
         super().__init__(detail['code'])
 
 
+class RerankerMemoryLimit(IngestionError):
+    def __init__(self):
+        super().__init__('RESOURCE_LIMIT')
+
+
+def asset_memory_limit(detail, asset):
+    return (isinstance(detail, dict) and detail.get('operation') == 'asset_load'
+            and detail.get('asset') == asset
+            and detail.get('category') in {'commit_limit', 'allocation_failure'})
+
+
+def reranker_memory_limit(detail):
+    return asset_memory_limit(detail, 'reranker')
+
+
+def recoverable_cpu_allocation(detail):
+    return reranker_memory_limit(detail) or asset_memory_limit(detail, 'clip_text')
+
+
 @contextmanager
 def operation(name, default='ENCODING_FAILED'):
     try:
@@ -139,31 +165,67 @@ def model_identity(payload):
         root = Path(path).resolve()
         if not root.is_relative_to(allowed) or not root.is_dir():
             raise ValueError('MODEL_UNAVAILABLE')
-        files = []
-        for file in sorted(root.rglob('*')):
-            if file.is_symlink() or file.is_file():
-                target = file.resolve(strict=True)
-                if not target.is_relative_to(allowed):
-                    raise ValueError('MODEL_UNAVAILABLE')
-                info = target.stat()
-                files.append((file.relative_to(root), target, info.st_size, info.st_mtime_ns, info.st_ino))
-        assets.append((kind, root, tuple(files)))
+        assets.append((kind, root, model_files(root, allowed)))
     return payload['model_stamp'], tuple(sorted(payload['versions'].items())), tuple(assets)
+
+
+def model_files(root, allowed):
+    """Rescan inventory live. Resolve link targets and reject escaped assets."""
+    files = []
+    pending = [root]
+    while pending:
+        with os.scandir(pending.pop()) as entries:
+            for entry in entries:
+                path = Path(entry.path)
+                info = path.lstat()
+                is_link = (stat.S_ISLNK(info.st_mode)
+                           or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT)
+                if is_link:
+                    target = path.resolve(strict=True)
+                    if not target.is_relative_to(allowed):
+                        raise ValueError('MODEL_UNAVAILABLE')
+                    info = target.stat()
+                elif stat.S_ISDIR(info.st_mode):
+                    pending.append(path)
+                    continue
+                elif not stat.S_ISREG(info.st_mode):
+                    continue
+                else:
+                    target = path
+                files.append((path.relative_to(root), target, info.st_size, info.st_mtime_ns,
+                              info.st_ino, info.st_ctime_ns))
+    return tuple(sorted(files))
 
 
 def load_asset(kind, paths):
     if kind in {'bge', 'clip_text'}:
         from sentence_transformers import SentenceTransformer
-        model = SentenceTransformer(paths[kind], device='cpu', local_files_only=True)
+        model = SentenceTransformer(
+            paths[kind],
+            device='cpu',
+            local_files_only=True,
+            model_kwargs={'low_cpu_mem_usage': True},
+        )
         if kind == 'bge':
             model.max_seq_length = 1024
+        gc.collect()
         return model.eval()
     if kind == 'reranker':
         from sentence_transformers import CrossEncoder
-        return CrossEncoder(paths[kind], device='cpu', local_files_only=True, max_length=1024)
+        model = CrossEncoder(
+            paths[kind],
+            device='cpu',
+            local_files_only=True,
+            max_length=1024,
+            automodel_args={'low_cpu_mem_usage': True},
+        )
+        gc.collect()
+        return model
     if kind == 'clip':
         from transformers import CLIPModel
-        return CLIPModel.from_pretrained(paths[kind], local_files_only=True).eval()
+        model = CLIPModel.from_pretrained(paths[kind], local_files_only=True, low_cpu_mem_usage=True).eval()
+        gc.collect()
+        return model
     from transformers import CLIPProcessor
     return CLIPProcessor.from_pretrained(paths['clip'], local_files_only=True)
 
@@ -333,7 +395,7 @@ def guarded(payload):
         return safe_error(error)
 
 
-def serve(stdin, protocol, *, measure_protocol=False):
+def serve(stdin, protocol, *, measure_protocol=False, keep_cpu_allocation_failure=False):
     while line := stdin.readline():
         decoding = perf_counter()
         try:
@@ -357,7 +419,8 @@ def serve(stdin, protocol, *, measure_protocol=False):
         else:
             protocol.write(json.dumps(reply) + '\n')
         protocol.flush()
-        if 'error' in result:
+        if 'error' in result and not (keep_cpu_allocation_failure and
+                                      recoverable_cpu_allocation(result.get('diagnostic'))):
             return
         # Do not keep the previous payload or response alive while awaiting stdin.
         del line, envelope, payload, result

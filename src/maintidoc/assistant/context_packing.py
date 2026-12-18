@@ -1,5 +1,9 @@
 """Version-aware evidence packing without changing source text."""
 
+import re
+from bisect import bisect_left, bisect_right
+from collections import Counter
+
 from maintidoc.ingestion.model import IngestionError
 
 
@@ -37,7 +41,62 @@ def section_metadata(element):
     return None
 
 
-def pack_texts(chosen, budget, adaptive=False, cap=1200):
+def evidence_excerpt(text, limit, query_terms, *, table=False):
+    """Select a contiguous, citable source span around matching text."""
+    from maintidoc.assistant.generic_ranking import terms
+
+    if len(text) <= limit or not query_terms:
+        return text[:limit]
+
+    # Tables use row boundaries. Keep the column headings when the matching
+    # rows fit in the same excerpt. Legacy prose can contain very long lines.
+    boundary = r'\n+' if table else r'\n+|(?<=[.!?;])\s+'
+    starts = [0, *(match.end() for match in re.finditer(boundary, text)
+                   if match.end() < len(text))]
+    ends = [*starts[1:], len(text)]
+    matches = [query_terms & terms(text[start:end]) for start, end in zip(starts, ends, strict=True)]
+    # Repeated column language carries less row-selection information than a
+    # label or identifier present on one row. Keep the quoted span contiguous.
+    frequencies = Counter(term for row in matches for term in row) if table else {}
+    weights = {term: 1 / frequencies.get(term, 1) for term in query_terms}
+    best_score, best_start, best_end = 0, 0, limit
+    for first, start in enumerate(starts):
+        covered = set()
+        for last in range(first, len(ends)):
+            end = ends[last]
+            if end - start > limit:
+                break
+            covered.update(matches[last])
+            score = sum(weights[term] for term in sorted(covered))
+            if score > best_score or (score == best_score and start == best_start and end > best_end):
+                best_score, best_start, best_end = score, start, end
+
+    # PDF rows and unpunctuated blocks can exceed the budget on their own.
+    # Compare word-aligned windows around relevant terms in those spans.
+    for start, end, matched in zip(starts, ends, matches, strict=True):
+        if end - start <= limit or sum(weights[term] for term in sorted(matched)) <= best_score:
+            continue
+        words = list(re.finditer(r'\S+', text[start:end]))
+        left = [start + word.start() for word in words]
+        right = [start + word.end() for word in words]
+        seen = set()
+        for offset, word in enumerate(words):
+            if not matched & terms(word.group()):
+                continue
+            first = bisect_left(left, right[offset] - limit // 2)
+            first = min(first, offset)
+            last = bisect_right(right, left[first] + limit) - 1
+            if last < offset or (first, last) in seen:
+                continue
+            seen.add((first, last))
+            snippet = text[left[first]:right[last]]
+            score = sum(weights[term] for term in sorted(matched & terms(snippet)))
+            if score > best_score:
+                best_score, best_start, best_end = score, left[first], right[last]
+    return text[best_start:best_end].rstrip()
+
+
+def pack_texts(chosen, budget, adaptive=False, cap=1200, *, question=None):
     chosen = list(chosen)
 
     if not chosen:
@@ -70,10 +129,13 @@ def pack_texts(chosen, budget, adaptive=False, cap=1200):
             allocations[i] += extra
             remaining -= extra
 
-    return chosen, [
-        text[:limit]
-        for text, limit in zip(raw, allocations)
-    ]
+    if question is None:
+        return chosen, [text[:limit] for text, limit in zip(raw, allocations, strict=True)]
+    from maintidoc.assistant.generic_ranking import terms
+
+    query_terms = terms(question)
+    return chosen, [evidence_excerpt(text, limit, query_terms, table=record.payload.get('element_type') == 'table')
+                    for (record, _), text, limit in zip(chosen, raw, allocations, strict=True)]
 
 
 def section_fields(element, enabled):
@@ -93,3 +155,39 @@ def prompt_source(evidence, include_document=False):
         result["section_anchor"] = dict(evidence["section_anchor"])
 
     return result
+
+
+from contextlib import contextmanager
+from contextvars import ContextVar
+
+_DOCUMENT_TITLES: ContextVar[dict[str, str] | None] = ContextVar('maintidoc_document_titles', default=None)
+
+
+@contextmanager
+def document_titles_context(titles):
+    token = _DOCUMENT_TITLES.set(dict(titles) if titles else {})
+    try:
+        yield
+    finally:
+        _DOCUMENT_TITLES.reset(token)
+
+
+def documentary_prompt_sources(evidence, *, document_titles=None):
+    """Compact aliases preserve authorized document/version identity in one packet."""
+    documents = {}
+    sources = []
+    titles = document_titles if document_titles is not None else (_DOCUMENT_TITLES.get() or {})
+    multi_doc = len({(item['document_id'], item['version'], item.get('source_sha256')) for item in evidence}) > 1
+    for item in evidence:
+        key = (item['document_id'], item['version'], item.get('source_sha256'))
+        document = documents.setdefault(key, f'D{len(documents) + 1}')
+        source = prompt_source(item)
+        source.pop('document_id', None)
+        source.pop('version', None)
+        source['document'] = document
+        if multi_doc:
+            title = titles.get(item.get('source_sha256'))
+            if isinstance(title, str) and title.strip():
+                source['document_title'] = title.strip()[:120]
+        sources.append(source)
+    return sources

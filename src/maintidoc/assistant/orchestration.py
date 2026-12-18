@@ -54,6 +54,13 @@ class State(TypedDict, total=False):
 
 
 @dataclass(frozen=True)
+class ReviewedSubset:
+    """Trusted adapter result after a fresh review of these original claims."""
+    indices: tuple[int, ...]
+    critique: dict
+
+
+@dataclass(frozen=True)
 class Ports:
     # These are trusted implementations, not functions selected by model output.
     authorize: Callable[[Request], bool]
@@ -61,10 +68,10 @@ class Ports:
     retrieve: Callable[[Request], list]
     get_equipment_history: Callable[[Request], dict]
     generate: Callable[[Request, list], dict]
-    review: Callable[[Request, dict, list], dict]
+    review: Callable[[Request, dict, list], dict | ReviewedSubset]
 
 
-def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None, approval_handler=None, documentary_only=False, ticket_requested=True):
+def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None, approval_handler=None, documentary_only=False, ticket_requested=True, *, allow_visual=False, generic_documentary=False):
     """Build a fresh server-private graph. No resume/create operation in S1.
 
     Counter bounds cover ports in this graph only. S2 must meter actual nested
@@ -135,8 +142,9 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
         if state['model_calls'] >= 6:
             raise IngestionError('RESOURCE_LIMIT')
         answer = ports.generate(request, state['evidence'])
-        validate_answer(answer, state['evidence'], request.has_photo)
-        if answer['decision'] != 'answer':
+        validate_answer(answer, state['evidence'], request.has_photo,allow_visual=allow_visual and documentary_only,
+                        generic_documentary=generic_documentary and documentary_only)
+        if answer['decision'] != 'answer' and not answer['claims']:
             # Terminal answers do not go through the critic. Unverified visual
             # observations cannot become an alternative channel for assertions.
             answer = deepcopy(answer)
@@ -144,15 +152,28 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
             if request.has_photo and answer['photo_status'] != 'readable_identified':
                 answer = safe_response(PHOTO_UNKNOWN,True,answer['photo_status']=='unreadable')
         return dict(answer=answer, model_calls=state['model_calls'] + 1,
-                    status='ready' if answer['decision'] == 'answer' else answer['decision'])
+                    status='ready' if answer['claims'] else answer['decision'])
 
     def verify(state):
         request = checked(state)
         if state['model_calls'] >= 6:
             raise IngestionError('RESOURCE_LIMIT')
         review = ports.review(request, state['answer'], state['evidence'])
-        answer = apply_review(state['answer'], review, request.has_photo)
-        validate_answer(answer, state['evidence'], request.has_photo)
+        candidate = state['answer']
+        if isinstance(review, ReviewedSubset):
+            if (not generic_documentary or not documentary_only or request.has_photo
+                    or candidate['decision'] != 'answer' or 'calculation' in candidate
+                    or candidate['observations'] or candidate['hypotheses']
+                    or not 0 < len(review.indices) < len(candidate['claims'])
+                    or tuple(sorted(set(review.indices))) != review.indices
+                    or any(type(i) is not int or not 0 <= i < len(candidate['claims']) for i in review.indices)
+                    or review.critique.get('answer_coverage') not in {'partial', 'ambiguous'}):
+                raise IngestionError('INVALID_RESPONSE')
+            candidate = dict(candidate, claims=[candidate['claims'][i] for i in review.indices])
+            review = review.critique
+        answer = apply_review(candidate, review, request.has_photo)
+        validate_answer(answer, state['evidence'], request.has_photo,allow_visual=allow_visual and documentary_only,
+                        generic_documentary=generic_documentary and documentary_only)
         return dict(answer=answer, model_calls=state['model_calls'] + 1,
                     status='ready' if answer['decision'] == 'answer' else answer['decision'])
 

@@ -1,5 +1,6 @@
 """Combine verified text and visual evidence by provenance, never scalar scores."""
 import math
+import re
 from maintidoc.ingestion.model import IngestionError
 
 
@@ -75,3 +76,137 @@ def aligned_text_neighbors(anchor, elements):
             candidates.append(e)
     candidates.sort(key=lambda e:(e['bbox'][0],e['element_id']))
     return [e['element_id'] for e in candidates[:4]] if len(candidates)>=2 else []
+
+
+def split_table_context(anchor, elements, question):
+    """Return source IDs for a likely split table, never synthesized cell facts.
+
+    Require a contiguous geometric block of equal-width line-count rows, a
+    nonnumeric first row and at least two numeric data rows. Use only explicit
+    query overlap to add comparison rows. All IDs must subsequently pass the
+    caller's normal authorized index read; do not merge or rewrite evidence.
+    """
+    import re
+    from math import isfinite
+    from maintidoc.assistant.generic_ranking import terms
+
+    p = anchor.payload
+    scope = page_key(anchor)
+    def shape(e):
+        if e.get('element_type') != 'paragraph' or e.get('source_char_start', 0) != 0:
+            return None
+        text = e.get('text', '')
+        if not isinstance(text, str) or len(text) > 400:
+            return None
+        cells = [v.strip() for v in text.splitlines() if v.strip()]
+        box = e.get('bbox')
+        if (not 3 <= len(cells) <= 8 or any(len(v) > 80 for v in cells)
+                or not isinstance(box, (list, tuple)) or len(box) != 4
+                or any(type(v) not in (int, float) or not isfinite(v) for v in box)
+                or box[2] <= box[0] or box[3] <= box[1]):
+            return None
+        # Numeric-looking whole cells, optionally followed by a unit; identifiers
+        # with a textual prefix do not count as numeric data columns.
+        nums = frozenset(i for i, v in enumerate(cells) if re.fullmatch(
+            r'[+−-]?\d+(?:[.,]\d+)?(?:\s*(?:[^\W\d_]+|[%°/²³µ]+))?', v))
+        return cells, tuple(box), nums
+
+    a = shape(p)
+    if a is None:
+        return []
+    rows = []
+    for e in elements() if callable(elements) else elements:
+        if tuple(e.get(k) for k in ('document_id', 'version', 'generation_id', 'page')) != scope:
+            continue
+        s = shape(e)
+        if s is not None and len(s[0]) == len(a[0]):
+            rows.append((e, *s))
+    rows.sort(key=lambda r: (r[2][1], r[2][0], r[0]['element_id']))
+    # Separate columns and distant blocks; never connect across pages or documents.
+    def adjacent(left, right):
+        l, r = left[2], right[2]
+        height = max(l[3]-l[1], r[3]-r[1])
+        overlap = min(l[2],r[2])-max(l[0],r[0])
+        width = min(l[2]-l[0],r[2]-r[0])
+        return (r[1] > l[1] and -0.2*height <= r[1]-l[3] <= 2*height
+                and abs(l[0]-r[0]) <= 0.15*width and overlap >= 0.7*width)
+
+    ids = [i for i, row in enumerate(rows) if row[0]['element_id'] == p['element_id']
+           and row[0]['text'] == p['text']]
+    if len(ids) != 1:
+        return []
+    at = ids[0]
+    lo = hi = at
+    while lo > 0 and adjacent(rows[lo-1], rows[lo]) and at-lo < 16:
+        lo -= 1
+    while hi+1 < len(rows) and adjacent(rows[hi], rows[hi+1]) and hi-at < 16:
+        hi += 1
+    group = rows[lo:hi+1]
+    # Reject ambiguous layouts and headerless rows. At least two rows share
+    # exactly the same numeric column positions, so ordinary prose is untouched.
+    if len(group) < 3 or group[0][3] or not group[1][3] or any(
+            row[3] != group[1][3] for row in group[1:]):
+        return []
+    q = terms(question)
+    row_terms = [terms(row[0]['text']) for row in group[1:]]
+    discriminating = q - set.intersection(*row_terms)
+    matches = [row for row, vocab in zip(group[1:], row_terms) if vocab & discriminating]
+    if not matches or len(matches) > 2:
+        return []
+    selected = {row[0]['element_id'] for row in matches}
+    selected.add(p['element_id'])
+    selected.add(group[0][0]['element_id'])
+    if len(selected) > 4:
+        return []
+    return [row[0]['element_id'] for row in group if row[0]['element_id'] in selected]
+
+
+def has_dangling_step(text):
+    return isinstance(text, str) and bool(re.search(r'(?:^|\s)\d+\.\s*$', text))
+
+
+def continuation_text_neighbors(anchor, elements):
+    """Adjacent same-page lead-in list or broken-sentence continuation IDs."""
+    p = anchor.payload
+    if p.get('element_type') != 'paragraph' or not isinstance(p.get('text'), str):
+        return []
+    scope = page_key(anchor)
+    text = p['text'].strip()
+    if not text:
+        return []
+    dangling_step = has_dangling_step(text)
+    dangling_punct = text.endswith((':', ',', ';', '-', '–'))
+    mid_sentence = text[-1] not in '.!?)]»"\''
+    need_next = dangling_step or dangling_punct or mid_sentence
+    need_prev = text[0].islower()
+    if not (need_next or need_prev):
+        return []
+    page_items = [
+        e for e in (elements() if callable(elements) else elements)
+        if (tuple(e.get(k) for k in ('document_id', 'version', 'generation_id', 'page')) == scope
+            and e.get('element_type') == 'paragraph'
+            and isinstance(e.get('text'), str) and e.get('text', '').strip())
+    ]
+    idx = next(
+        (i for i, e in enumerate(page_items)
+         if e.get('element_id') == p.get('element_id') and e.get('text') == p.get('text')),
+        None,
+    )
+    if idx is None:
+        return []
+    result = []
+    if need_prev and idx > 0:
+        prev_el = page_items[idx - 1]
+        if prev_el['text'].strip()[-1] not in '.!?':
+            result.append(prev_el['element_id'])
+    if need_next and idx + 1 < len(page_items):
+        nxt_el = page_items[idx + 1]
+        nxt_text = nxt_el['text'].strip()
+        if len(nxt_text) >= 5 and (
+            dangling_punct
+            or dangling_step
+            or nxt_text[0].islower()
+            or ('\n' not in text and '\n' not in nxt_text)
+        ):
+            result.append(nxt_el['element_id'])
+    return result

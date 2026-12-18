@@ -1,4 +1,4 @@
-"""Explicit offline FP32 CPU worker for text-only queries."""
+"""Explicit offline FP32 CPU worker for textual input."""
 
 from time import perf_counter
 
@@ -12,7 +12,7 @@ import sys
 from importlib.metadata import version
 
 from maintidoc.assistant import worker
-from maintidoc.config import get_cpu_settings
+from maintidoc.config import get_cpu_settings, get_rerank_batch_size, RERANK_BATCH_SIZES
 
 MODULE_IMPORTED = perf_counter()
 
@@ -37,11 +37,13 @@ def rerank_texts(payload):
     return [text for group in groups for text in group]
 
 
-def predict_rerank_scores(model, question, texts):
+def predict_rerank_scores(model, question, texts, *, batch_size=4):
+    if type(batch_size) is not int or batch_size not in RERANK_BATCH_SIZES:
+        raise ValueError("INVALID_REQUEST")
     # CrossEncoder pads each batch to its longest pair. Group similar-length
     # passages and restore the input order before scores are attached to IDs.
     order = sorted(range(len(texts)), key=lambda index: len(texts[index]))
-    predictions = model.predict([(question, texts[index]) for index in order], batch_size=4)
+    predictions = model.predict([(question, texts[index]) for index in order], batch_size=batch_size)
     scores = [0.0] * len(texts)
     if len(predictions) != len(scores):
         raise ValueError("ENCODING_FAILED")
@@ -60,15 +62,24 @@ def validate_payload(payload):
     if payload.get("phase") not in {"query", "rerank"}:
         raise ValueError("INVALID_REQUEST")
 
-    if any(payload.get(key) for key in (
-        "visual_query", "photo", "photo_base64"
-    )):
+    visual = payload.get("visual_query", "")
+    visual_enabled = payload.get("visual_text_cpu", False)
+    if (payload.get("photo") or payload.get("photo_base64")
+            or not isinstance(visual, str) or len(visual) > 500
+            or type(visual_enabled) is not bool or visual_enabled != bool(visual.strip())
+            or (visual_enabled and payload["phase"] != "query")):
         raise ValueError("INVALID_REQUEST")
 
     question = payload.get("question")
 
     if not isinstance(question, str) or not question.strip():
         raise ValueError("INVALID_REQUEST")
+
+    if "rerank_batch_size" in payload:
+        batch = payload["rerank_batch_size"]
+        if (payload["phase"] != "rerank" or type(batch) is not int
+                or batch not in RERANK_BATCH_SIZES):
+            raise ValueError("INVALID_REQUEST")
 
     if payload["phase"] == "rerank":
 
@@ -91,6 +102,20 @@ def check_model(model, torch):
             raise ValueError("MODEL_UNAVAILABLE")
 
 
+def load_visual_encoder(paths, measurements):
+    try:
+        return worker.asset('clip_text', paths, measurements)
+    except worker.WorkerFailure as error:
+        if not worker.asset_memory_limit(error.detail, 'clip_text') or 'reranker' not in worker.CACHE:
+            raise
+    # Release the optional CPU reranker only after an actual allocation failure.
+    # A successful retry keeps the required query encoder and visual encoder.
+    del worker.CACHE['reranker']
+    gc.collect()
+    measurements['reranker_evicted_for_visual_allocation'] = True
+    return worker.asset('clip_text', paths, measurements)
+
+
 def run(payload, *, load_only=False, measurements=None):
 
     started = perf_counter()
@@ -98,6 +123,7 @@ def run(payload, *, load_only=False, measurements=None):
     with worker.operation("worker_setup"):
         validate_payload(payload)
 
+    versions_started = perf_counter()
     with worker.operation(
         "runtime_versions", "MODEL_UNAVAILABLE"
     ):
@@ -107,10 +133,12 @@ def run(payload, *, load_only=False, measurements=None):
         ):
             raise ValueError("MODEL_UNAVAILABLE")
 
+    identity_started = perf_counter()
     with worker.operation(
         "model_identity", "MODEL_UNAVAILABLE"
     ):
         identity = worker.model_identity(payload)
+    identity_finished = perf_counter()
 
     invalidated = (
         worker.STAMP is not None
@@ -139,6 +167,8 @@ def run(payload, *, load_only=False, measurements=None):
         "cache_misses": [],
         "cache_invalidated": invalidated
     })
+    measurements.update(runtime_versions_seconds=identity_started - versions_started,
+                        asset_identity_seconds=identity_finished - identity_started)
 
     kind = (
         "bge"
@@ -187,12 +217,27 @@ def run(payload, *, load_only=False, measurements=None):
 
                 result = {"text": vector}
 
+            if payload.get("visual_text_cpu"):
+                visual_model = load_visual_encoder(payload["paths"], measurements)
+                with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
+                    check_model(visual_model, torch)
+                with worker.operation("clip_text_encode"):
+                    visual_vector = visual_model.encode(payload["visual_query"], normalize_embeddings=True).tolist()
+                    if (len(visual_vector) != 512 or not all(math.isfinite(value) for value in visual_vector)
+                            or not 0.99 <= math.sqrt(sum(value * value for value in visual_vector)) <= 1.01):
+                        raise ValueError("ENCODING_FAILED")
+                    result["visual_text"] = visual_vector
+
         else:
 
             with worker.operation("reranker_predict"):
-                scores = predict_rerank_scores(model, payload["question"], rerank_texts(payload))
+                texts = rerank_texts(payload)
+                batch_size = payload.get("rerank_batch_size", get_rerank_batch_size())
+                scores = predict_rerank_scores(model, payload["question"], texts, batch_size=batch_size)
+                measurements.update(rerank_batch_size=batch_size, rerank_pairs=len(texts))
                 result = {"scores": scores}
 
+    gc.collect()
     measurements["inference_api_seconds"] = (
         perf_counter() - inference_started
     )
@@ -221,13 +266,12 @@ def guarded(payload, **kwargs):
         return run(payload, **kwargs)
 
     except Exception as error:
-
-        worker.CACHE.clear()
-        worker.STAMP = None
-
+        result = worker.safe_error(error)
+        if not worker.recoverable_cpu_allocation(result['diagnostic']):
+            worker.CACHE.clear()
+            worker.STAMP = None
         gc.collect()
-
-        return worker.safe_error(error)
+        return result
 
 
 def main(*, asset_probe=False):
@@ -282,7 +326,7 @@ def main(*, asset_probe=False):
         return result
 
     worker.guarded = measured
-    worker.serve(sys.stdin, sys.stdout, measure_protocol=True)
+    worker.serve(sys.stdin, sys.stdout, measure_protocol=True, keep_cpu_allocation_failure=True)
 
 
 if __name__ == "__main__":

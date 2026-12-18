@@ -25,7 +25,10 @@ def ask(document,question,visual,photo,pages,images,context,progress):
 @st.cache_resource(show_spinner='Préchargement des modèles locaux…')
 def _startup(verify_corpus=False):
     from assistant_service import prewarm_local
-    return prewarm_local(verify_corpus=True) if verify_corpus else prewarm_local()
+    if verify_corpus:
+        full_cpu = os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1'
+        return prewarm_local(verify_corpus=True,full_cpu=full_cpu)
+    return prewarm_local()
 
 
 def panel(document):
@@ -42,9 +45,32 @@ def panel(document):
     if reactive or os.environ.get('MAINTIDOC_PREWARM') == '1':
         try:
             elapsed = _startup(True) if reactive else _startup()
-        except Exception:
+        except Exception as error:
+            # I10-S5 sanitized startup diagnostics
+            import traceback as _startup_tb
+            import json as _startup_json
+            import sys as _startup_sys
+            
+            print(
+                "MAINTIDOC_STARTUP_FAILURE " +
+                _startup_json.dumps({
+                    "exception": type(error).__name__,
+                    "code": getattr(error, "code", "STARTUP_FAILED"),
+                    "frames": [
+                        {
+                            "file": frame.filename.replace(chr(92), "/").split("/")[-1],
+                            "line": frame.lineno,
+                            "function": frame.name,
+                        }
+                        for frame in _startup_tb.extract_tb(error.__traceback__)
+                    ],
+                }, ensure_ascii=True),
+                file=_startup_sys.stderr,
+                flush=True,
+            )
             if reactive:
-                st.warning('Assistant non prêt. Vérifie les services locaux et prépare au moins un manuel autorisé.')
+                code = error.code if isinstance(error, IngestionError) else 'STARTUP_FAILED'
+                st.warning('Assistant non prêt · '+code)
                 if st.button('Réessayer le préchargement', key='assistant_prewarm_retry'):
                     st.rerun()
             else:
@@ -96,7 +122,7 @@ def panel(document):
                 if reactive:
                     with st.chat_message('user'):
                         st.text(question)
-                settings=automatic_settings(question,photo_sha)
+                settings=automatic_settings(question,photo_sha,generic_documentary=generic_preview and maintenance is None)
                 if generic_preview:
                     from assistant_service import capture_worker_diagnostic
                     from maintidoc.observability import capture_request_diagnostics
@@ -192,9 +218,19 @@ def panel(document):
     else:
         for claim in answer['claims']:
             st.write(claim['statement']+' ['+claim['source_id']+']')
+        if 'calculation' in answer:
+            from maintidoc.assistant.calculations import presentation
+            from maintidoc.assistant.grounding import normalized
+            calculation = presentation(answer,normalize=normalized)
+            st.write(calculation['statement']+' ['+', '.join(calculation['source_ids'])+']')
     if listing.get('reason') and listing.get('options'):
         st.info('Documents possibles : '+' ; '.join(listing['options']))
+    if (answer['decision']=='answer' and ((result.get('execution') or {}).get('review') or {})
+            .get('critique',{}).get('answer_coverage')=='partial'):
+        st.info('Les sources permettent de répondre à une partie de la question.')
     if answer['clarification']:st.info(answer['clarification'])
+    if ((result.get('execution') or {}).get('retrieval') or {}).get('candidate_generic_route') == 'degraded':
+        st.warning('Reclassement indisponible. La recherche hybride a été utilisée.')
     if answer['observations']:
         st.markdown('**Observations sur la photo**')
         for value in answer['observations']:st.write(value)
@@ -288,7 +324,9 @@ def panel(document):
         claims=[c for c in answer['claims'] if c['source_id']==item['evidence_id']]
         with st.expander(f'Source {item["evidence_id"]} · page {item["page"]}'):
             if claims:
-                for claim in claims:st.text(claim['quote'])
+                for claim in claims:
+                    if item['kind']=='visual':st.caption('Preuve visuelle documentaire · '+item['element_id'])
+                    else:st.text(claim['quote'])
             elif item['text']:st.text(item['text'])
             raw=source[item['source_sha256']] if 'corpus_sources' in result else source
             # Expanded UI containers execute their contents even while closed.
