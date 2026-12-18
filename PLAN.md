@@ -1,12 +1,16 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
-Le [suivi de livraison](scripts/phase6/DELIVERY_REVIEW.md#suivi-de-livraison-du-16-décembre) porte les tâches restantes, les preuves et les validations. Priorité active **P6-S4**.
+## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
+
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Séquence après clôture P6-S4 (CHG-0329) et livraison Phase 6 (CHG-0330) : ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine (`P5-S5 -> S6 -> S7 -> extended Phase 5 delivery -> Phase 7 scoping`). Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+
+Le [suivi de livraison](scripts/phase6/DELIVERY_REVIEW.md#suivi-de-livraison-du-16-décembre) porte les tâches restantes, les preuves et les validations. Priorité active **P6-S4** (clôturé par CHG-0329; Phase 6 livrée par CHG-0330).
 
 ## P6-S4 — Stratégie de reprise du 14 décembre 2026
 
 Le [dossier de reprise courant](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery) suit les travaux de qualification autorisés le 15 décembre 2026.
 
-L'instruction du propriétaire impose l'ordre ci-dessous. Repartir des preuves existantes et du point de retour vérifié. Changer une variable à la fois quand possible après identification du premier stade en échec. Conserver une correction seulement après un passage réel sans régression. Après deux essais infructueux sur la même hypothèse, réexaminer les preuves. Les [plans A–C](scripts/phase6/MAINTiDOC-P6-S4-Recovery-Plan.md) et [R01–R07](scripts/phase6/S4_MASTER_RECOVERY.md) décrivent les essais antérieurs. P6-S4 reste **In Progress**.
+L'instruction du propriétaire impose l'ordre ci-dessous. Repartir des preuves existantes et du point de retour vérifié. Changer une variable à la fois quand possible après identification du premier stade en échec. Conserver une correction seulement après un passage réel sans régression. Après deux essais infructueux sur la même hypothèse, réexaminer les preuves. Les [plans A–C](scripts/phase6/MAINTiDOC-P6-S4-Recovery-Plan.md) et [R01–R07](scripts/phase6/S4_MASTER_RECOVERY.md) décrivent les essais antérieurs. P6-S4 reste **In Progress** (historique antérieur à CHG-0329).
 
 | Priorité | Statut | Preuve ou condition |
 |---|---|---|
@@ -189,7 +193,7 @@ Les dossiers `docs/` ci-dessous sont privés, disponibles seulement dans le work
 | **2** | Améliorer la recherche | `02_retrieval/` | VALIDÉE / LIVRÉE CHG-0110 dans le périmètre testé ; S1–S4 validés ; réserves conservées ; plafond60s retiré localement |
 | **3** | Ajouter l’orchestration agentique | `03_agentic_orchestration/` | VALIDÉE / LIVRÉE CHG-0166 ; S1–S4 et compléments dans leurs portées documentées ; limites conservées |
 | **4** | Connecter MCP | `04_mcp/` | VALIDÉE / LIVRÉE CHG-0184, S1–S4 et compléments CHG-0181/0183 dans leurs portées publiées |
-| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 VALIDÉS CHG-0187/0192/0195/0198. Livraison Phase5 EN ATTENTE |
+| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 livrés CHG-0199 ; extension S5–S7 en Backlog, livraison étendue à accepter |
 | **6** | Évaluation et fine-tuning ciblé | `06_evaluation_finetuning/` | NON VALIDÉE ; preuves partielles possibles |
 | **7** | Déploiement et produit final | `07_deployment_product/` | NON VALIDÉE ; preuves partielles possibles |
 
@@ -289,6 +293,16 @@ Critères locaux proposés pour la revue :
 - Tests d’injection et de séparation des groupes exécutés.
 - Secrets et données personnelles protégés ; journaux minimaux.
 - Aucun pilotage physique ni intervention autonome.
+
+#### Extension Phase 5 — sprints supplémentaires (Backlog)
+
+| Sprint | Périmètre | Issue |
+|---|---|---|
+| P5-S5 | Vie privée, RGPD/loi 09-08/CNDP, droits, rétention, incidents, données média | [#28](https://github.com/itsghali/MAINTiDOC/issues/28) |
+| P5-S6 | STRIDE, OWASP Web/LLM/Agentic, scans et durcissement applicatif/infrastructure | [#29](https://github.com/itsghali/MAINTiDOC/issues/29) |
+| P5-S7 | Régression, preuves, risques résiduels, livraison étendue et garde Phase 7 | [#30](https://github.com/itsghali/MAINTiDOC/issues/30) |
+
+Séquence proposée pour préserver le sprint actif : clôture P6-S4 → ouverture autorisée P5-S5 → S6 → S7 → livraison étendue Phase 5 et requalification P6 ciblée → cadrage Phase 7. Aucun changement des modèles/datasets ou preuve historique.
 
 ### Phase 6 — Évaluation et fine-tuning ciblé
 
