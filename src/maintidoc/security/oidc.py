@@ -34,6 +34,7 @@ class OIDCSettings:
     encryption_key: str = field(repr=False)
     session_seconds: int = 3600
     secure_cookie: bool = True
+    subject_hmac_keys: str | None = None
 
     def __post_init__(self):
         parsed=urlsplit(self.origin)
@@ -43,14 +44,16 @@ class OIDCSettings:
                 or (self.secure_cookie and parsed.scheme!='https')
                 or not self.client_id or not self.client_secret or not 60<=self.session_seconds<=3600):
             raise ValueError('Invalid trusted OIDC configuration')
-        Fernet(self.encryption_key.encode())
+        from .storage import parse_fernet_keys
+        parse_fernet_keys(self.encryption_key)
 
     @classmethod
     def from_environment(cls):
         return cls(os.environ['MAINTIDOC_OIDC_CLIENT_ID'],os.environ['MAINTIDOC_OIDC_CLIENT_SECRET'],
                    os.environ['MAINTIDOC_WEB_ORIGIN'],Path(os.environ['MAINTIDOC_WEB_SESSION_DB']),
                    os.environ['MAINTIDOC_WEB_ENCRYPTION_KEY'],
-                   secure_cookie=os.environ.get('MAINTIDOC_WEB_LOOPBACK_HTTP')!='1')
+                   secure_cookie=os.environ.get('MAINTIDOC_WEB_LOOPBACK_HTTP')!='1',
+                   subject_hmac_keys=os.getenv('MAINTIDOC_SUBJECT_HMAC_KEYS') or None)
 
 
 class Keycloak:
@@ -110,7 +113,8 @@ class WebSessions:
     def __init__(self,settings,config,*,provider=None):
         self.settings=settings;self.config=config;self.auth=Authenticator(settings)
         self.provider=provider or Keycloak(settings,config)
-        self.cipher=Fernet(config.encryption_key.encode())
+        from .storage import make_cipher
+        self.cipher,_=make_cipher(config.encryption_key)
         config.database.parent.mkdir(parents=True,exist_ok=True)
         self.refresh_locks=config.database.parent/'refresh-locks';self.refresh_locks.mkdir(exist_ok=True)
         with self.db(write=True) as conn:
@@ -214,7 +218,9 @@ class WebSessions:
                         if not isinstance(value,dict):raise SecurityError('AUTHORITY_UNAVAILABLE',503)
                         who=self.auth.verify(value.get('access_token'))
                         if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:raise SecurityError('AUTHENTICATION_REQUIRED',401)
-                        record.update(access_token=value['access_token'],refresh_token=value.get('refresh_token',record['refresh_token']))
+                        next_refresh=value.get('refresh_token')
+                        if not isinstance(next_refresh,str) or not next_refresh:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+                        record.update(access_token=value['access_token'],refresh_token=next_refresh)
                         with self.db(write=True) as conn:
                             changed=conn.execute('UPDATE web_sessions SET payload=? WHERE id=? AND payload=? AND expires>?',
                                 (self.pack(record),fingerprint(cookie),row['payload'],int(time.time()))).rowcount

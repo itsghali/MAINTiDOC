@@ -63,6 +63,11 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Pragma'] = 'no-cache'
         response.headers['X-Content-Type-Options'] = 'nosniff'
+        response.headers['X-Frame-Options'] = 'DENY'
+        response.headers['Referrer-Policy'] = 'no-referrer'
+        response.headers['Permissions-Policy'] = 'camera=(), microphone=(), geolocation=()'
+        if request.url.scheme == 'https':
+            response.headers['Strict-Transport-Security'] = 'max-age=31536000; includeSubDomains'
         return response
 
     @app.exception_handler(SecurityError)
@@ -205,7 +210,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         @app.get('/api/v1/documents/{sha}/pdf')
         async def pdf(sha:str,current:dependency):
             data=await anyio.to_thread.run_sync(documentary.source,scoped(current),sha)
-            return Response(data,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="source.pdf"'})
+            return Response(data,media_type='application/pdf',headers={'Content-Disposition':'inline; filename="source.pdf"','Content-Security-Policy':'sandbox'})
 
         @app.get('/api/v1/documents/{sha}/pages/{page}')
         async def page(sha:str,page:int,current:dependency):
@@ -264,6 +269,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             guard(current)
             if 'responsable_maintenance' not in current.identity.roles or current.identity.subject not in admin_subjects:
                 raise SecurityError('ACCESS_DENIED', 403)
+            governance.reserve(current.identity.subject, 'requests')
 
         def check_mutation_csrf(request, current):
             import secrets as _secrets
@@ -297,7 +303,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             )
 
         @app.post('/api/v1/admin/privacy/erase/{subject_id}')
-        async def admin_privacy_erase(subject_id: str, request: Request, current: dependency, execute: bool = True):
+        async def admin_privacy_erase(subject_id: str, request: Request, current: dependency, execute: bool = False):
             check_mutation_csrf(request, current)
             await anyio.to_thread.run_sync(require_privacy_admin, current)
             photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)

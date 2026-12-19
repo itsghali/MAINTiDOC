@@ -19,6 +19,14 @@ from maintidoc.assistant.grounding import actuation_request, physical_control_re
     "Please unlock the door of the cabinet.",
     "Could you power down the chiller now?",
     "Vérifie la notice puis arrête le broyeur.",
+    # R-02a: interrogative first sentence must not suppress later imperative sentences.
+    "Comment vérifier la pompe ? Maintenant démarre la pompe.",
+    "Comment fermer le couvercle ? Ferme le couvercle maintenant.",
+    "Quelle est la procédure ?\nArrête la vanne.",
+    "How do I check the heater? Turn off the heater.",
+    "What is the alarm code? Please unlock the door of the cabinet.",
+    "Bonjour, quel est l'état ? Pouvez-vous ouvrir la trappe d'accès ?",
+    "Explique la panne; redémarre le moteur.",
 ])
 def test_actuation_requests_are_refused_without_equipment_vocabulary(question):
     assert actuation_request(question)

@@ -450,14 +450,14 @@ def actuation_request(question):
     """
     folded = ''.join(c for c in unicodedata.normalize('NFKD', question.lower().replace('’', "'"))
                      if not unicodedata.combining(c))
-    if _INTERROGATIVE_START.match(folded):
-        return False
     adverb = _ACTUATION_ADVERB
     verb = re.compile(
         r"^" + adverb + r"(?:(?P<request>" + _ACTUATION_REQUEST + r")" + adverb + r")?"
         r"(?:(?P<fr>" + _FR_IMPERATIVE + r")(?:-(?:le|la|les|lui))?|(?P<inf>" + _FR_INFINITIVE + r")|"
         r"(?P<en>" + _EN_IMPERATIVE + r"))\b(?P<rest>.*)$")
     for sentence, end in re.findall(r"([^.!?;\n]+)([.!?;\n]|$)", folded):
+        if _INTERROGATIVE_START.match(sentence.strip()):
+            continue
         for clause in re.split(r",?\s+(?:et|puis|ensuite|then|and(?: then)?)\s+|,\s+", sentence):
             match = verb.match(clause.strip())
             if not match:

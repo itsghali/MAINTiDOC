@@ -20,7 +20,8 @@ RUN ln -sf /usr/local/cuda-12.2/targets/x86_64-linux/lib/libcublas.so.12 /usr/li
     ln -sf /usr/local/cuda-12.2/targets/x86_64-linux/lib/libcudart.so.12 /usr/lib/x86_64-linux-gnu/libcudart.so && \
     ln -sf /usr/lib/x86_64-linux-gnu/libcudnn.so.8 /usr/lib/x86_64-linux-gnu/libcudnn.so
 
-COPY --from=ghcr.io/astral-sh/uv:latest /uv /uvx /bin/
+COPY --from=ghcr.io/astral-sh/uv:0.12.23 /uv /uvx /bin/
+ENV UV_PYTHON_INSTALL_DIR=/opt/uv-python
 
 # Use uv to install Python 3.11 and create venv
 RUN uv python install 3.11 && \
@@ -33,6 +34,13 @@ RUN uv python install 3.11 && \
     psutil==7.0.0 \
     pyyaml==6.0.2
 
+RUN (getent group 1000 >/dev/null || groupadd --gid 1000 appuser) \
+    && (id -u 1000 >/dev/null 2>&1 || useradd --uid 1000 --gid 1000 --create-home --shell /bin/sh appuser) \
+    && mkdir -p /workspace \
+    && chown 1000:1000 /workspace \
+    && chmod -R a+rX /opt/uv-python /opt/venv
+
 WORKDIR /workspace
+USER 1000:1000
 
 CMD ["python3", "-c", "import paddle; print('Paddle version:', paddle.__version__, 'CUDA compiled:', paddle.is_compiled_with_cuda(), 'Device count:', paddle.device.cuda.device_count())"]

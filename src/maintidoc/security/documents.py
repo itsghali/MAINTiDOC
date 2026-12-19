@@ -18,6 +18,7 @@ from maintidoc.ingestion.model import IngestionError,Principal
 from maintidoc.observability import observed, span, ACTIVE
 from maintidoc.assistant.service_bindings import bindings_for
 from .identity import SecurityError
+from .storage import make_cipher,parse_hmac_keys,hmac_digest
 
 
 def encode_photo(image):
@@ -29,9 +30,11 @@ def encode_photo(image):
 
 class Photos:
     """Owner-bound, encrypted, metadata-stripped temporary photographs."""
-    def __init__(self,root,key,*,retention=3600):
+    def __init__(self,root,key,*,hmac_keys=None,retention=3600):
         self.path=Path(root)/'photos.sqlite3';self.path.parent.mkdir(parents=True,exist_ok=True)
-        self.key=key.encode();self.cipher=Fernet(self.key);self.retention=retention
+        self.cipher,self.encryption_keys=make_cipher(key)
+        self.hmac_key,self.verify_hmac_keys=parse_hmac_keys(key,hmac_keys)
+        self.key=self.hmac_key;self.retention=retention
         with self.db() as conn:
             conn.execute('CREATE TABLE IF NOT EXISTS photos(id TEXT PRIMARY KEY,owner TEXT NOT NULL,sha TEXT NOT NULL,payload BLOB NOT NULL,expires INTEGER NOT NULL)')
 
@@ -44,16 +47,20 @@ class Photos:
                 with conn:yield conn
             finally:conn.close()
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
-    def owner(self,subject):return hmac.new(self.key,('photo-owner:'+subject).encode(),hashlib.sha256).hexdigest()
+    def owner(self,subject):return hmac_digest(self.hmac_key,'photo-owner:',subject)
+    def owner_candidates(self,subject):return tuple(dict.fromkeys(hmac_digest(k,'photo-owner:',subject) for k in self.verify_hmac_keys))
 
     def put(self,owner,raw):
+        import warnings
         if not isinstance(raw,bytes) or not 1<=len(raw)<=8_000_000:raise IngestionError('RESOURCE_LIMIT')
         try:
-            with Image.open(io.BytesIO(raw)) as source:
-                if source.width*source.height>20_000_000 or getattr(source,'n_frames',1)!=1:
-                    raise IngestionError('RESOURCE_LIMIT')
-                clean=encode_photo(ImageOps.exif_transpose(source).convert('RGB'))
-        except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError):
+            with warnings.catch_warnings():
+                warnings.simplefilter('error',Image.DecompressionBombWarning)
+                with Image.open(io.BytesIO(raw),formats=('JPEG','PNG','WEBP')) as source:
+                    if source.width*source.height>20_000_000 or getattr(source,'n_frames',1)!=1:
+                        raise IngestionError('RESOURCE_LIMIT')
+                    clean=encode_photo(ImageOps.exif_transpose(source).convert('RGB'))
+        except (UnidentifiedImageError,OSError,ValueError,SyntaxError,Image.DecompressionBombError,Image.DecompressionBombWarning):
             raise IngestionError('INVALID_IMAGE') from None
         pid=secrets.token_hex(16);sha=hashlib.sha256(clean).hexdigest()
         with self.db() as conn:
@@ -62,12 +69,16 @@ class Photos:
         return dict(id=pid,sha256=sha)
 
     def entries(self,owner):
+        candidates=self.owner_candidates(owner)
+        placeholders=','.join('?' for _ in candidates)
         with self.db() as conn:
-            return [dict(id=r[0],sha256=r[1]) for r in conn.execute('SELECT id,sha FROM photos WHERE owner=? AND expires>?',(self.owner(owner),int(time.time())))]
+            return [dict(id=r[0],sha256=r[1]) for r in conn.execute(f'SELECT id,sha FROM photos WHERE owner IN ({placeholders}) AND expires>?',(*candidates,int(time.time())))]
 
     def read(self,owner,sha):
+        candidates=self.owner_candidates(owner)
+        placeholders=','.join('?' for _ in candidates)
         with self.db() as conn:
-            row=conn.execute('SELECT payload FROM photos WHERE owner=? AND sha=? AND expires>?',(self.owner(owner),sha,int(time.time()))).fetchone()
+            row=conn.execute(f'SELECT payload FROM photos WHERE owner IN ({placeholders}) AND sha=? AND expires>?',(*candidates,sha,int(time.time()))).fetchone()
         if row is None:raise IngestionError('ACCESS_DENIED')
         return self.cipher.decrypt(row[0])
 

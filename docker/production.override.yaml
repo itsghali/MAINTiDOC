@@ -1,0 +1,26 @@
+# Opt-in production overlay for Keycloak and Qdrant (R-07).
+# NOT used by local loopback P5-S4 stacks.
+# Live TLS/production Keycloak and Qdrant auth are NOT TESTED locally.
+services:
+  qdrant:
+    environment:
+      QDRANT__CLUSTER__ENABLED: "false"
+      QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?required}
+      QDRANT__SERVICE__ENABLE_TLS: "true"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+  keycloak:
+    image: quay.io/keycloak/keycloak:26.8.2
+    command: ["start", "--hostname-strict=true", "--proxy-headers=xforwarded"]
+    environment:
+      KC_HOSTNAME: ${KC_HOSTNAME:?required}
+      KC_HTTPS_CERTIFICATE_FILE: ${KC_HTTPS_CERTIFICATE_FILE:?required}
+      KC_HTTPS_CERTIFICATE_KEY_FILE: ${KC_HTTPS_CERTIFICATE_KEY_FILE:?required}
+      KC_DB: postgres
+      KC_DB_URL: ${KC_DB_URL:?required}
+      KC_DB_USERNAME: ${KC_DB_USERNAME:?required}
+      KC_DB_PASSWORD: ${KC_DB_PASSWORD:?required}
+      KC_EVENT_ADMIN_ENABLED: "true"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]

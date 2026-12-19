@@ -46,24 +46,15 @@ def panel(document):
         try:
             elapsed = _startup(True) if reactive else _startup()
         except Exception as error:
-            # I10-S5 sanitized startup diagnostics
-            import traceback as _startup_tb
+            # I10-S5 sanitized startup diagnostics (R-10: omit traceback frames)
             import json as _startup_json
             import sys as _startup_sys
-            
+
             print(
                 "MAINTIDOC_STARTUP_FAILURE " +
                 _startup_json.dumps({
                     "exception": type(error).__name__,
                     "code": getattr(error, "code", "STARTUP_FAILED"),
-                    "frames": [
-                        {
-                            "file": frame.filename.replace(chr(92), "/").split("/")[-1],
-                            "line": frame.lineno,
-                            "function": frame.name,
-                        }
-                        for frame in _startup_tb.extract_tb(error.__traceback__)
-                    ],
                 }, ensure_ascii=True),
                 file=_startup_sys.stderr,
                 flush=True,
@@ -217,12 +208,12 @@ def panel(document):
         if listing['truncated']:st.warning('Liste limitée à 64 entrées. Précise une page pour poursuivre.')
     else:
         for claim in answer['claims']:
-            st.write(claim['statement']+' ['+claim['source_id']+']')
+            st.text(claim['statement']+' ['+claim['source_id']+']')
         if 'calculation' in answer:
             from maintidoc.assistant.calculations import presentation
             from maintidoc.assistant.grounding import normalized
             calculation = presentation(answer,normalize=normalized)
-            st.write(calculation['statement']+' ['+', '.join(calculation['source_ids'])+']')
+            st.text(calculation['statement']+' ['+', '.join(calculation['source_ids'])+']')
     if listing.get('reason') and listing.get('options'):
         st.info('Documents possibles : '+' ; '.join(listing['options']))
     if (answer['decision']=='answer' and ((result.get('execution') or {}).get('review') or {})
@@ -233,10 +224,10 @@ def panel(document):
         st.warning('Reclassement indisponible. La recherche hybride a été utilisée.')
     if answer['observations']:
         st.markdown('**Observations sur la photo**')
-        for value in answer['observations']:st.write(value)
+        for value in answer['observations']:st.text(value)
     if answer['hypotheses']:
         st.markdown('**Hypothèses non confirmées**')
-        for value in answer['hypotheses']:st.write(value)
+        for value in answer['hypotheses']:st.text(value)
     if generic_preview and submitted_at is not None and backend_seconds is not None:
         # Server-side through the final source/session guard and answer UI
         # enqueue, not browser paint time or a media/voice latency measurement.

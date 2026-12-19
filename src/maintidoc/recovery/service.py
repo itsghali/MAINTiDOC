@@ -112,7 +112,9 @@ class Recovery:
                     snap=self.index.vectors.client.create_snapshot(name,wait=True)
                     relative='snapshots/'+kind+'.snapshot';path=directory/relative
                     url=self.index.vectors.url.rstrip('/')+'/collections/'+quote(name,safe='')+'/snapshots/'+quote(snap.name,safe='')
-                    with httpx.stream('GET',url,timeout=120,trust_env=False) as response:
+                    from maintidoc.security import outbound
+                    outbound.url(url)
+                    with httpx.stream('GET',url,timeout=120,trust_env=False,follow_redirects=False) as response:
                         response.raise_for_status()
                         with path.open('xb') as f:
                             for block in response.iter_bytes():f.write(block)

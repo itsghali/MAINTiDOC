@@ -233,6 +233,11 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
     started=time.monotonic()
     try:
         doc=pymupdf.open(path)
+        if getattr(doc,'is_repaired',False):
+            doc.close()
+            raise IngestionError('INVALID_PDF')
+    except IngestionError:
+        raise
     except Exception:
         raise IngestionError('INVALID_PDF') from None
     parse_seconds = time.monotonic() - started
@@ -547,6 +552,11 @@ def main():
 
                 try:
                     pdf = pymupdf.open(payload["path"])
+                    if getattr(pdf, 'is_repaired', False):
+                        pdf.close()
+                        raise IngestionError("INVALID_PDF")
+                except IngestionError:
+                    raise
                 except Exception:
                     raise IngestionError("INVALID_PDF") from None
 

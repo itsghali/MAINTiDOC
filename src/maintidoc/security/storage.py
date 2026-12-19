@@ -1,19 +1,51 @@
-"""Fernet functional state and checkpoint metadata; no plaintext fallback."""
+"""MultiFernet functional state, HMAC key separation, and checkpoint metadata; no plaintext fallback."""
 import base64,hashlib,hmac,json,time
-from cryptography.fernet import Fernet,InvalidToken
+from cryptography.fernet import Fernet,InvalidToken,MultiFernet
 from langgraph.checkpoint.sqlite import SqliteSaver
 from langgraph.checkpoint.base import get_checkpoint_metadata
 from langgraph.checkpoint.serde.jsonplus import JsonPlusSerializer
 from maintidoc.ingestion.model import IngestionError,canonical
 
 
+def parse_fernet_keys(raw):
+    text=raw.decode() if isinstance(raw,(bytes,bytearray)) else str(raw)
+    keys=[part.strip().encode() for part in text.split(',') if part.strip()]
+    if not keys:raise ValueError('At least one Fernet key is required')
+    for k in keys:Fernet(k)
+    return tuple(dict.fromkeys(keys))
+
+
+def make_cipher(raw):
+    keys=parse_fernet_keys(raw)
+    return MultiFernet([Fernet(k) for k in keys]),keys
+
+
+def parse_hmac_keys(encryption_raw,hmac_raw=None):
+    enc_keys=parse_fernet_keys(encryption_raw)
+    explicit=()
+    if hmac_raw:
+        text=hmac_raw.decode() if isinstance(hmac_raw,(bytes,bytearray)) else str(hmac_raw)
+        explicit=tuple(dict.fromkeys(part.strip().encode() for part in text.split(',') if part.strip()))
+    # Active key is first explicit HMAC key (or first encryption key when legacy shared mode is used).
+    # All previous explicit and encryption keys remain permanently in the verification list.
+    ordered=tuple(dict.fromkeys((*explicit,*enc_keys)))
+    return ordered[0],ordered
+
+
+def hmac_digest(key,domain,subject):
+    return hmac.new(key,(domain+subject).encode(),hashlib.sha256).hexdigest()
+
+
 class StorageCodec:
-    def __init__(self,key,*,retention=3600,max_bytes=2_000_000,max_store_bytes=268_435_456,charger=None):
-        self.key=key.encode() if isinstance(key,str) else key
-        self.cipher=Fernet(self.key);self.retention=retention;self.max_bytes=max_bytes
+    def __init__(self,key,*,hmac_keys=None,retention=3600,max_bytes=2_000_000,max_store_bytes=268_435_456,charger=None):
+        self.cipher,self.encryption_keys=make_cipher(key)
+        self.key=self.encryption_keys[0]
+        self.hmac_key,self.verify_hmac_keys=parse_hmac_keys(key,hmac_keys)
+        self.retention=retention;self.max_bytes=max_bytes
         self.max_store_bytes=max_store_bytes;self.charger=charger
         self.base=JsonPlusSerializer(pickle_fallback=False,allowed_json_modules=(),allowed_msgpack_modules=())
-    def subject(self,subject):return hmac.new(self.key,('session-owner:'+subject).encode(),hashlib.sha256).hexdigest()
+    def subject(self,subject):return hmac_digest(self.hmac_key,'session-owner:',subject)
+    def subject_candidates(self,subject):return tuple(dict.fromkeys(hmac_digest(k,'session-owner:',subject) for k in self.verify_hmac_keys))
     def seal(self,raw):
         if len(raw)>self.max_bytes:raise IngestionError('RESOURCE_LIMIT')
         return self.cipher.encrypt(raw)
