@@ -44,9 +44,14 @@ class Access:
     csrf: str = field(default='',repr=False)
 
 
-def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None):
+def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None):
+    import os
     auth = Authenticator(settings)
     reader = reader or MCPReads(settings.maintenance_database)
+    admin_subjects = frozenset(
+        privacy_admins if privacy_admins is not None
+        else [s.strip() for s in os.getenv('MAINTIDOC_PRIVACY_ADMIN_SUBJECTS', '').split(',') if s.strip()]
+    )
     app = FastAPI(docs_url=None, redoc_url=None, openapi_url=None)
 
     @app.middleware('http')
@@ -106,6 +111,8 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         else:
             if sessions is not None:sessions.provider.active(current.token)
             auth.revalidate(current.token,current.identity)
+        if governance is not None:
+            governance.assert_not_erased(current.identity.subject)
 
     @app.get('/api/v1/me')
     async def me(current: dependency):
@@ -251,6 +258,60 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
     if governance:
         from .http import GovernedHTTP
+        from .privacy import erase_subject_data, export_subject_data, purge_runtime
+
+        def require_privacy_admin(current):
+            guard(current)
+            if 'responsable_maintenance' not in current.identity.roles or current.identity.subject not in admin_subjects:
+                raise SecurityError('ACCESS_DENIED', 403)
+
+        def check_mutation_csrf(request, current):
+            import secrets as _secrets
+            if sessions is not None and current.cookie and (
+                request.headers.get('Origin') != sessions.config.origin
+                or not _secrets.compare_digest(request.headers.get('X-CSRF-Token', ''), current.csrf)
+            ):
+                raise SecurityError('ACCESS_DENIED', 403)
+
+        @app.post('/api/v1/admin/privacy/purge')
+        async def admin_privacy_purge(request: Request, current: dependency, execute: bool = False):
+            check_mutation_csrf(request, current)
+            await anyio.to_thread.run_sync(require_privacy_admin, current)
+            photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            return await anyio.to_thread.run_sync(
+                lambda: purge_runtime(governance=governance, photos=photos_store, sessions=sessions, dry_run=not execute)
+            )
+
+        @app.get('/api/v1/admin/privacy/export/{subject_id}')
+        async def admin_privacy_export(subject_id: str, current: dependency):
+            await anyio.to_thread.run_sync(require_privacy_admin, current)
+            photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            return await anyio.to_thread.run_sync(
+                lambda: export_subject_data(
+                    subject_id,
+                    governance=governance,
+                    photos=photos_store,
+                    sessions=sessions,
+                    authority_file=settings.authority_file,
+                )
+            )
+
+        @app.post('/api/v1/admin/privacy/erase/{subject_id}')
+        async def admin_privacy_erase(subject_id: str, request: Request, current: dependency, execute: bool = True):
+            check_mutation_csrf(request, current)
+            await anyio.to_thread.run_sync(require_privacy_admin, current)
+            photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            return await anyio.to_thread.run_sync(
+                lambda: erase_subject_data(
+                    subject_id,
+                    governance=governance,
+                    photos=photos_store,
+                    sessions=sessions,
+                    authority_file=settings.authority_file,
+                    dry_run=not execute,
+                )
+            )
+
         app.add_middleware(GovernedHTTP,governance=governance)
     return app
 

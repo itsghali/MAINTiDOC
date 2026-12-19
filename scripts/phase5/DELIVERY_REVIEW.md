@@ -28,3 +28,19 @@ Les comptages sont historiques sur leurs révisions ; la régression S4 sélecti
 608tests PASS (47nouveaux),19contrôles web réels PASS consolidés, deux démonstrations MCP sensibles séparées. Nouveau nominal307.844s/4modèles/0MCP/3sources, admission1226ms ; aucune qualification p95. Les607/605tests antérieurs et nominal376/400s portent sur leurs révisions, jamais substitués au verdict final. Source applicative finale inchangée pendant régression04 et nouveau parcours ; échecs d'expiration, de liste de sessions, de fixture/encodage et de paramètres de contrôleur conservés.
 
 La création HTTP reste fermée ; la démonstration de création MCP est FICTIVE/TEST_ONLY, pas une validation de ticket réel ni une approbation distante du produit final. Annulation coopérative, garde réseau applicative sans isolation OS générale et16fichiers techniques résiduels après coupure restent des limites de portée. Révisions/dépendances/poids/PDF/index et preuves approuvées recontrôlés ; [preuve finale](../../data/phase5/s4/review.json).**Décision attendue du propriétaire.** Approuver la livraison Phase 5 dans le périmètre testé et avec ses limites publiées.
+
+---
+
+## Extension sécurité — P5-S5 Confidentialité et conformité (`VALIDÉ` — `CHG-0336`, issue `#28`)
+
+**Ouverture :** Accord propriétaire `« J'ouvre P5-S5 »` (`CHG-0334`, `data/phase5/s5/opening-approval.json`). Périmètre : [SECURITY_EXTENSION.md](SECURITY_EXTENSION.md#p5-s5--confidentialité-et-conformité-28).
+
+| Volet | Réalisation | Preuve / Référence |
+|---|---|---|
+| Gouvernance & juridique (*not a lawyer's opinion*) | Inventaire + flux Mermaid, matrice Loi 09-08 / CNDP / RGPD art. 3 (sources consultées le `2026-12-19`), registre de traitements, notice FR, politique de rétention, procédures DSAR & incident + exercice sur table `S5-TT-01`, contrat confidentialité médias/Telegram Phase 7 | [PRIVACY_COMPLIANCE.md](PRIVACY_COMPLIANCE.md) |
+| Purge de rétention (`dry_run=True` par défaut) | `purge_runtime` sur sessions documentaires/checkpoints, sessions web, jobs/quotas/audit, photos, traces JSONL ; `PRAGMA secure_delete=ON` + checkpoint WAL ; préservation explicite des preuves `data/phase*/` et archives Streamlit | [privacy.py](../../src/maintidoc/security/privacy.py), `test_security_s5_privacy.py` |
+| Outil DSAR admin & refus post-effacement | `export_subject_data` / `erase_subject_data` (CLI + routes `/api/v1/admin/privacy/*` réservées à `responsable_maintenance` + allowlist `MAINTIDOC_PRIVACY_ADMIN_SUBJECTS`), tombe `erased_subjects` refusant tout accès ultérieur (`403 ACCESS_DENIED`) | [privacy.py](../../src/maintidoc/security/privacy.py), [api.py](../../src/maintidoc/security/api.py), [governance.py](../../src/maintidoc/security/governance.py) |
+| Pseudonymisation logs/traces | `pseudonymize_subject` & `Span.subject(...)` (HMAC-SHA256 via `MAINTIDOC_OBSERVABILITY_HMAC_KEY`), mode `off` vérifié sans écriture brute | [observability.py](../../src/maintidoc/observability.py) |
+| Démonstration & régressions | `verify_s5.py` `PASS` ; `test_security_s5_privacy.py` **`5 PASS`** ; régression locale complète **`1 353 PASS, 1 skip, 0 échec`** ; suite de référence **`692 PASS, 0 skip, 0 échec`** | [S5_README.md](S5_README.md), `data/phase5/s5/review.json` (`56dbabb0...`), `local-regression.xml` (`6695da3e...`), `reference-regression.xml` (`d90bb02b...`) |
+
+**Clôture humaine P5-S5 (`CHG-0336`) :** Accord propriétaire exact `« J'accepte P5-S5 »` lié aux empreintes dans `data/phase5/s5/closure-approval.json`. `P5-S6`, `P5-S7` et Phase 7 restent fermés.

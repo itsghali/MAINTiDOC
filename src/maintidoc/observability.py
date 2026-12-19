@@ -394,6 +394,16 @@ def use_observer(value):
         OVERRIDE.reset(token)
 
 
+def pseudonymize_subject(subject, hmac_key):
+    """Return a deterministic HMAC-SHA256 pseudonym for a subject identifier."""
+    if not isinstance(subject, str) or not subject:
+        raise ValueError('OBSERVABILITY_INVALID_SUBJECT')
+    key = hmac_key.encode() if isinstance(hmac_key, str) else hmac_key
+    if not key:
+        raise ValueError('OBSERVABILITY_HMAC_KEY_REQUIRED')
+    return hmac.new(key, ('subject:' + subject).encode('utf-8'), hashlib.sha256).hexdigest()
+
+
 @dataclass
 class Span:
     owner: Observer
@@ -419,10 +429,14 @@ class Span:
     def session(self, identifier):
         self.reference('session_ref', identifier)
 
+    def subject(self, identifier):
+        self.reference('subject_ref', identifier)
+
     def reference(self, kind, identifier):
-        if kind in {'session_ref', 'generation_ref', 'index_ref'} and isinstance(identifier, str):
+        if kind in {'session_ref', 'generation_ref', 'index_ref', 'subject_ref'} and isinstance(identifier, str):
+            payload = ('subject:' + identifier) if kind == 'subject_ref' else identifier
             self.metadata[kind] = hmac.new(self.owner._hmac_key,
-                identifier.encode(), hashlib.sha256).hexdigest()
+                payload.encode(), hashlib.sha256).hexdigest()
 
     def count(self, **values):
         # Counts only. Arbitrary string values, names, errors and IDs are never accepted.

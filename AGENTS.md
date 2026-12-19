@@ -10,7 +10,7 @@
 
 ## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
 
-**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Séquence après clôture P6-S4 et livraison Phase 6 : ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine (`P5-S5 -> S6 -> S7 -> extended Phase 5 delivery -> Phase 7 scoping`). Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. **P5-S5 (`#28`) VALIDÉ (`CHG-0336`, `data/phase5/s5/closure-approval.json`)** ; P5-S6 (`#29`) et P5-S7 (`#30`) restent en `Backlog` (**NON OUVERTS**). Séquence : `P5-S5 (validé) -> P5-S6 -> P5-S7 -> extended Phase 5 delivery -> Phase 7 scoping`. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
 
 ## Discussion et accord avant l’implémentation de la Phase 7 — CHG-0203 — 2026-11-21
 
