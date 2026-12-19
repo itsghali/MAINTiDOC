@@ -5020,6 +5020,24 @@ Reprise des lots multimodal, photo-control et residency dans `retry-02` sur le g
 - **Housekeeping :** `scripts/BRANCHES.md` actualisé (branches locales/distantes courantes) ; en-tête et lignes obsolètes `Awaiting Validation` de `scripts/phase6/DELIVERY_REVIEW.md` corrigés (`P6-S4` clôturé `CHG-0329`, Phase 6 livrée `CHG-0330`). `_to_delete/` et la PR brouillon `#27` laissés intacts.
 - **Suite :** vérification CI `hosted-portable` sur PR #37, fusion par merge commit dans `main`, clôture de l'issue `#29` (`Done` sur Project #5) et checkout `main`. **`P5-S7` et Phase 7 restent NON OUVERTS.**
 
+## CHG-0340 — Ouverture P5-S7, gel de révision, régression sécurité, incident simulé, revue CNDP et contrat Phase 7 — 2026-12-19
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « J'ouvre P5-S7 » (`data/phase5/s7/opening-approval.json`, branche `feat/p5-s7-qualification` depuis `main` `b0c77c0`). Décision environnement Step 0 : « no paddle in it » (`paddlepaddle-gpu==2.6.2` déclaré hors runtime P6/MAINTiDOC ; `.venv` maintenu en `pillow==13.0.0`, `streamlit==1.66.1`, `protobuf==7.37.1`).
+- **Gel de révision (`data/phase5/s7/candidate-revision.json`) :** `204` fichiers figés à `b0c77c0f978c4fdf9ae78e8525ff5a360efb929e` (`SHA-256: 977e660ee6a3445577bdfff36c7fb52daa1fa8a91cbed0d58d7c7bd45b62ed4e`).
+- **Régression sécurité / confidentialité / attaques / actuation / MCP / résilience :** **437 passed, 0 skipped, 0 failed** (`104,87 s`, `data/phase5/s7/security-regression.xml`, `SHA-256: 71e25362debdf88872d434e7764e4ad041e73d5291f2ae27962c33728f43f8c9`).
+- **Exercice d'incident simulé (`S7-INC-01`) :** **`PASS`** (`data/phase5/s7/incident-simulation.json`, `SHA-256: 25efae626adb861c9d579386e469f675946495703e97856bb3dc9a2110011b61`).
+- **Intégration réelle HTTP → MCP (`verify_s1.py`) :** **`18/18 PASS`** (`data/phase5/s7/http-mcp/real-20261219T133427408834Z/summary.json`, `SHA-256: 1e93126b30a96999b9edcc4ccdAB3971bb0a90be53a88e271ef78c7e3758f927`).
+- **Vérification `is_repaired` (CPU) :** `95` PDFs sous `data/` inspectés — `0` faux positif (seul `data/phase1/s1/fixtures/corrupt.pdf` lève `FileDataError`).
+- **Documents livrés :** `scripts/phase5/S7_CNDP_CONTROLLER_REVIEW.md` (préparé, non déposé, sans certification juridique), `scripts/phase5/S7_P7_SECURITY_CONTRACT.md` (clients Web/Desktop/Mobile, médias caméra/micro/vidéo/voix/avatar, Telegram, migration MinIO `0:0 → 1000:1000` différée, rafraîchissement images Docker, tests sur appareils réels) et `scripts/phase5/S7_README.md`.
+
+## CHG-0341 — Mise en pause P5-S7 et changement de séquence par décision propriétaire — 2026-12-19
+
+**OWNER INSTRUCTION / MANDATORY.** Décision propriétaire du `2026-12-19` : **pause P5-S7** — ne pas exécuter la qualification GPU live complète maintenant.
+- **Changement de séquence :** la règle `P5-S7 -> extended Phase 5 delivery -> Phase 7 scoping` est modifiée. **Le cadrage de la Phase 7 peut démarrer dès maintenant** (Phase 7 **non ouverte** par cette entrée). **P5-S7 et la livraison étendue Phase 5 sont différés après la Phase 7.**
+- **Limite ouverte enregistrée :** la **requalification live des correctifs P5-S6** (`R-02a`, `R-02b`, `R-04`, `R-08` sur les 7 lots I13 + `I40` + Keycloak live + TLS/profil production) reste non clôturée.
+- **Exécutions partielles conservées avant pause (`data/phase5/s7/p6-qualification/`) :** `candidate` **47/50 `COMPLETE`** (`Recall@5=1,0`, `nDCG@5=0,850`, `MRR@10=0,800`, `p50=11,97 s`, `p95=18,35 s`) ; `Q36–Q38` `STORAGE_UNAVAILABLE` + `RuntimeError: can't start new thread` (`D:\models` resté joignable, digest `e15635ee…` inchangé) ; `holdout` `STARTUP_PRELOAD_FAILED` (`WinError 1455` `commit_limit`, `available_commit_bytes=10,68 Go`). Cause identifiée : processus externe non-MAINTiDOC (`OCR-Based Information Extraction.../cv_module/tools/evaluate.py`, PID `16356`/`29840`) consommant la mémoire commit de l'hôte (laissé intact).
+- **Git & GitHub :** commit et push sur `feat/p5-s7-qualification` en draft PR `"P5-S7 (paused)"` ; issue `#30` laissée ouverte (`Paused`). Smoke test live court exécuté sur `main` (`b0c77c0`) avec MinIO `0:0` (documentaire, photo, refus commande physique). **Phase 7 NON OUVERTE.**
+
 ## CHG-0342 — Décision de cadrage Phase 7 (CHG-0203) et ouverture P7-S1 — 2026-12-19
 
 **OWNER INSTRUCTION / MANDATORY.** Le propriétaire dispense la note de cadrage séparée (Prompt 7.0) et enregistre le périmètre Phase 7 avec ses mots exacts : « J'ouvre la Phase 7 avec ce périmètre » (data/phase7/scoping-approval.json). Note de numérotation : CHG-0340 et CHG-0341 sont enregistrés sur la branche en pause eat/p5-s7-qualification (P5-S7 différé après Phase 7).
