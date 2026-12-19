@@ -1,0 +1,7 @@
+# Explicit legacy root override for pre-existing MinIO Docker volumes (R-07).
+# Accepted residual risk on 2026-12-19: owner chose NOT to back up or chown existing
+# volumes (0:0). Non-root (1000:1000) applies ONLY to new volumes.
+# Deferred to Phase 7 before any network exposure.
+services:
+  minio:
+    user: "0:0"

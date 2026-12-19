@@ -259,6 +259,7 @@ L'Étape 1 a été validée par le propriétaire le `2026-12-19` (« Go for Step
 | **R-02c** | **ACCEPTÉ (risque résiduel)** | `2026-12-19` | Fuite inter-groupes réfutée empiriquement par `tests/test_security_s6_r02c.py` (`test_r02c_cross_group_corpus_sources_and_listing_fail_closed`, `2 passed`) ; seule l'absence d'appel `ContentGuard.inspect` sur `corpus_sources`/`listing` au sein d'un groupe déjà autorisé subsiste (`E=2, I=2, Score=4`). | **Phase 7** (avant toute ouverture multi-groupes / réseau) |
 | **`filelock==4.2.4`** (`30` CVEs, fix `4.3.0`) | **ACCEPTÉ (risque résiduel)** | `2026-12-19` | Chemins vulnérables inutilisés (`ReadWriteLock`, `SoftReadWriteLock`, `StrictSoftFileLock`, `SoftFileLock`, `AsyncReadWriteLock`, répertoires POSIX partagés). Le dépôt utilise uniquement `FileLock` (`WindowsFileLock` via `msvcrt.locking`) dans des répertoires privés de confiance. | **Phase 7** ou lors d'un déploiement Linux / POSIX ou d'un upgrade contrôlé `4.3.0+` |
 | **CVEs images Docker** (`minio`, `postgres`, `qdrant`, `keycloak`, `ocr-*`) | **ACCEPTÉ (risque résiduel)** | `2026-12-19` | Exposition strictement loopback (`127.0.0.1`) sous le profil P5-S4 actuel ; aucun port conteneur n'est exposé sur le réseau. | **Avant toute exposition réseau Phase 7** (rafraîchissement des images, migration hors MinIO communautaire archivé, rebuild OCR avec `pillow>=13` et `USER` non-root) |
+| **Volumes MinIO existants en `0:0` (`R-07`)** | **ACCEPTÉ (risque résiduel)** | `2026-12-19` | Le propriétaire a décidé de ne pas sauvegarder ni migrer (`chown`) les volumes Docker existants (`29` volumes `maintidoc*objects`, tous `0:0 755 /data`). Ils continuent de tourner en `user: "0:0"` via l'override explicite `docker/minio-legacy-root.override.yaml` ; le non-root `1000:1000` s'applique uniquement aux **nouveaux** volumes. | **Phase 7, avant toute exposition réseau** (sauvegarde + migration `chown -R 1000:1000` ou recréation sur nouveaux volumes) |
 
 ### 8.2 Audit des 42 CVEs `pillow==12.3.0` visant les décodeurs JPEG / PNG / WEBP
 
@@ -311,5 +312,16 @@ Références mesurées (`data/phase6/s4/delivery-p6s4-i13/**/benchmark.json`) :
 | **Keycloak** | `127.0.0.1:18507` | **Oui** (`PORTS`) | `prepare_s2.py:18,59` |
 | **OCR workers** | `stdin`/`stdout` + fichiers temporaires locaux | **Sans socket TCP** | `ingestion/worker.py`, `assistant/worker.py` (`helper_offline()` sous `offline-v1`) |
 
-- **Volumes Docker MinIO (`R-07`) :** journal dry-run archivé dans `data/phase5/s6/r07-minio-dryrun.log` (SHA-256 : `380cc00a217f5e89362fa3646411169a67fd4780f61c9b277c5eb328ba99316f`). **Aucun `chown` exécuté** tant que la sauvegarde n'est pas confirmée par le propriétaire. Après confirmation de sauvegarde, seuls les 2 volumes actifs (`maintidoc-ui-local_objects`, `maintidoc-p6s4-qualification_p6s4qual-objects`) seront migrés vers `1000:1000` ; **les 27 autres volumes historiques restent intacts et nécessitent l'ancien `user: "0:0"` dans Compose s'ils sont remontés**.
+- **Volumes Docker MinIO (`R-07`) :** journal dry-run archivé dans `data/phase5/s6/r07-minio-dryrun.log` (SHA-256 : `380cc00a217f5e89362fa3646411169a67fd4780f61c9b277c5eb328ba99316f`). **Aucun `chown` exécuté** (décision propriétaire du `2026-12-19` : pas de sauvegarde ni de migration sur les 29 volumes existants ; risque résiduel accepté jusqu'en Phase 7 avant toute exposition réseau). Le non-root `1000:1000` s'applique aux **nouveaux** volumes uniquement.
+  - **Démarrer `maintidoc-p6s4-qualification` avec l'override explicite `0:0` :**
+    ```powershell
+    # Cas 1 : redémarrer les conteneurs existants (conservent déjà Config.User="0:0")
+    docker start maintidoc-p6s4-qualification-postgres-1 maintidoc-p6s4-qualification-minio-1 maintidoc-p6s4-qualification-qdrant-1
+
+    # Cas 2 : (re)créer via Docker Compose sur un volume existant 0:0
+    docker compose -p maintidoc-p6s4-qualification `
+      -f docker/s4.yaml `
+      -f docker/minio-legacy-root.override.yaml `
+      up -d
+    ```
 
