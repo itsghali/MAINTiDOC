@@ -102,10 +102,11 @@ class SessionStore:
                     conn.execute('CREATE TABLE IF NOT EXISTS private_format(id INTEGER PRIMARY KEY CHECK(id=1),key_id TEXT NOT NULL)')
                     row=conn.execute('SELECT key_id FROM private_format WHERE id=1').fetchone()
                     expected=self.codec.subject('storage-format')
+                    candidates=self.codec.subject_candidates('storage-format') if hasattr(self.codec,'subject_candidates') else (expected,)
                     if row is None:
                         if conn.execute('SELECT count(*) FROM sessions').fetchone()[0]:raise IngestionError('CONSISTENCY_FAILED')
                         conn.execute('INSERT INTO private_format VALUES (1,?)',(expected,))
-                    elif row['key_id']!=expected:raise IngestionError('CONSISTENCY_FAILED')
+                    elif row['key_id'] not in candidates:raise IngestionError('CONSISTENCY_FAILED')
                     conn.execute('CREATE TABLE IF NOT EXISTS private_expiry(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)')
                     conn.execute('CREATE TABLE IF NOT EXISTS private_jobs(session_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0)')
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None

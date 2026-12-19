@@ -212,6 +212,16 @@ def purge_runtime(
     return report
 
 
+def _minimize_value(value, guard):
+    if isinstance(value, str):
+        return guard.minimize(value)
+    if isinstance(value, dict):
+        return {k: _minimize_value(v, guard) for k, v in value.items()}
+    if isinstance(value, list):
+        return [_minimize_value(v, guard) for v in value]
+    return value
+
+
 def export_subject_data(
     subject_id: str,
     *,
@@ -262,9 +272,7 @@ def export_subject_data(
     if governance is not None:
         actor = governance.actor(subject_id)
         with governance.db() as conn:
-            exported['governance']['erased_marker'] = bool(
-                conn.execute('SELECT 1 FROM erased_subjects WHERE actor=?', (actor,)).fetchone()
-            )
+            exported['governance']['erased_marker'] = governance._is_erased(conn, subject_id)
             exported['governance']['usage'] = [
                 {'kind': r[0], 'window': r[1], 'amount': r[2]}
                 for r in conn.execute('SELECT kind, window, amount FROM usage WHERE actor=?', (actor,)).fetchall()
@@ -296,6 +304,7 @@ def export_subject_data(
                 if r['payload']:
                     try:
                         decoded_payload = store.codec.decode(r['payload']) if store.codec else json.loads(r['payload'])
+                        decoded_payload = _minimize_value(decoded_payload, governance.guard)
                     except Exception:
                         decoded_payload = '<unreadable>'
                 events = [
@@ -453,17 +462,19 @@ def erase_subject_data(
                 ).rowcount
 
     if authority_file is not None and Path(authority_file).is_file():
+        from filelock import FileLock
         auth_path = Path(authority_file)
-        data, _ = read_json(auth_path)
-        grant = data.get('subjects', {}).get(subject_id)
-        if grant is not None and grant.get('active', True):
-            if not dry_run:
-                grant['active'] = False
-                data['revision'] = int(data.get('revision', 1)) + 1
-                tmp = auth_path.with_name(f'{auth_path.name}.{secrets.token_hex(6)}.tmp')
-                tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
-                os.replace(tmp, auth_path)
-            summary['authority_deactivated'] = True
+        with FileLock(str(auth_path) + '.lock', timeout=5):
+            data, _ = read_json(auth_path)
+            grant = data.get('subjects', {}).get(subject_id)
+            if grant is not None and grant.get('active', True):
+                if not dry_run:
+                    grant['active'] = False
+                    data['revision'] = int(data.get('revision', 1)) + 1
+                    tmp = auth_path.with_name(f'{auth_path.name}.{secrets.token_hex(6)}.tmp')
+                    tmp.write_text(json.dumps(data, indent=2, ensure_ascii=False) + '\n', encoding='utf-8')
+                    os.replace(tmp, auth_path)
+                summary['authority_deactivated'] = True
 
     log.info(
         'privacy_dsar_erase dry_run=%s web=%s sessions=%s photos=%s',

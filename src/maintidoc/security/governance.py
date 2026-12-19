@@ -11,7 +11,7 @@ from maintidoc.ingestion.model import IngestionError
 from maintidoc.assistant.sessions import SessionStore
 from .identity import SecurityError
 from .content import ContentGuard
-from .storage import StorageCodec
+from .storage import StorageCodec,parse_hmac_keys,hmac_digest
 from .artifacts import private_execution
 
 
@@ -32,9 +32,10 @@ class Policy(BaseModel):
 
 
 class Governance:
-    def __init__(self,root,key,policy=Policy()):
+    def __init__(self,root,key,policy=Policy(),*,hmac_keys=None):
         self.root=Path(root);self.root.mkdir(parents=True,exist_ok=True)
-        self.policy=policy;self.key=key.encode();self.guard=ContentGuard.from_environment()
+        self.policy=policy;self.hmac_key,self.verify_hmac_keys=parse_hmac_keys(key,hmac_keys);self.key=self.hmac_key;self.guard=ContentGuard.from_environment()
+        self.audit_evictions=0
         self.path=self.root/'governance.sqlite3';self.locks=self.root/'admission-locks';self.locks.mkdir(exist_ok=True)
         self.runtime=self.root/'runtime';self.runtime.mkdir(exist_ok=True)
         with self.db() as conn:
@@ -42,7 +43,7 @@ class Governance:
             conn.execute('CREATE TABLE IF NOT EXISTS reservations(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)')
             conn.execute('CREATE TABLE IF NOT EXISTS audit(id TEXT PRIMARY KEY,ts INTEGER NOT NULL,actor TEXT,operation TEXT NOT NULL,status INTEGER NOT NULL)')
             conn.execute('CREATE TABLE IF NOT EXISTS erased_subjects(actor TEXT PRIMARY KEY,erased_at INTEGER NOT NULL)')
-        self.codec=StorageCodec(key,retention=policy.retention_seconds,max_bytes=policy.max_payload_bytes,
+        self.codec=StorageCodec(key,hmac_keys=hmac_keys,retention=policy.retention_seconds,max_bytes=policy.max_payload_bytes,
             max_store_bytes=policy.max_store_bytes,charger=self.charge_model)
         self.store=SessionStore(self.root/'documentary-v3',codec=self.codec)
 
@@ -54,11 +55,15 @@ class Governance:
                 conn.execute('BEGIN IMMEDIATE');yield conn;conn.commit()
             finally:conn.close()
         except sqlite3.Error:raise SecurityError('GOVERNANCE_UNAVAILABLE',503) from None
-    def actor(self,subject):return hmac.new(self.key,('quota:'+subject).encode(),hashlib.sha256).hexdigest()
+    def actor(self,subject):return hmac_digest(self.hmac_key,'quota:',subject)
+    def actor_candidates(self,subject):return tuple(dict.fromkeys(hmac_digest(k,'quota:',subject) for k in self.verify_hmac_keys))
+    def _is_erased(self,conn,subject):
+        candidates=self.actor_candidates(subject)
+        placeholders=','.join('?' for _ in candidates)
+        return conn.execute(f'SELECT 1 FROM erased_subjects WHERE actor IN ({placeholders})',candidates).fetchone() is not None
     def assert_not_erased(self,subject):
-        actor=self.actor(subject)
         with self.db() as conn:
-            if conn.execute('SELECT 1 FROM erased_subjects WHERE actor=?',(actor,)).fetchone():
+            if self._is_erased(conn,subject):
                 raise SecurityError('ACCESS_DENIED',403)
     def reserve(self,subject,kind,count=1,*,reservation=None):
         if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
@@ -68,7 +73,7 @@ class Governance:
         if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
             raise SecurityError('INVALID_ARGUMENTS',422)
         now=int(time.time());window=now//self.policy.window_seconds;actor=self.actor(subject)
-        if conn.execute('SELECT 1 FROM erased_subjects WHERE actor=?',(actor,)).fetchone():
+        if self._is_erased(conn,subject):
             raise SecurityError('ACCESS_DENIED',403)
         if reservation and conn.execute('SELECT 1 FROM reservations WHERE id=?',(reservation,)).fetchone():return
         row=conn.execute('SELECT amount FROM usage WHERE actor=? AND kind=? AND window=?',(actor,kind,window)).fetchone()
@@ -94,9 +99,24 @@ class Governance:
     def audit(self,subject,operation,status):
         operations={'profile','documents','source','question','photo','sessions','maintenance','privacy','login','logout','static','unknown'}
         if operation not in operations or type(status) is not int or not 100<=status<=599:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
+        now=int(time.time())
         with self.db() as conn:
-            if conn.execute('SELECT count(*) FROM audit').fetchone()[0]>=10000:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
-            conn.execute('INSERT INTO audit VALUES (?,?,?,?,?)',(uuid.uuid4().hex,int(time.time()),self.actor(subject) if subject else None,operation,status))
+            count=conn.execute('SELECT count(*) FROM audit').fetchone()[0]
+            if count>=10000:
+                cur=conn.execute('DELETE FROM audit WHERE ts<=?',(now-self.policy.audit_seconds,))
+                evicted=cur.rowcount or 0
+                count-=evicted
+                if count>=10000:
+                    need=count-9999
+                    cur=conn.execute("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE operation IN ('unknown','static') ORDER BY ts ASC, rowid ASC LIMIT ?)",(need,))
+                    done=cur.rowcount or 0
+                    evicted+=done;count-=done
+                if count>=10000:
+                    need=count-9999
+                    cur=conn.execute('DELETE FROM audit WHERE id IN (SELECT id FROM audit ORDER BY ts ASC, rowid ASC LIMIT ?)',(need,))
+                    evicted+=cur.rowcount or 0
+                self.audit_evictions+=evicted
+            conn.execute('INSERT INTO audit VALUES (?,?,?,?,?)',(uuid.uuid4().hex,now,self.actor(subject) if subject else None,operation,status))
     def purge(self):
         now=int(time.time())
         with self.db() as conn:
