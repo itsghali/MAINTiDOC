@@ -5019,3 +5019,13 @@ Reprise des lots multimodal, photo-control et residency dans `retry-02` sur le g
 - **Décision enregistrée :** `data/phase5/s6/closure-approval.json` liée par SHA-256 aux XML finaux, aux rapports de scans (`scripts/phase5/S6_SCAN_REPORT.md` et `data/phase5/s6/scans/*.json`), à `THREAT_MODEL.md`, `S6_DELIVERY_REVIEW.md`, `opening-approval.json` et `CHANGELOG.md`.
 - **Housekeeping :** `scripts/BRANCHES.md` actualisé (branches locales/distantes courantes) ; en-tête et lignes obsolètes `Awaiting Validation` de `scripts/phase6/DELIVERY_REVIEW.md` corrigés (`P6-S4` clôturé `CHG-0329`, Phase 6 livrée `CHG-0330`). `_to_delete/` et la PR brouillon `#27` laissés intacts.
 - **Suite :** vérification CI `hosted-portable` sur PR #37, fusion par merge commit dans `main`, clôture de l'issue `#29` (`Done` sur Project #5) et checkout `main`. **`P5-S7` et Phase 7 restent NON OUVERTS.**
+
+## CHG-0342 — Décision de cadrage Phase 7 (CHG-0203) et ouverture P7-S1 — 2026-12-19
+
+**OWNER INSTRUCTION / MANDATORY.** Le propriétaire dispense la note de cadrage séparée (Prompt 7.0) et enregistre le périmètre Phase 7 avec ses mots exacts : « J'ouvre la Phase 7 avec ce périmètre » (data/phase7/scoping-approval.json). Note de numérotation : CHG-0340 et CHG-0341 sont enregistrés sur la branche en pause eat/p5-s7-qualification (P5-S7 différé après Phase 7).
+- **Branche créée :** eat/p7-s1-app depuis main (0c77c0).
+- **Plateformes maintenant :** Web + Windows Desktop (Tauri 2). Android, iOS, macOS : travaux futurs.
+- **Canaux maintenant :** texte + photo dans l'application partagée. Telegram, voix, avatar et appel vidéo temps réel (EXT-INT-010) différés aux sprints suivants (EXT-INT-010 reste enregistré, **non livré par P7-S1**).
+- **Décisions média/ASR/TTS/avatar :** non arrêtées, non requises pour P7-S1.
+- **Sécurité :** suivre scripts/phase5/S7_P7_SECURITY_CONTRACT.md (actuellement sur eat/p5-s7-qualification). P5-S7 est en pause (la requalification live des correctifs P5-S6 reste une limite ouverte).
+- **Étape 0 (outillage) & planification :** vérification d'outillage exécutée et plan P7-S1 soumis au propriétaire avant toute installation (zéro installation sur D:) et avant toute écriture de code.

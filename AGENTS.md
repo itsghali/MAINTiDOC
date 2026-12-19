@@ -1,5 +1,13 @@
 # AGENTS.md — Global AI & Contributor Governance
 
+## Décision de cadrage Phase 7 et ouverture P7-S1 — CHG-0342 — 2026-12-19
+
+**OWNER INSTRUCTION / MANDATORY (CHG-0203).** Le propriétaire dispense la note de cadrage séparée (Prompt 7.0) et arrête le périmètre Phase 7 avec l'accord exact : « J'ouvre la Phase 7 avec ce périmètre » (`data/phase7/scoping-approval.json`). **Phase 7 OUVERTE — sprint P7-S1 ouvert sur la branche `feat/p7-s1-app` depuis `main` (`b0c77c0`).**
+- **Plateformes P7-S1 :** Web + Desktop Windows (Tauri 2). Android, iOS et macOS : travaux futurs.
+- **Canaux P7-S1 :** Texte + photo dans l'application partagée. Telegram, voix, avatar et appel vidéo en direct (`EXT-INT-010`) : différés aux sprints suivants ; `EXT-INT-010` reste une exigence enregistrée (`CHG-0201`), **non livrée par P7-S1**.
+- **Choix non arrêtés / non requis pour P7-S1 :** hébergement média, ASR/TTS et avatar.
+- **Sécurité :** suivre `scripts/phase5/S7_P7_SECURITY_CONTRACT.md` (actuellement sur la branche en pause `feat/p5-s7-qualification`). **P5-S7 est en pause (`CHG-0341`) ; la requalification live des correctifs P5-S6 reste une limite ouverte.**
+
 ## Livraison humaine Phase 6 — CHG-0330 — 2026-12-18
 
 **OWNER INSTRUCTION / MANDATORY.** Accord exact : « Livrer Phase 6 ». **Phase 6 VALIDÉE / LIVRÉE** dans le périmètre documenté et testé, P6-S1..S4 clôturés, reranker original retenu, limites publiées conservées. Décision liée aux accords de sprint et preuves : `data/phase6/phase6-delivery-approval.json`. **Phase 7 admissible pour discussion de cadrage uniquement ; implémentation non démarrée** (CHG-0203). Code applicatif modifié : NON ; tests/modèles relancés : NON ; staging/commit/push : NON.
