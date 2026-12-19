@@ -160,22 +160,31 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
             raise IngestionError('RESOURCE_LIMIT')
         review = ports.review(request, state['answer'], state['evidence'])
         candidate = state['answer']
-        if isinstance(review, ReviewedSubset):
-            if (not generic_documentary or not documentary_only or request.has_photo
+        subset_used = isinstance(review, ReviewedSubset)
+        if subset_used:
+            if (not documentary_only or request.has_photo
                     or candidate['decision'] != 'answer' or 'calculation' in candidate
                     or candidate['observations'] or candidate['hypotheses']
                     or not 0 < len(review.indices) < len(candidate['claims'])
                     or tuple(sorted(set(review.indices))) != review.indices
                     or any(type(i) is not int or not 0 <= i < len(candidate['claims']) for i in review.indices)
-                    or review.critique.get('answer_coverage') not in {'partial', 'ambiguous'}):
+                    or review.critique.get('answer_coverage') not in {'partial', 'ambiguous'}
+                    or (not generic_documentary and review.critique.get('answer_coverage') != 'partial')):
                 raise IngestionError('INVALID_RESPONSE')
             candidate = dict(candidate, claims=[candidate['claims'][i] for i in review.indices])
             review = review.critique
         answer = apply_review(candidate, review, request.has_photo)
-        validate_answer(answer, state['evidence'], request.has_photo,allow_visual=allow_visual and documentary_only,
+        evidence = state['evidence']
+        if subset_used and answer['claims'] and not review.get('contradiction'):
+            cited_ids = {c['source_id'] for c in answer['claims']}
+            evidence = [e for e in state['evidence'] if e['evidence_id'] in cited_ids]
+        validate_answer(answer, evidence, request.has_photo,allow_visual=allow_visual and documentary_only,
                         generic_documentary=generic_documentary and documentary_only)
-        return dict(answer=answer, model_calls=state['model_calls'] + 1,
-                    status='ready' if answer['decision'] == 'answer' else answer['decision'])
+        result = dict(answer=answer, model_calls=state['model_calls'] + 1,
+                      status='ready' if answer['decision'] == 'answer' else answer['decision'])
+        if subset_used and evidence is not state['evidence']:
+            result['evidence'] = evidence
+        return result
 
     def draft(state):
         request = checked(state)

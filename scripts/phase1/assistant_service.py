@@ -1073,10 +1073,20 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
         from maintidoc.assistant.budget import ACTIVE as ACTIVE_BUDGET
         budget=ACTIVE_BUDGET.get()
         supported=critique['supported'] if error.code=='UNSUPPORTED_CITATION' else []
-        if not (compact_review and value['decision'] in {'answer', 'clarify'} and not derived
-                and not value['observations'] and not value['hypotheses']
-                and budget is not None and budget.model < 6 and any(supported) and not all(supported)
-                and critique['answer_coverage'] in {'complete','partial','ambiguous'}):
+        eligible_common=(
+            not derived and not value['observations'] and not value['hypotheses']
+            and budget is not None and budget.model < 6 and any(supported) and not all(supported)
+        )
+        default_recovery=(
+            not compact_review and not has_photo and review_policy=='evidence_check_v1'
+            and value['decision']=='answer' and eligible_common
+            and critique.get('contradiction') is False and critique.get('outside_documentary_role') is False
+        )
+        compact_recovery=(
+            compact_review and value['decision'] in {'answer', 'clarify'} and eligible_common
+            and critique['answer_coverage'] in {'complete','partial','ambiguous'}
+        )
+        if not (compact_recovery or default_recovery):
             raise
         retained=[i for i, accepted in enumerate(supported) if accepted]
         subset=dict(value,claims=[value['claims'][i] for i in retained])
@@ -1084,19 +1094,65 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
         # reviewer must verify the reduced answer independently.
         payload=dict(packet,candidate=subset)
         retry_message=dict(message,content=json.dumps(payload,ensure_ascii=False,separators=(',',':')))
-        retry=timed_chat('ollama.verify',dict(body,messages=[body['messages'][0],retry_message],
-                                             format=wire_schema(subset)))
-        second={**fixed,**parse_message(retry)}
-        if second.get('answer_coverage') not in {'complete','partial','ambiguous'}:
-            raise IngestionError('UNSUPPORTED_CITATION') from None
-        if second.get('answer_coverage')!='ambiguous':
-            second['answer_coverage']='partial'
-        checked=apply_review(subset,second)
-        if checked['decision']!='answer' and not (second.get('answer_coverage')=='ambiguous' and checked['decision']=='clarify'):
-            raise IngestionError('UNSUPPORTED_CITATION') from None
-        cited_visual=require_visual_attachments(checked,evidence,visual_hashes)
-        review_meta.update(retained_claim_indices=retained,subset_review_ollama=ollama_metrics(retry))
-        critique=second
+        if default_recovery:
+            retry_system=(
+                system
+                + '\nVérification indépendante du sous-ensemble conservé : chaque assertion restante doit '
+                  'être fidèlement soutenue par SA source_id ET répondre directement à la question posée '
+                  '(une citation exacte hors sujet reçoit supported=false). '
+                  'Évalue contradiction sur TOUTES les sources fournies. '
+                  'Renseigne answer_coverage indépendamment : complete si la question est entièrement '
+                  'couverte, partial si une partie utile reste couverte, unrelated si rien de pertinent '
+                  'ne répond à la question, ambiguous si plusieurs possibilités incompatibles restent sans précision.'
+            )
+            retry_schema=review_schema(subset,has_photo,check_coverage=True,include_clarification_detail=False)
+            retry=timed_chat('ollama.verify',dict(body,messages=[dict(role='system',content=retry_system),retry_message],
+                                                 format=retry_schema))
+            second=parse_message(retry)
+            if second.get('answer_coverage') not in {'complete','partial','unrelated','ambiguous'}:
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            try:
+                from maintidoc.assistant.grounding import Review
+                Review.model_validate(second)
+            except Exception:
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            if (len(second['supported'])!=len(subset['claims'])
+                    or len(second['observations_supported'])!=len(subset['observations'])
+                    or len(second['hypotheses_safe'])!=len(subset['hypotheses'])
+                    or second['photo_status']!='not_provided'):
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            if second['outside_documentary_role']:
+                critique=dict(critique,outside_documentary_role=True)
+                checked=safe_response(OUT_OF_ROLE,False)
+                review_meta['subset_review_ollama']=ollama_metrics(retry)
+            elif second['contradiction']:
+                critique=dict(critique,contradiction=True)
+                checked=safe_response(CONFLICT,False)
+                review_meta['subset_review_ollama']=ollama_metrics(retry)
+            elif not all(second['supported']) or second['answer_coverage'] in {'unrelated','ambiguous'}:
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            else:
+                second['answer_coverage']='partial'
+                checked=apply_review(subset,second,has_photo)
+                if checked['decision']!='answer':
+                    raise IngestionError('UNSUPPORTED_CITATION') from None
+                cited_visual=require_visual_attachments(checked,evidence,visual_hashes)
+                review_meta.update(retained_claim_indices=retained,subset_review_ollama=ollama_metrics(retry))
+                critique=second
+        else:
+            retry=timed_chat('ollama.verify',dict(body,messages=[body['messages'][0],retry_message],
+                                                 format=wire_schema(subset)))
+            second={**fixed,**parse_message(retry)}
+            if second.get('answer_coverage') not in {'complete','partial','ambiguous'}:
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            if second.get('answer_coverage')!='ambiguous':
+                second['answer_coverage']='partial'
+            checked=apply_review(subset,second)
+            if checked['decision']!='answer' and not (second.get('answer_coverage')=='ambiguous' and checked['decision']=='clarify'):
+                raise IngestionError('UNSUPPORTED_CITATION') from None
+            cited_visual=require_visual_attachments(checked,evidence,visual_hashes)
+            review_meta.update(retained_claim_indices=retained,subset_review_ollama=ollama_metrics(retry))
+            critique=second
     validate_answer(checked,evidence,has_photo,allow_visual=bool(visual_hashes),generic_documentary=allow_calculation)
     if checked['claims'] and cited_visual:
         review_meta['verified_visual_sha256']=cited_visual
@@ -1525,7 +1581,7 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
     review['validation_runtime']=dict(pydantic=version('pydantic'),PyYAML=version('PyYAML'))
     review['review_ollama'] = review.pop('ollama')
     return checked,dict(**review,**prompt_meta,residency=gpu_residency(),generation_seconds=generation_seconds,
-                        model_chat_calls=chat_calls+1+int('retained_claim_indices' in review))
+                        model_chat_calls=chat_calls+1+int('subset_review_ollama' in review))
 
 
 def authorize_result(document,result,index=None):

@@ -1,5 +1,13 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
+## Cadrage Phase 7 (CHG-0203 / CHG-0342) et ouverture P7-S1 — 2026-12-19
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « J'ouvre la Phase 7 avec ce périmètre » (`data/phase7/scoping-approval.json`), dispensant le dossier de cadrage séparé (Prompt 7.0). **Phase 7 OUVERTE ; P7-S1 actif sur `feat/p7-s1-app` (depuis `main` `b0c77c0`).**
+- **Plateformes maintenant :** Web + Desktop Windows (Tauri 2). Android, iOS, macOS : travaux futurs.
+- **Canaux maintenant :** Texte + photo dans l'application partagée. Telegram, voix, avatar et appel vidéo temps réel (`EXT-INT-010`) : différés aux sprints ultérieurs (`EXT-INT-010` reste une exigence obligatoire enregistrée, **non livrée par P7-S1**).
+- **Choix média/ASR/TTS/avatar :** non décidés, non requis pour P7-S1.
+- **Sécurité :** contrat `scripts/phase5/S7_P7_SECURITY_CONTRACT.md` (sur la branche en pause `feat/p5-s7-qualification`). **P5-S7 en pause (`CHG-0341`) :** la requalification live des correctifs P5-S6 reste une **limite ouverte enregistrée**.
+
 ## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
 
 **OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 : **P5-S5 (`#28`) VALIDÉ (`CHG-0336`)** ([guide S5](scripts/phase5/S5_README.md), [dossier confidentialité](scripts/phase5/PRIVACY_COMPLIANCE.md), `data/phase5/s5/closure-approval.json`) ; **P5-S6 (`#29`) VALIDÉ (`CHG-0339`)** ([revue S6](scripts/phase5/S6_DELIVERY_REVIEW.md), [modèle de menaces](scripts/phase5/THREAT_MODEL.md), `data/phase5/s6/closure-approval.json`) ; **P5-S7 (`#30`) reste en `Backlog` (NON OUVERT)**. Séquence : `P5-S5 (validé) -> P5-S6 (validé) -> P5-S7 -> extended Phase 5 delivery -> Phase 7 scoping`. Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).

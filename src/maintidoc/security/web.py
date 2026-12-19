@@ -34,9 +34,13 @@ def from_environment():
     governance=Governance(config.database.parent/'governance-v3',config.encryption_key,policy,hmac_keys=config.subject_hmac_keys)
     photos=Photos(governance.root,config.encryption_key,hmac_keys=config.subject_hmac_keys,retention=policy.retention_seconds)
     from .jobs import Jobs
+    from maintidoc.assistant.conversations import ConversationStore
+    from .conversations import ConversationFacade
     documentary=Documentary(base,governance.root,photos,governance)
     jobs=Jobs(governance,documentary)
-    def purge():governance.purge();photos.purge_expired();sessions.purge_expired()
+    conv_store=ConversationStore(governance.root/'conversations-v1',codec=governance.codec,retention=policy.retention_seconds)
+    conversations=ConversationFacade(conv_store,documentary,jobs=jobs,governance=governance)
+    def purge():governance.purge();photos.purge_expired();sessions.purge_expired();conv_store.purge_expired()
     @asynccontextmanager
     async def lifespan(app):
         await anyio.to_thread.run_sync(purge)
@@ -54,6 +58,6 @@ def from_environment():
             finally:
                 await anyio.to_thread.run_sync(jobs.close)
                 group.cancel_scope.cancel()
-    app=create_app(settings,sessions=sessions,documentary=documentary,governance=governance,jobs=jobs)
+    app=create_app(settings,sessions=sessions,documentary=documentary,governance=governance,jobs=jobs,conversations=conversations)
     app.router.lifespan_context=lifespan
     return app

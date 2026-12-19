@@ -97,7 +97,7 @@ class Governance:
                     with private_execution():yield target
         except Timeout:raise SecurityError('USER_REQUEST_ACTIVE',429) from None
     def audit(self,subject,operation,status):
-        operations={'profile','documents','source','question','photo','sessions','maintenance','privacy','login','logout','static','unknown'}
+        operations={'profile','documents','source','question','photo','sessions','maintenance','privacy','login','logout','static','conversations','unknown'}
         if operation not in operations or type(status) is not int or not 100<=status<=599:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
         now=int(time.time())
         with self.db() as conn:
