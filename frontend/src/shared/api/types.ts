@@ -41,7 +41,7 @@ export interface VerifiedAnswer {
   session_id: string;
   answer: AnswerPayload;
   evidence: VerifiedEvidence[];
-  budget: Record<string, number>;
+  budget: Record<string, unknown>;
   calculation?: CalculationPresentation | null;
   partial_answer?: boolean | null;
   retrieval_degraded?: boolean | null;

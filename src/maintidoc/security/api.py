@@ -149,17 +149,58 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
     if sessions is not None:
         from pathlib import Path
+        import re
         from .oidc import COOKIE,STATE_COOKIE
+
+        WEB_CSP = (
+            "default-src 'self'; script-src 'self'; style-src 'self'; "
+            "img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; "
+            "base-uri 'none'; form-action 'self'"
+        )
+        ASSET_TYPES = {
+            '.js': 'text/javascript; charset=utf-8',
+            '.css': 'text/css; charset=utf-8',
+            '.svg': 'image/svg+xml',
+            '.png': 'image/png',
+            '.webp': 'image/webp',
+            '.woff2': 'font/woff2',
+            '.json': 'application/json',
+        }
+        dist_override = os.getenv('MAINTIDOC_FRONTEND_DIST')
+        frontend_dist = (
+            Path(dist_override).resolve()
+            if dist_override
+            else (Path(__file__).resolve().parents[3] / 'frontend' / 'dist').resolve()
+        )
+        legacy_only = os.getenv('MAINTIDOC_LEGACY_WEB_UI') == '1'
 
         @app.get('/')
         async def home():
-            html=(Path(__file__).parent/'web.html').read_text(encoding='utf-8')
-            return HTMLResponse(html,headers={'Content-Security-Policy':"default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; base-uri 'none'; form-action 'self'"})
+            dist_index = frontend_dist / 'index.html'
+            if not legacy_only and dist_index.is_file():
+                html = dist_index.read_text(encoding='utf-8')
+            else:
+                html = (Path(__file__).parent / 'web.html').read_text(encoding='utf-8')
+            return HTMLResponse(html, headers={'Content-Security-Policy': WEB_CSP})
+
+        @app.get('/legacy')
+        async def legacy_home():
+            html = (Path(__file__).parent / 'web.html').read_text(encoding='utf-8')
+            return HTMLResponse(html, headers={'Content-Security-Policy': WEB_CSP})
 
         @app.get('/assets/{name}')
         async def asset(name:str):
-            if name not in {'web.js','web.css'}:return Response(status_code=404)
-            return Response((Path(__file__).parent/name).read_bytes(),media_type='text/javascript' if name.endswith('.js') else 'text/css')
+            if name in {'web.js', 'web.css'}:
+                media = 'text/javascript; charset=utf-8' if name.endswith('.js') else 'text/css; charset=utf-8'
+                return Response((Path(__file__).parent / name).read_bytes(), media_type=media)
+            if not re.fullmatch(r'[A-Za-z0-9._-]+', name) or '..' in name:
+                return Response(status_code=404)
+            assets_root = (frontend_dist / 'assets').resolve()
+            target = (assets_root / name).resolve()
+            media = ASSET_TYPES.get(target.suffix.lower())
+            if media is None or not target.is_relative_to(assets_root) or not target.is_file():
+                return Response(status_code=404)
+            return Response(target.read_bytes(), media_type=media)
 
         @app.get('/auth/login')
         async def login():

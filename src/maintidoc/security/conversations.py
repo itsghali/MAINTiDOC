@@ -5,6 +5,8 @@ re-authorizes completed answers from SessionStore via Documentary.load.
 """
 from __future__ import annotations
 
+import time
+
 from maintidoc.assistant.conversations import (
     Conversation,
     ConversationStore,
@@ -29,6 +31,9 @@ _JOB_TO_TURN_STATE: dict[str, TurnState] = {
     'FAILED': 'failed',
     'CANCELLED': 'cancelled',
 }
+
+# Pauses between Documentary.load attempts for a completed turn (~0.75 s worst case, 4 attempts).
+_COMPLETED_LOAD_RETRY_DELAYS: tuple[float, ...] = (0.1, 0.25, 0.4)
 
 
 class ConversationFacade:
@@ -73,60 +78,86 @@ class ConversationFacade:
         app.check()
         return items
 
+    def _persist_turn(self, app, conversation_id: str, turn_id: str, **fields) -> Turn:
+        """Write turn fields and return the turn as actually persisted.
+
+        The store refuses any change to a failed/cancelled turn (no-op), so a stale reader
+        must report the persisted terminal state rather than the state it tried to write.
+        """
+        updated = self.store.update_turn(app.SUBJECT, conversation_id, turn_id, **fields)
+        persisted = next((t for t in updated.turns if t.turn_id == turn_id), None)
+        if persisted is None:
+            raise IngestionError('ACCESS_DENIED')
+        return persisted
+
     def _reauthorize_turn(self, app, conversation_id: str, turn: Turn) -> Turn:
         if turn.state in {'queued', 'running', 'cancelling'} and turn.job_id and self.jobs is not None:
             try:
                 job_view = self.jobs.view(app, turn.job_id)
             except (SecurityError, IngestionError) as error:
                 code = getattr(error, 'code', 'ACCESS_DENIED')
-                return Turn(
-                    **{**turn.model_dump(), 'state': 'failed', 'error': code, 'verified_answer': None}
+                if code in {'RESOURCE_LIMIT', 'AUTHORITY_UNAVAILABLE', 'STORAGE_UNAVAILABLE'}:
+                    # Transient: keep the active state, do not persist anything.
+                    return turn
+                # Non-transient (e.g. ACCESS_DENIED): persist as terminal so the turn can never
+                # later resurface as 'complete' once access or the job state changes.
+                persisted = self._persist_turn(
+                    app, conversation_id, turn.turn_id, state='failed', error=code, verified_answer=None
                 )
+                return Turn(**{**persisted.model_dump(), 'verified_answer': None})
             mapped = _JOB_TO_TURN_STATE.get(job_view.get('status', ''), 'failed')
             if mapped == 'complete':
                 raw_result = job_view.get('result')
                 verified = VerifiedAnswer.model_validate(raw_result)
-                self.store.update_turn(
-                    app.SUBJECT,
+                persisted = self._persist_turn(
+                    app,
                     conversation_id,
                     turn.turn_id,
                     state='complete',
                     session_id=verified.session_id,
                     verified_answer=None,
                 )
-                return Turn(
-                    **{
-                        **turn.model_dump(),
-                        'state': 'complete',
-                        'session_id': verified.session_id,
-                        'verified_answer': verified,
-                    }
-                )
+                if persisted.state != 'complete':
+                    # A concurrent reader already persisted a terminal failure: never show the answer.
+                    return Turn(**{**persisted.model_dump(), 'verified_answer': None})
+                return Turn(**{**persisted.model_dump(), 'verified_answer': verified})
             if mapped in {'failed', 'cancelled'}:
                 err = job_view.get('error') or ('EXECUTION_CANCELLED' if mapped == 'cancelled' else 'EXECUTION_FAILED')
-                self.store.update_turn(
-                    app.SUBJECT,
-                    conversation_id,
-                    turn.turn_id,
-                    state=mapped,
-                    error=err,
-                    verified_answer=None,
+                persisted = self._persist_turn(
+                    app, conversation_id, turn.turn_id, state=mapped, error=err, verified_answer=None
                 )
-                return Turn(**{**turn.model_dump(), 'state': mapped, 'error': err, 'verified_answer': None})
+                return Turn(**{**persisted.model_dump(), 'verified_answer': None})
             if mapped != turn.state:
-                self.store.update_turn(app.SUBJECT, conversation_id, turn.turn_id, state=mapped)
-                return Turn(**{**turn.model_dump(), 'state': mapped})
+                persisted = self._persist_turn(app, conversation_id, turn.turn_id, state=mapped)
+                return Turn(**{**persisted.model_dump(), 'verified_answer': None})
             return turn
 
         if turn.state == 'complete' and turn.session_id:
             # Always re-authorize completed runs against current user rights and authority stamp.
             try:
-                loaded = self.documentary.load(app, turn.session_id)
+                loaded = self._load_completed(app, turn.session_id)
                 verified = VerifiedAnswer.model_validate(loaded)
                 return Turn(**{**turn.model_dump(), 'verified_answer': verified, 'error': None})
             except IngestionError as error:
                 return Turn(**{**turn.model_dump(), 'verified_answer': None, 'error': error.code})
         return turn
+
+    def _load_completed(self, app, session_id: str):
+        """Documentary.load with a short bounded retry on session-lock contention.
+
+        SessionStore.lock uses timeout=0, so two readers of the same completed session at the
+        same instant (UI poll + another read) make one of them fail with RESOURCE_LIMIT. Only
+        that transient code is retried; every attempt is a full re-authorization and any other
+        error (ACCESS_DENIED, CONSISTENCY_FAILED, ...) is raised immediately.
+        """
+        for delay in _COMPLETED_LOAD_RETRY_DELAYS:
+            try:
+                return self.documentary.load(app, session_id)
+            except IngestionError as error:
+                if error.code != 'RESOURCE_LIMIT':
+                    raise
+            time.sleep(delay)
+        return self.documentary.load(app, session_id)
 
     def get_conversation(self, app, conversation_id: str) -> Conversation:
         app.check()

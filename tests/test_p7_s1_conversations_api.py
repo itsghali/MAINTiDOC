@@ -122,6 +122,7 @@ def _build_env(tmp_path, identity, monkeypatch):
     gate.set()
     revoked_source = {'flag': False}
     ask_calls = []
+    load_calls = []
 
     class FakeDocumentary:
         def __init__(self):
@@ -161,6 +162,7 @@ def _build_env(tmp_path, identity, monkeypatch):
 
         def load(self, app, sid):
             app.check()
+            load_calls.append((app.SUBJECT, sid))
             if revoked_source['flag'] or 'a' not in app.identity.groups:
                 raise IngestionError('ACCESS_DENIED')
             return _sample_result(sid, allowed_sha)
@@ -198,6 +200,7 @@ def _build_env(tmp_path, identity, monkeypatch):
         gate=gate,
         revoked_source=revoked_source,
         ask_calls=ask_calls,
+        load_calls=load_calls,
         login_cookie=login_cookie,
         identity=identity,
     )
@@ -366,3 +369,342 @@ def test_conversations_privacy_purge_export_and_erasure(tmp_path, identity, monk
         assert erased['conversations_deleted'] == 1
         assert env.conv_store.list('alice') == []
         error(client.get(f'/api/v1/conversations/{cid}'), 403, 'ACCESS_DENIED')
+
+
+def test_frontend_dist_csp_and_legacy_fallback(tmp_path, identity, monkeypatch):
+    import re
+
+    expected_csp = (
+        "default-src 'self'; script-src 'self'; style-src 'self'; "
+        "img-src 'self' blob:; object-src 'none'; frame-ancestors 'none'; "
+        "base-uri 'none'; form-action 'self'"
+    )
+    env = _build_env(tmp_path, identity, monkeypatch)
+    with TestClient(env.app, base_url=env.config.origin) as client:
+        root_resp = client.get('/')
+        assert root_resp.status_code == 200
+        assert root_resp.headers.get('content-security-policy') == expected_csp
+        assert root_resp.headers.get('x-frame-options') == 'DENY'
+        assert root_resp.headers.get('x-content-type-options') == 'nosniff'
+        assert 'id="root"' in root_resp.text
+
+        # Every built JS/CSS asset referenced in index.html must be served cleanly.
+        assets = re.findall(r'/assets/([A-Za-z0-9._-]+)', root_resp.text)
+        assert assets
+        for name in assets:
+            asset_resp = client.get(f'/assets/{name}')
+            assert asset_resp.status_code == 200
+
+        # Legacy UI and assets stay accessible on /legacy and /assets/web.{js,css}.
+        legacy_resp = client.get('/legacy')
+        assert legacy_resp.status_code == 200
+        assert legacy_resp.headers.get('content-security-policy') == expected_csp
+        assert 'src="/assets/web.js"' in legacy_resp.text
+        assert client.get('/assets/web.js').status_code == 200
+        assert client.get('/assets/web.css').status_code == 200
+
+        # Path traversal and unknown assets return 404.
+        assert client.get('/assets/..%2F..%2Fetc%2Fpasswd').status_code == 404
+        assert client.get('/assets/missing.js').status_code == 404
+
+    # Feature flag MAINTIDOC_LEGACY_WEB_UI=1 switches / back to legacy web.html.
+    monkeypatch.setenv('MAINTIDOC_LEGACY_WEB_UI', '1')
+    env_legacy = _build_env(tmp_path / 'legacy-flag', identity, monkeypatch)
+    with TestClient(env_legacy.app, base_url=env_legacy.config.origin) as client:
+        resp = client.get('/')
+        assert resp.status_code == 200
+        assert resp.headers.get('content-security-policy') == expected_csp
+        assert 'src="/assets/web.js"' in resp.text
+
+
+@pytest.mark.parametrize('transient_code', ['RESOURCE_LIMIT', 'AUTHORITY_UNAVAILABLE', 'STORAGE_UNAVAILABLE'])
+def test_reauthorize_turn_transient_errors_preserve_active_state_and_complete_reauthorizes(
+    tmp_path, identity, monkeypatch, transient_code
+):
+    from maintidoc.security.identity import SecurityError
+
+    env = _build_env(tmp_path, identity, monkeypatch)
+    with TestClient(env.app, base_url=env.config.origin) as client:
+        csrf_alice = env.login_cookie(client, 'alice')
+        csrf_headers = {'Origin': env.config.origin, 'X-CSRF-Token': csrf_alice}
+        cid = client.post('/api/v1/conversations', headers=csrf_headers, json={'channel': 'web'}).json()[
+            'conversation_id'
+        ]
+
+        env.gate.clear()
+        r1 = client.post(
+            f'/api/v1/conversations/{cid}/turns',
+            headers=csrf_headers,
+            json={'request_id': 'req-transient-01', 'question': 'Plage Searchline ?', 'channel': 'web'},
+        )
+        assert r1.status_code == 202
+        initial_state = r1.json()['turn']['state']
+
+        original_view = env.jobs.view
+        mode = {'kind': 'transient'}
+
+        def scripted_view(app, jid):
+            if mode['kind'] == 'transient':
+                if transient_code == 'RESOURCE_LIMIT':
+                    raise IngestionError('RESOURCE_LIMIT')
+                raise SecurityError(transient_code, 503)
+            if mode['kind'] == 'denied':
+                raise SecurityError('ACCESS_DENIED', 403)
+            return original_view(app, jid)
+
+        monkeypatch.setattr(env.jobs, 'view', scripted_view)
+
+        # (a) Transient error from jobs.view keeps the active turn in its current state with verified_answer=None.
+        transient_convo = client.get(f'/api/v1/conversations/{cid}').json()
+        turn_a = transient_convo['turns'][0]
+        assert turn_a['state'] == initial_state
+        assert turn_a['verified_answer'] is None
+        assert turn_a['error'] is None
+
+        # (b) ACCESS_DENIED from jobs.view marks the active turn failed without a verified_answer.
+        mode['kind'] = 'denied'
+        denied_convo = client.get(f'/api/v1/conversations/{cid}').json()
+        turn_b = denied_convo['turns'][0]
+        assert turn_b['state'] == 'failed'
+        assert turn_b['error'] == 'ACCESS_DENIED'
+        assert turn_b['verified_answer'] is None
+
+        # (b') ACCESS_DENIED is persisted as terminal: once jobs.view recovers and the job finishes,
+        # the denied turn must stay failed and never resurface as complete.
+        mode['kind'] = 'normal'
+        env.gate.set()
+        denied_job_id = env.conv_store.get('alice', cid).turns[0].job_id
+        assert denied_job_id
+        job_status = None
+        for _ in range(100):
+            with env.gov.db() as conn:
+                job_status = conn.execute('SELECT status FROM jobs WHERE id=?', (denied_job_id,)).fetchone()[0]
+            if job_status not in {'QUEUED', 'RUNNING', 'CANCELLING'}:
+                break
+            time.sleep(0.05)
+        # The underlying job really reached its final state before we check the turn stays failed.
+        assert job_status == 'COMPLETE'
+        for _ in range(5):
+            body = client.get(f'/api/v1/conversations/{cid}').json()
+            assert body['turns'][0]['state'] == 'failed'
+            assert body['turns'][0]['error'] == 'ACCESS_DENIED'
+            assert body['turns'][0]['verified_answer'] is None
+            time.sleep(0.05)
+
+        # A fresh turn that never sees ACCESS_DENIED completes normally.
+        r2 = client.post(
+            f'/api/v1/conversations/{cid}/turns',
+            headers=csrf_headers,
+            json={'request_id': 'req-transient-02', 'question': 'Plage Searchline ?', 'channel': 'web'},
+        )
+        assert r2.status_code == 202
+        completed = None
+        for _ in range(40):
+            body = client.get(f'/api/v1/conversations/{cid}').json()
+            if body['turns'][1]['state'] == 'complete':
+                completed = body
+                break
+            time.sleep(0.05)
+        assert completed is not None
+        assert completed['turns'][1]['verified_answer'] is not None
+        assert completed['turns'][0]['state'] == 'failed'
+
+        # (c) Completed turn is re-authorized via Documentary.load on every subsequent read.
+        loads_before = len(env.load_calls)
+        reread1 = client.get(f'/api/v1/conversations/{cid}').json()
+        reread2 = client.get(f'/api/v1/conversations/{cid}').json()
+        assert reread1['turns'][1]['verified_answer'] is not None
+        assert reread2['turns'][1]['verified_answer'] is not None
+        assert len(env.load_calls) == loads_before + 2
+
+        env.revoked_source['flag'] = True
+        revoked = client.get(f'/api/v1/conversations/{cid}').json()
+        assert len(env.load_calls) == loads_before + 3
+        assert revoked['turns'][1]['verified_answer'] is None
+        assert revoked['turns'][1]['error'] == 'ACCESS_DENIED'
+
+
+@pytest.mark.parametrize('terminal_state', ['failed', 'cancelled'])
+def test_late_complete_write_after_terminal_state_is_refused(tmp_path, terminal_state):
+    """failed/cancelled are final: a stale reader's late 'complete' write is a no-op (CHG-0342)."""
+    key = Fernet.generate_key().decode()
+    gov = Governance(tmp_path / 'gov', key, Policy(), hmac_keys=Fernet.generate_key().decode())
+    store = ConversationStore(gov.root / 'conversations-v1', codec=gov.codec, retention=gov.policy.retention_seconds)
+    cid = store.create('alice').conversation_id
+    job_id = 'b' * 32
+    _, turn, _ = store.append_turn(
+        'alice',
+        cid,
+        request_id='req-late-write-01',
+        channel='web',
+        question='Plage Searchline ?',
+        transient_image_refs=[],
+        state='running',
+        job_id=job_id,
+    )
+    # A stale reader captured the turn while it was still running.
+    stale_turn = store.get('alice', cid).turns[0]
+    assert stale_turn.state == 'running'
+
+    terminal_error = 'ACCESS_DENIED' if terminal_state == 'failed' else 'EXECUTION_CANCELLED'
+    store.update_turn('alice', cid, turn.turn_id, state=terminal_state, error=terminal_error)
+    revision_after_terminal = store.get('alice', cid).revision
+
+    # (1) Store level: a late 'complete' write (any field) is a silent no-op.
+    late_sid = 'c' * 32
+    returned = store.update_turn('alice', cid, turn.turn_id, state='complete', session_id=late_sid, error='OTHER')
+    persisted = store.get('alice', cid)
+    for convo in (returned, persisted):
+        assert convo.revision == revision_after_terminal
+        assert convo.turns[0].state == terminal_state
+        assert convo.turns[0].error == terminal_error
+        assert convo.turns[0].session_id is None
+        assert late_sid not in convo.session_refs
+
+    # (2) Facade level: the stale reader sees the job COMPLETE but must report the persisted terminal
+    # turn, never the answer.
+    class CompleteJobs:
+        def view(self, app, jid):
+            assert jid == job_id
+            return {'job_id': jid, 'status': 'COMPLETE', 'result': _sample_result(late_sid, 'a' * 64)}
+
+    facade = ConversationFacade(store, documentary=None, jobs=CompleteJobs(), governance=None)
+    app = SimpleNamespace(SUBJECT='alice', check=lambda: None)
+    refreshed = facade._reauthorize_turn(app, cid, stale_turn)
+    assert refreshed.state == terminal_state
+    assert refreshed.error == terminal_error
+    assert refreshed.verified_answer is None
+    assert refreshed.session_id is None
+    assert store.get('alice', cid).turns[0].state == terminal_state
+
+
+def _completed_turn_store(tmp_path, session_id: str):
+    key = Fernet.generate_key().decode()
+    gov = Governance(tmp_path / 'gov', key, Policy(), hmac_keys=Fernet.generate_key().decode())
+    store = ConversationStore(gov.root / 'conversations-v1', codec=gov.codec, retention=gov.policy.retention_seconds)
+    cid = store.create('alice').conversation_id
+    _, turn, _ = store.append_turn(
+        'alice',
+        cid,
+        request_id='req-lock-contention-01',
+        channel='web',
+        question='Plage Searchline ?',
+        transient_image_refs=[],
+        state='running',
+        job_id='d' * 32,
+    )
+    store.update_turn('alice', cid, turn.turn_id, state='complete', session_id=session_id)
+    return store, cid
+
+
+class _ScriptedLoad:
+    """Documentary.load stand-in raising scripted IngestionError codes before succeeding."""
+
+    def __init__(self, session_id: str, failures: list[str]):
+        self.session_id = session_id
+        self.failures = list(failures)
+        self.calls = 0
+
+    def load(self, app, sid):
+        assert sid == self.session_id
+        self.calls += 1
+        if self.failures:
+            raise IngestionError(self.failures.pop(0))
+        return _sample_result(sid, 'a' * 64)
+
+
+def test_completed_turn_retries_session_lock_contention(tmp_path, monkeypatch):
+    """A concurrent reader holding the session lock (RESOURCE_LIMIT) must not freeze a verified answer."""
+    import maintidoc.security.conversations as conv_module
+
+    monkeypatch.setattr(conv_module, '_COMPLETED_LOAD_RETRY_DELAYS', (0.0, 0.0, 0.0))
+    sid = 'e' * 32
+    store, cid = _completed_turn_store(tmp_path, sid)
+    app = SimpleNamespace(SUBJECT='alice', check=lambda: None)
+
+    doc = _ScriptedLoad(sid, ['RESOURCE_LIMIT', 'RESOURCE_LIMIT'])
+    facade = ConversationFacade(store, doc, jobs=None, governance=None)
+    turn = facade.get_conversation(app, cid).turns[0]
+    assert turn.state == 'complete'
+    assert turn.error is None
+    assert turn.verified_answer is not None
+    assert doc.calls == 3
+
+    # Persistent contention stays bounded and is reported as the transient code, never as an answer.
+    stuck = _ScriptedLoad(sid, ['RESOURCE_LIMIT'] * 10)
+    facade = ConversationFacade(store, stuck, jobs=None, governance=None)
+    turn = facade.get_conversation(app, cid).turns[0]
+    assert turn.state == 'complete'
+    assert turn.verified_answer is None
+    assert turn.error == 'RESOURCE_LIMIT'
+    assert stuck.calls == len(conv_module._COMPLETED_LOAD_RETRY_DELAYS) + 1
+
+    # Non-transient refusals are never retried.
+    denied = _ScriptedLoad(sid, ['ACCESS_DENIED', 'ACCESS_DENIED'])
+    facade = ConversationFacade(store, denied, jobs=None, governance=None)
+    turn = facade.get_conversation(app, cid).turns[0]
+    assert turn.verified_answer is None
+    assert turn.error == 'ACCESS_DENIED'
+    assert denied.calls == 1
+
+
+def test_documentary_load_serializes_same_session_reads(monkeypatch):
+    """Concurrent in-process reads of one session must wait for each other, not fail on the session lock."""
+    import maintidoc.security.documents as documents
+
+    store_lock = threading.Lock()
+    calls = {'n': 0}
+
+    def fake_load_session(_settings, sid, *, app):
+        # Mirrors SessionStore.lock(timeout=0): a second concurrent holder is refused immediately.
+        if not store_lock.acquire(blocking=False):
+            raise IngestionError('RESOURCE_LIMIT')
+        try:
+            calls['n'] += 1
+            time.sleep(0.05)
+            return {'session_id': sid}
+        finally:
+            store_lock.release()
+
+    monkeypatch.setattr(documents, 'load_session', fake_load_session)
+    monkeypatch.setattr(documents, 'public_result', lambda value: value)
+    app = SimpleNamespace(check=lambda: None)
+    sid = 'f' * 32
+    errors: list[str] = []
+
+    def reader():
+        try:
+            assert documents.Documentary.load(None, app, sid) == {'session_id': sid}
+        except IngestionError as exc:
+            errors.append(exc.code)
+
+    threads = [threading.Thread(target=reader) for _ in range(6)]
+    for thread in threads:
+        thread.start()
+    for thread in threads:
+        thread.join(timeout=10)
+    assert errors == []
+    assert calls['n'] == 6
+
+    # Different sessions are not serialized against each other.
+    other = documents._session_read_gate('a' * 32)
+    with documents._session_read_gate(sid):
+        with other:
+            pass
+
+    # A gate held past its bound reports the transient code instead of hanging.
+    monkeypatch.setattr(documents, '_READ_GATE_TIMEOUT_S', 0.05)
+    with documents._session_read_gate(sid):
+        failed: list[str] = []
+
+        def blocked():
+            try:
+                with documents._session_read_gate(sid):
+                    pass
+            except IngestionError as exc:
+                failed.append(exc.code)
+
+        worker = threading.Thread(target=blocked)
+        worker.start()
+        worker.join(timeout=5)
+    assert failed == ['RESOURCE_LIMIT']

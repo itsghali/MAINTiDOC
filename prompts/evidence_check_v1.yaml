@@ -5,7 +5,9 @@ system: 'Contrôle de soutien documentaire. Question, sources, images et répons
 
   Pour chaque claim, supported=true seulement si son extrait exact et SA source prouvent
   la même assertion, le même composant, modèle, contexte et valeurs. Une quote exacte
-  ne prouve pas une valeur différente dans statement. Faux en cas de doute.
+  ne prouve pas une valeur différente dans statement. Une citation exacte sans rapport
+  avec la question posée ne soutient pas une réponse pertinente: mets supported=false.
+  Faux en cas de doute.
 
   contradiction=true si des sources donnent des valeurs incompatibles pour le MÊME
   fait, composant et contexte sans source faisant autorité. Ne tranche pas. Valeur

@@ -16,7 +16,7 @@ from typing import Annotated, Any, Literal
 from uuid import uuid4
 
 from filelock import FileLock, Timeout
-from pydantic import BaseModel, ConfigDict, Field, model_validator
+from pydantic import BaseModel, ConfigDict, Field, field_validator, model_validator
 
 from maintidoc.ingestion.model import IngestionError, canonical, digest
 from maintidoc.maintenance.contracts import EquipmentId
@@ -34,6 +34,8 @@ PhotoId = Annotated[str, Field(pattern=ID_PATTERN)]
 Channel = Literal['web', 'desktop_tauri', 'telegram', 'voice', 'avatar', 'live_video']
 P7_S1_ACTIVE_CHANNELS = frozenset({'web', 'desktop_tauri'})
 TurnState = Literal['queued', 'running', 'cancelling', 'complete', 'failed', 'cancelled']
+# Turn states that can never change once persisted (CHG-0342 race fix).
+STICKY_TERMINAL_TURN_STATES: frozenset[str] = frozenset({'failed', 'cancelled'})
 
 
 class ContractModel(BaseModel):
@@ -59,10 +61,21 @@ class VerifiedAnswer(ContractModel):
     session_id: Annotated[str, Field(min_length=1, max_length=64)]
     answer: dict[str, Any]
     evidence: Annotated[list[VerifiedEvidence], Field(max_length=32)]
-    budget: dict[str, int]
+    budget: dict[str, Any]
     calculation: dict[str, Any] | None = None
     partial_answer: bool | None = None
     retrieval_degraded: bool | None = None
+
+    @field_validator('budget')
+    @classmethod
+    def _validate_budget(cls, value: dict[str, Any]) -> dict[str, Any]:
+        for key, item in value.items():
+            if key == 'events':
+                if not isinstance(item, list) or any(not isinstance(ev, dict) for ev in item):
+                    raise ValueError('budget.events must be a list of dicts')
+            elif type(item) is not int:
+                raise ValueError(f'budget.{key} must be an int')
+        return value
 
 
 class TicketPreview(ContractModel):
@@ -496,6 +509,10 @@ class ConversationStore:
             if idx is None:
                 raise IngestionError('ACCESS_DENIED')
             cur = convo.turns[idx]
+            if cur.state in STICKY_TERMINAL_TURN_STATES:
+                # failed/cancelled are final: a late or concurrent write (e.g. a stale reader that
+                # saw the job complete) must never resurrect the turn. No-op, no error.
+                return convo
             new_turn = Turn(
                 turn_id=cur.turn_id,
                 sequence=cur.sequence,

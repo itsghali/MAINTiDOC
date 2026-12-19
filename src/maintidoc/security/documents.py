@@ -4,6 +4,8 @@ import io
 import secrets
 import sqlite3
 import hmac
+import threading
+import weakref
 from contextlib import contextmanager
 from pathlib import Path
 import time
@@ -19,6 +21,23 @@ from maintidoc.observability import observed, span, ACTIVE
 from maintidoc.assistant.service_bindings import bindings_for
 from .identity import SecurityError
 from .storage import make_cipher,parse_hmac_keys,hmac_digest
+
+
+_READ_GATES_GUARD=threading.Lock()
+_READ_GATES:'weakref.WeakValueDictionary[str,threading.Lock]'=weakref.WeakValueDictionary()
+_READ_GATE_TIMEOUT_S=30.0
+
+
+@contextmanager
+def _session_read_gate(sid):
+    """Serialize in-process reads of one documentary session; bounded wait, then RESOURCE_LIMIT."""
+    with _READ_GATES_GUARD:
+        gate=_READ_GATES.get(sid)
+        if gate is None:
+            gate=threading.Lock();_READ_GATES[sid]=gate
+    if not gate.acquire(timeout=_READ_GATE_TIMEOUT_S):raise IngestionError('RESOURCE_LIMIT')
+    try:yield
+    finally:gate.release()
 
 
 def encode_photo(image):
@@ -264,7 +283,11 @@ class Documentary:
         app.check();return public_result(result)
 
     def load(self,app,sid):
-        value=load_session(None,sid,app=app)
+        # SessionStore.lock refuses any concurrent holder (timeout=0). Readers inside this
+        # process (UI polling, API re-reads, job views) wait for each other here instead of
+        # failing with RESOURCE_LIMIT; every read still re-authorizes fully under that lock.
+        with _session_read_gate(sid):
+            value=load_session(None,sid,app=app)
         app.check();return public_result(value)
 
     def sessions(self,app):

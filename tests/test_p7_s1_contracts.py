@@ -107,6 +107,19 @@ def test_pydantic_contracts_strict_and_ordered():
     with pytest.raises(ValidationError):
         SubmitTurnRequest.model_validate({'request_id': 'req-12345678', 'question': 'Test', 'subject': 'alice'})
 
+    # Real graph budget includes an 'events' list alongside integer counters.
+    with_events = VerifiedAnswer.model_validate(
+        {
+            **_sample_public_result(sid, sha),
+            'budget': {'model': 4, 'mcp': 0, 'events': [{'count': 1, 'kind': 'model', 'operation': 'cpu_query'}]},
+        }
+    )
+    assert with_events.budget['model'] == 4
+    with pytest.raises(ValidationError):
+        VerifiedAnswer.model_validate(
+            {**_sample_public_result(sid, sha), 'budget': {'model': 'four', 'mcp': 0}}
+        )
+
     # TicketPreview is strictly read-only.
     preview = TicketPreview(
         equipment_id='DEMO-GAZ-001',
