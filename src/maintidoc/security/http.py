@@ -14,6 +14,7 @@ def operation(path):
     if path=='/api/v1/documents':return 'documents'
     if path.startswith('/api/v1/sessions'):return 'sessions'
     if path.startswith('/api/v1/equipment/'):return 'maintenance'
+    if path.startswith('/api/v1/admin/privacy/'):return 'privacy'
     if path.startswith('/auth/login') or path=='/auth/callback':return 'login'
     if path=='/auth/logout':return 'logout'
     if path=='/' or path.startswith('/assets/'):return 'static'
