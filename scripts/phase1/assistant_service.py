@@ -529,9 +529,15 @@ def ensure_ollama():
             raise IngestionError('MODEL_UNAVAILABLE')
     with span('ollama.model_check') as check:
         tags = api(OLLAMA, '/api/tags', timeout=30)
-        if MODEL not in {m['name'] for m in tags['models']}:
+        models = {m['name']: m.get('digest') for m in tags['models']}
+        if MODEL not in models:
             error = IngestionError('MODEL_UNAVAILABLE')
             check.ollama_failure(error, 'missing_model')
+            raise error
+        expected_digest = os.getenv('MAINTIDOC_VLM_DIGEST', '').strip()
+        if expected_digest and models.get(MODEL) != expected_digest:
+            error = IngestionError('MODEL_UNAVAILABLE')
+            check.ollama_failure(error, 'digest_mismatch')
             raise error
     return dict(model=MODEL, version=version)
 
