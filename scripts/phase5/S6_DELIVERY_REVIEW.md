@@ -1,7 +1,7 @@
-# P5-S6 — Revue de livraison (`Awaiting Validation`)
+# P5-S6 — Revue de livraison (`VALIDATED` — `CHG-0339`)
 
 **Sprint :** `P5-S6` (issue `#29`) | **Branche :** `feat/p5-s6-hardening` | **Date :** `2026-12-19`  
-**Note :** `CHANGELOG.md` (`CHG-0337`, `CHG-0338`) inclus dans cette PR sur instruction du propriétaire (comme pour P5-S5).
+**Note :** `CHANGELOG.md` (`CHG-0337`, `CHG-0338`, `CHG-0339`) inclus dans cette PR. Règle actée par `CHG-0339` : à compter de ce jour, `CHANGELOG.md` est commité dans chaque PR de sprint (remplace la note locale `CHG-0334`).
 
 ---
 
@@ -58,6 +58,7 @@ Détails et commande de démarrage `maintidoc-p6s4-qualification` avec override 
 ## 4. Limites explicites & état de validation
 
 - **Non testé localement :** TLS réel, certificats CA, reverse-proxy HTTPS, Postgres `sslmode=verify-full`, `docker/production.override.yaml` live (Keycloak `start` + Qdrant API key/TLS).
-- **Statut P5-S6 :** **`Awaiting Validation`** (PR ouverte, non fusionnée).
+- **Statut P5-S6 :** **`VALIDATED` (`CHG-0339`, accord exact : « J'accepte P5-S6 »)** — `data/phase5/s6/closure-approval.json`.
+- **Correctif CI (`hosted-portable`) :** `streamlit` relevé de `1.65.0` → **`1.66.1`** dans `scripts/phase6/reference-regression-requirements.txt` (première version autorisant `pillow<14,>=9.2.0` face à `pillow==13.0.0`).
 - **`P5-S7` :** **NON OUVERT** (rejeu GPU live estimé ~68 min en campagne I13 complète + `photo-control` pour `R-02a`, `R-02b`, `R-04`, `R-08`).
-- **Preuves JUnit finales (`data/phase5/s6/`):** exécutées sur le commit HEAD final de la PR (`local-regression.xml`, `reference-regression.xml`).
+- **Preuves JUnit finales (`data/phase5/s6/`):** exécutées après le relèvement `streamlit==1.66.1` (`local-regression-final.xml`, `reference-regression-final.xml`) ; versions pré-`1.66.1` conservées (`*-pre-st1661.xml`).
