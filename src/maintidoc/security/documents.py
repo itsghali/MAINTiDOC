@@ -60,7 +60,7 @@ class Photos:
                     if source.width*source.height>20_000_000 or getattr(source,'n_frames',1)!=1:
                         raise IngestionError('RESOURCE_LIMIT')
                     clean=encode_photo(ImageOps.exif_transpose(source).convert('RGB'))
-        except (UnidentifiedImageError,OSError,ValueError,Image.DecompressionBombError,Image.DecompressionBombWarning):
+        except (UnidentifiedImageError,OSError,ValueError,SyntaxError,Image.DecompressionBombError,Image.DecompressionBombWarning):
             raise IngestionError('INVALID_IMAGE') from None
         pid=secrets.token_hex(16);sha=hashlib.sha256(clean).hexdigest()
         with self.db() as conn:
