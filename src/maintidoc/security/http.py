@@ -29,12 +29,44 @@ class GovernedHTTP:
             admitted=self.active<self.gov.policy.max_http
             if admitted:self.active+=1
         async def reject(code,status):
-            await JSONResponse({'error':{'code':code}},status_code=status,headers={'Cache-Control':'no-store'})(scope,receive,send)
+            hdrs={
+                'Cache-Control':'no-store',
+                'Pragma':'no-cache',
+                'X-Content-Type-Options':'nosniff',
+                'X-Frame-Options':'DENY',
+                'Referrer-Policy':'no-referrer',
+                'Permissions-Policy':'camera=(), microphone=(), geolocation=()',
+            }
+            if scope.get('scheme')=='https':
+                hdrs['Strict-Transport-Security']='max-age=31536000; includeSubDomains'
+            await JSONResponse({'error':{'code':code}},status_code=status,headers=hdrs)(scope,receive,send)
         if not admitted:return await reject('HTTP_CAPACITY_EXCEEDED',503)
         try:
             path=scope['path'];op=operation(path)
-            if path=='/auth/login':await anyio.to_thread.run_sync(self.gov.reserve,'anonymous','logins')
+            raw_headers=scope.get('headers') or ()
+            if path=='/auth/login':
+                client=scope.get('client')
+                login_key=f'login:{client[0]}' if client and client[0] else 'anonymous'
+                await anyio.to_thread.run_sync(self.gov.reserve,login_key,'logins')
             limit=8_000_000 if path=='/api/v1/photos' else 16384 if path in {'/api/v1/questions','/api/v1/jobs'} else 8192
+            # Pre-buffering checks for large photo uploads: auth, CSRF, and declared Content-Length.
+            header_map={}
+            for k,v in raw_headers:
+                header_map.setdefault(k.lower(),[]).append(v)
+            if scope.get('method','').upper()=='POST' and path=='/api/v1/photos':
+                has_auth=bool(header_map.get(b'authorization'))
+                cookies=b'; '.join(header_map.get(b'cookie',())).decode('latin-1')
+                has_session='maintidoc_session=' in cookies
+                if not has_auth and not has_session:
+                    return await reject('AUTHENTICATION_REQUIRED',401)
+                if has_session and not has_auth and not header_map.get(b'x-csrf-token'):
+                    return await reject('ACCESS_DENIED',403)
+            cl_values=header_map.get(b'content-length')
+            if cl_values:
+                try:
+                    if len(cl_values)!=1 or int(cl_values[0])<0:return await reject('BODY_TOO_LARGE',413)
+                    if int(cl_values[0])>limit:return await reject('BODY_TOO_LARGE',413)
+                except ValueError:return await reject('BODY_TOO_LARGE',413)
             chunks=[];size=0
             while True:
                 message=await receive()
