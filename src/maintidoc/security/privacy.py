@@ -71,6 +71,7 @@ def purge_runtime(
     governance=None,
     photos=None,
     sessions=None,
+    conversations=None,
     observability_dir: Path | None = None,
     observability_retention_seconds: int = 86400,
     now: int | None = None,
@@ -166,6 +167,16 @@ def purge_runtime(
             'deleted': deleted_web,
         }
 
+    if conversations is not None:
+        eligible_conv = conversations.count_expired(cutoff_now)
+        deleted_conv = 0 if dry_run else conversations.purge_expired(cutoff_now)
+        if not dry_run:
+            _wal_checkpoint(conversations.path)
+        surfaces['conversations'] = {
+            'eligible': eligible_conv,
+            'deleted': deleted_conv,
+        }
+
     if observability_dir is not None:
         obs_path = Path(observability_dir)
         obs_cutoff = cutoff_now - max(0, int(observability_retention_seconds))
@@ -228,6 +239,7 @@ def export_subject_data(
     governance=None,
     photos=None,
     sessions=None,
+    conversations=None,
     authority_file: Path | None = None,
 ) -> dict:
     """Export all runtime personal/subject-linked data held for ``subject_id`` (secrets excluded)."""
@@ -239,6 +251,7 @@ def export_subject_data(
         'web_sessions': [],
         'governance': {'usage': [], 'jobs': [], 'audit': [], 'erased_marker': False},
         'documentary_sessions': [],
+        'conversations': [],
         'uploaded_photos': [],
     }
 
@@ -326,6 +339,9 @@ def export_subject_data(
                     'events': events,
                 })
 
+    if conversations is not None:
+        exported['conversations'] = conversations.export_subject(subject_id)
+
     if photos is not None:
         owner_hash = photos.owner(subject_id)
         with photos.db() as conn:
@@ -350,6 +366,7 @@ def erase_subject_data(
     governance=None,
     photos=None,
     sessions=None,
+    conversations=None,
     authority_file: Path | None = None,
     dry_run: bool = False,
     pseudonymize_audit: bool = True,
@@ -365,6 +382,7 @@ def erase_subject_data(
         'governance_usage_deleted': 0,
         'governance_audit_updated': 0,
         'documentary_sessions_deleted': 0,
+        'conversations_deleted': 0,
         'photos_deleted': 0,
         'authority_deactivated': False,
         'erased_tombstone_recorded': False,
@@ -448,6 +466,13 @@ def erase_subject_data(
                         'DELETE FROM sessions WHERE id=?', (sid,)
                     ).rowcount
             _wal_checkpoint(store.path)
+
+    if conversations is not None:
+        if dry_run:
+            summary['conversations_deleted'] = len(conversations.export_subject(subject_id))
+        else:
+            summary['conversations_deleted'] = conversations.erase_subject(subject_id)
+            _wal_checkpoint(conversations.path)
 
     if photos is not None:
         owner_hash = photos.owner(subject_id)

@@ -12,6 +12,8 @@ def operation(path):
     if path.startswith('/api/v1/documents/'):
         return 'source'
     if path=='/api/v1/documents':return 'documents'
+    if path == '/api/v1/conversations' or path.startswith('/api/v1/conversations/'):
+        return 'conversations'
     if path.startswith('/api/v1/sessions'):return 'sessions'
     if path.startswith('/api/v1/equipment/'):return 'maintenance'
     if path.startswith('/api/v1/admin/privacy/'):return 'privacy'
@@ -48,7 +50,7 @@ class GovernedHTTP:
                 client=scope.get('client')
                 login_key=f'login:{client[0]}' if client and client[0] else 'anonymous'
                 await anyio.to_thread.run_sync(self.gov.reserve,login_key,'logins')
-            limit=8_000_000 if path=='/api/v1/photos' else 16384 if path in {'/api/v1/questions','/api/v1/jobs'} else 8192
+            limit=8_000_000 if path=='/api/v1/photos' else 16384 if (path in {'/api/v1/questions','/api/v1/jobs'} or path.startswith('/api/v1/conversations')) else 8192
             # Pre-buffering checks for large photo uploads: auth, CSRF, and declared Content-Length.
             header_map={}
             for k,v in raw_headers:

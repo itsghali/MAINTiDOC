@@ -1,0 +1,223 @@
+import type {
+  Channel,
+  Conversation,
+  ConversationSummary,
+  DocumentEntry,
+  EquipmentHistory,
+  EquipmentTickets,
+  SavedSessionEntry,
+  SessionInfo,
+  TurnSubmissionResponse,
+  VerifiedAnswer,
+} from './types';
+
+export class ApiClientError extends Error {
+  status: number;
+  code: string;
+
+  constructor(message: string, status: number, code = 'UNKNOWN') {
+    super(message);
+    this.status = status;
+    this.code = code;
+  }
+}
+
+const ERROR_MESSAGES: Record<string, string> = {
+  AUTHENTICATION_REQUIRED: 'Connexion nécessaire.',
+  ACCESS_DENIED: 'Accès refusé sous vos droits actuels.',
+  USER_REQUEST_ACTIVE: 'Une demande est déjà en cours pour votre compte.',
+  USER_QUOTA_EXCEEDED: 'Quota utilisateur atteint. Réessayez plus tard.',
+  JOB_CAPACITY_EXCEEDED: 'File de traitement pleine. Réessayez dans un instant.',
+  CONVERSATION_CONFLICT: 'Conflit de requête détecté pour cet identifiant de tour.',
+  INVALID_IMAGE: 'Photographie invalide (JPEG, PNG ou WEBP attendu).',
+  RESOURCE_LIMIT: 'Limite de taille ou de ressource dépassée (8 Mo maximum).',
+  UNTRUSTED_DATA: 'Contenu rejeté par la garde de sécurité.',
+  SENSITIVE_DATA: 'Donnée sensible bloquée par la garde de sécurité.',
+  EXECUTION_CANCELLED: 'Demande annulée.',
+};
+
+export function createRequestId(): string {
+  if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+    return 'req-' + crypto.randomUUID().replace(/-/g, '');
+  }
+  return 'req-' + Math.random().toString(36).slice(2, 14) + Date.now().toString(36);
+}
+
+export class MaintidocApiClient {
+  private csrf = '';
+  private epoch = 0;
+  private onAuthLost?: () => void;
+
+  constructor(onAuthLost?: () => void) {
+    this.onAuthLost = onAuthLost;
+  }
+
+  setSession(csrf: string): void {
+    this.csrf = csrf;
+  }
+
+  clearSession(): void {
+    this.epoch += 1;
+    this.csrf = '';
+  }
+
+  private async request<T>(url: string, options: RequestInit = {}): Promise<T> {
+    const startedEpoch = this.epoch;
+    let response: Response;
+    try {
+      response = await fetch(url, {
+        credentials: 'same-origin',
+        cache: 'no-store',
+        ...options,
+      });
+    } catch {
+      throw new ApiClientError('Connexion indisponible. Réessayez.', 0, 'NETWORK_ERROR');
+    }
+    if (startedEpoch !== this.epoch) {
+      throw new ApiClientError('Session modifiée. Reconnectez-vous.', 401, 'SESSION_CHANGED');
+    }
+    if (!response.ok) {
+      let code = 'SERVICE_UNAVAILABLE';
+      try {
+        const body = (await response.json()) as { error?: { code?: string } };
+        if (body?.error?.code) {
+          code = body.error.code;
+        }
+      } catch {
+        // Non-JSON error body
+      }
+      if (response.status === 401) {
+        this.clearSession();
+        this.onAuthLost?.();
+      }
+      const fallback =
+        response.status === 401
+          ? 'Connexion nécessaire.'
+          : response.status === 403
+            ? 'Accès refusé sous vos droits actuels.'
+            : 'Traitement indisponible. Réessayez.';
+      throw new ApiClientError(ERROR_MESSAGES[code] ?? fallback, response.status, code);
+    }
+    return (await response.json()) as T;
+  }
+
+  private jsonPost<T>(url: string, body: unknown): Promise<T> {
+    return this.request<T>(url, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-CSRF-Token': this.csrf,
+      },
+      body: JSON.stringify(body),
+    });
+  }
+
+  getSession(): Promise<SessionInfo> {
+    return this.request<SessionInfo>('/auth/session');
+  }
+
+  async logout(): Promise<void> {
+    try {
+      await this.request('/auth/logout', {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': this.csrf },
+      });
+    } finally {
+      this.clearSession();
+    }
+  }
+
+  listDocuments(): Promise<DocumentEntry[]> {
+    return this.request<DocumentEntry[]>('/api/v1/documents');
+  }
+
+  listSavedSessions(): Promise<SavedSessionEntry[]> {
+    return this.request<SavedSessionEntry[]>('/api/v1/sessions');
+  }
+
+  loadSavedSession(sessionId: string): Promise<VerifiedAnswer> {
+    return this.request<VerifiedAnswer>('/api/v1/sessions/' + encodeURIComponent(sessionId));
+  }
+
+  listConversations(): Promise<ConversationSummary[]> {
+    return this.request<ConversationSummary[]>('/api/v1/conversations');
+  }
+
+  createConversation(channel: Channel, title?: string): Promise<ConversationSummary> {
+    return this.jsonPost<ConversationSummary>('/api/v1/conversations', {
+      channel,
+      ...(title ? { title } : {}),
+    });
+  }
+
+  getConversation(conversationId: string): Promise<Conversation> {
+    return this.request<Conversation>('/api/v1/conversations/' + encodeURIComponent(conversationId));
+  }
+
+  uploadPhoto(file: File): Promise<{ id: string; sha256: string }> {
+    if (file.size > 8_000_000) {
+      throw new ApiClientError('Photographie trop volumineuse (8 Mo maximum).', 413, 'RESOURCE_LIMIT');
+    }
+    return this.request<{ id: string; sha256: string }>('/api/v1/photos', {
+      method: 'POST',
+      headers: { 'X-CSRF-Token': this.csrf },
+      body: file,
+    });
+  }
+
+  submitTurn(
+    conversationId: string,
+    payload: {
+      request_id: string;
+      question: string;
+      photo_id?: string | null;
+      channel: Channel;
+      equipment_id?: string | null;
+    }
+  ): Promise<TurnSubmissionResponse> {
+    return this.jsonPost<TurnSubmissionResponse>(
+      '/api/v1/conversations/' + encodeURIComponent(conversationId) + '/turns',
+      {
+        request_id: payload.request_id,
+        question: payload.question,
+        channel: payload.channel,
+        ...(payload.photo_id ? { photo_id: payload.photo_id } : {}),
+        ...(payload.equipment_id ? { equipment_id: payload.equipment_id } : {}),
+      }
+    );
+  }
+
+  cancelTurn(conversationId: string, turnId: string): Promise<Conversation> {
+    return this.request<Conversation>(
+      '/api/v1/conversations/' +
+        encodeURIComponent(conversationId) +
+        '/turns/' +
+        encodeURIComponent(turnId) +
+        '/cancel',
+      {
+        method: 'POST',
+        headers: { 'X-CSRF-Token': this.csrf },
+      }
+    );
+  }
+
+  getEquipmentHistory(equipmentId: string): Promise<EquipmentHistory> {
+    return this.request<EquipmentHistory>(
+      '/api/v1/equipment/' + encodeURIComponent(equipmentId) + '/history'
+    );
+  }
+
+  getEquipmentTickets(equipmentId: string): Promise<EquipmentTickets> {
+    return this.request<EquipmentTickets>(
+      '/api/v1/equipment/' + encodeURIComponent(equipmentId) + '/tickets'
+    );
+  }
+
+  documentPageUrl(sourceSha256: string, page: number): string {
+    return '/api/v1/documents/' + encodeURIComponent(sourceSha256) + '/pages/' + page;
+  }
+
+  documentPdfUrl(sourceSha256: string): string {
+    return '/api/v1/documents/' + encodeURIComponent(sourceSha256) + '/pdf';
+  }
+}

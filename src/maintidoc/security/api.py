@@ -44,7 +44,7 @@ class Access:
     csrf: str = field(default='',repr=False)
 
 
-def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None):
+def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None,conversations=None):
     import os
     auth = Authenticator(settings)
     reader = reader or MCPReads(settings.maintenance_database)
@@ -85,9 +85,10 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
     async def documentary_error(request,error):
         known={'ACCESS_DENIED','RESOURCE_LIMIT','INVALID_REQUEST','INVALID_IMAGE','MODEL_UNAVAILABLE',
                'DOCUMENT_NOT_INDEXED','STORAGE_UNAVAILABLE','CONSISTENCY_FAILED','SESSION_INCOMPLETE','UNVERIFIED_RESPONSE',
-               'UNTRUSTED_DATA','SENSITIVE_DATA'}
+               'UNTRUSTED_DATA','SENSITIVE_DATA','CONVERSATION_CONFLICT'}
         code=error.code if error.code in known else 'DOCUMENTARY_UNAVAILABLE'
-        return JSONResponse({'error':{'code':code}},status_code=403 if code=='ACCESS_DENIED' else 422 if code in {'UNTRUSTED_DATA','SENSITIVE_DATA'} else 503)
+        status=403 if code=='ACCESS_DENIED' else 409 if code=='CONVERSATION_CONFLICT' else 422 if code in {'UNTRUSTED_DATA','SENSITIVE_DATA','INVALID_REQUEST'} else 503
+        return JSONResponse({'error':{'code':code}},status_code=status)
 
     async def access(request: Request):
         values = request.headers.getlist('authorization')
@@ -261,6 +262,47 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             await anyio.to_thread.run_sync(guard,current)
             return value
 
+        if conversations is not None:
+            from maintidoc.assistant.conversations import CreateConversationRequest, SubmitTurnRequest
+
+            @app.post('/api/v1/conversations', status_code=201)
+            async def create_conversation(payload: CreateConversationRequest, request: Request, current: dependency):
+                csrf_check(request, current)
+                result = await anyio.to_thread.run_sync(
+                    lambda: conversations.create_conversation(scoped(current), title=payload.title, channel=payload.channel)
+                )
+                return result.model_dump()
+
+            @app.get('/api/v1/conversations')
+            async def list_conversations(current: dependency):
+                items = await anyio.to_thread.run_sync(conversations.list_conversations, scoped(current))
+                return [item.model_dump() for item in items]
+
+            @app.get('/api/v1/conversations/{conversation_id}')
+            async def get_conversation(conversation_id: str, current: dependency):
+                result = await anyio.to_thread.run_sync(conversations.get_conversation, scoped(current), conversation_id)
+                return result.model_dump()
+
+            @app.post('/api/v1/conversations/{conversation_id}/turns')
+            async def submit_conversation_turn(
+                conversation_id: str, payload: SubmitTurnRequest, request: Request, current: dependency
+            ):
+                csrf_check(request, current)
+                result = await anyio.to_thread.run_sync(
+                    conversations.submit_turn, scoped(current), conversation_id, payload
+                )
+                return JSONResponse(result.model_dump(), status_code=200 if result.deduplicated else 202)
+
+            @app.post('/api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel')
+            async def cancel_conversation_turn(
+                conversation_id: str, turn_id: str, request: Request, current: dependency
+            ):
+                csrf_check(request, current)
+                result = await anyio.to_thread.run_sync(
+                    conversations.cancel_turn, scoped(current), conversation_id, turn_id
+                )
+                return result.model_dump()
+
     if governance:
         from .http import GovernedHTTP
         from .privacy import erase_subject_data, export_subject_data, purge_runtime
@@ -284,20 +326,23 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             check_mutation_csrf(request, current)
             await anyio.to_thread.run_sync(require_privacy_admin, current)
             photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            conv_store = conversations.store if conversations is not None else None
             return await anyio.to_thread.run_sync(
-                lambda: purge_runtime(governance=governance, photos=photos_store, sessions=sessions, dry_run=not execute)
+                lambda: purge_runtime(governance=governance, photos=photos_store, sessions=sessions, conversations=conv_store, dry_run=not execute)
             )
 
         @app.get('/api/v1/admin/privacy/export/{subject_id}')
         async def admin_privacy_export(subject_id: str, current: dependency):
             await anyio.to_thread.run_sync(require_privacy_admin, current)
             photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            conv_store = conversations.store if conversations is not None else None
             return await anyio.to_thread.run_sync(
                 lambda: export_subject_data(
                     subject_id,
                     governance=governance,
                     photos=photos_store,
                     sessions=sessions,
+                    conversations=conv_store,
                     authority_file=settings.authority_file,
                 )
             )
@@ -307,12 +352,14 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             check_mutation_csrf(request, current)
             await anyio.to_thread.run_sync(require_privacy_admin, current)
             photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
+            conv_store = conversations.store if conversations is not None else None
             return await anyio.to_thread.run_sync(
                 lambda: erase_subject_data(
                     subject_id,
                     governance=governance,
                     photos=photos_store,
                     sessions=sessions,
+                    conversations=conv_store,
                     authority_file=settings.authority_file,
                     dry_run=not execute,
                 )

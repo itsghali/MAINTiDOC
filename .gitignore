@@ -57,3 +57,12 @@ data/phase5/**/private/
 /.env.*
 !/.env.example
 /.streamlit/secrets.toml
+
+# Frontend & Tauri build artifacts
+frontend/node_modules/
+frontend/dist/
+frontend/playwright-report/
+frontend/test-results/
+frontend/src-tauri/target/
+*.tsbuildinfo
+
