@@ -257,6 +257,12 @@ def test_dsar_export_erasure_and_post_erasure_access_refused(tmp_path):
     photo = photos.put('tech_alice', _sample_png())
     gov.audit('tech_alice', 'question', 200)
     gov.reserve('tech_alice', 'requests', reservation='req-alice')
+    with gov.db() as conn:
+        conn.execute('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,actor TEXT NOT NULL,status TEXT NOT NULL,payload TEXT,session_id TEXT,error TEXT,cancelled INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL)')
+        conn.execute(
+            'INSERT INTO jobs(id, actor, status, payload, session_id, error, cancelled, expires) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+            ('job-alice-0001', gov.actor('tech_alice'), 'COMPLETE', None, sid, None, 0, int(time.time()) + 3600),
+        )
     with sessions.db(write=True) as conn:
         conn.execute(
             'INSERT INTO web_sessions VALUES (?, ?, ?)',
@@ -278,6 +284,8 @@ def test_dsar_export_erasure_and_post_erasure_access_refused(tmp_path):
     assert exported['authority']['active'] is True
     assert len(exported['web_sessions']) == 1
     assert {u['kind'] for u in exported['governance']['usage']} == {'models', 'requests'}
+    assert len(exported['governance']['jobs']) == 1
+    assert exported['governance']['jobs'][0]['job_id'] == 'job-alice-0001'
     assert len(exported['governance']['audit']) == 1
     assert len(exported['documentary_sessions']) == 1
     assert exported['documentary_sessions'][0]['session_id'] == sid
@@ -327,10 +335,12 @@ def test_dsar_export_erasure_and_post_erasure_access_refused(tmp_path):
     assert post_export['governance']['audit'] == []
     assert post_export['governance']['erased_marker'] is True
 
-    # Subsequent access attempt by erased subject must be refused (403).
+    # Subsequent access attempt by erased subject must be refused (403 Bearer, 401/403 cookie).
     denied = client.get('/api/v1/me', headers={'Authorization': f'Bearer {alice_token}'})
     assert denied.status_code == 403
     assert denied.json()['error']['code'] == 'ACCESS_DENIED'
+    with pytest.raises(Exception):
+        photos.read('tech_alice', photo['sha256'])
 
 
 def test_log_pseudonymization_and_off_mode_writes_no_raw_content(tmp_path):
@@ -363,3 +373,55 @@ def test_log_pseudonymization_and_off_mode_writes_no_raw_content(tmp_path):
     assert 'tech_alice' not in content
     assert 'Bearer' not in content
     assert 'Question' not in content
+
+
+def test_no_secrets_or_raw_content_in_runtime_files(tmp_path):
+    rt = _make_runtime(tmp_path)
+    gov, photos, sessions = rt['gov'], rt['photos'], rt['sessions']
+
+    canary_question = 'CANARY_QUESTION_PLAIN_TEXT_V55'
+    canary_secret = 'CANARY_RAW_OIDC_SECRET_V55'
+    canary_token = 'eyJ.CANARY_JWT_PAYLOAD.sig'
+
+    with gov.store.start('tech_alice', 'd' * 64, 'test-stamp') as handle:
+        handle.charge(0, 0, 'model', 'gen', 1)
+        handle.finish(_sample_result(canary_question))
+
+    photos.put('tech_alice', _sample_png())
+    with sessions.db(write=True) as conn:
+        conn.execute(
+            'INSERT INTO web_sessions VALUES (?, ?, ?)',
+            (
+                'fp-canary',
+                sessions.pack({'subject': 'tech_alice', 'access_token': canary_token, 'client_secret': canary_secret, 'csrf': 'c'}),
+                int(time.time()) + 3600,
+            ),
+        )
+
+    obs_dir = tmp_path / 'obs_off_scan'
+    obs = Observer(Config(mode='off', directory=obs_dir, hmac_key='canary-hmac-key'))
+    with use_observer(obs):
+        with span('request.documentary') as s:
+            s.subject('tech_alice')
+            s.count(model_calls=1)
+
+    assert not obs_dir.exists() or list(obs_dir.iterdir()) == []
+    runtime_dirs = (gov.root, rt['sessions'].config.database.parent)
+    needles = (
+        canary_question.encode('utf-8'),
+        canary_secret.encode('utf-8'),
+        canary_token.encode('utf-8'),
+        rt['key'].encode('utf-8'),
+        b'\x89PNG\r\n\x1a\n',
+        b'tech_alice',
+    )
+    scanned = 0
+    for base_dir in runtime_dirs:
+        for path in base_dir.rglob('*'):
+            if not path.is_file() or path.name in {'jwks.json', 'authority.json'}:
+                continue
+            raw = path.read_bytes()
+            scanned += 1
+            for needle in needles:
+                assert needle not in raw, f'Found unencrypted/raw canary {needle!r} in runtime file {path}'
+    assert scanned >= 4

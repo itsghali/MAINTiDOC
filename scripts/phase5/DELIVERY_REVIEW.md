@@ -31,7 +31,7 @@ La création HTTP reste fermée ; la démonstration de création MCP est FICTIVE
 
 ---
 
-## Extension sécurité — P5-S5 Confidentialité et conformité (`Awaiting Validation`, issue `#28`)
+## Extension sécurité — P5-S5 Confidentialité et conformité (`VALIDÉ` — `CHG-0336`, issue `#28`)
 
 **Ouverture :** Accord propriétaire `« J'ouvre P5-S5 »` (`CHG-0334`, `data/phase5/s5/opening-approval.json`). Périmètre : [SECURITY_EXTENSION.md](SECURITY_EXTENSION.md#p5-s5--confidentialité-et-conformité-28).
 
@@ -41,6 +41,6 @@ La création HTTP reste fermée ; la démonstration de création MCP est FICTIVE
 | Purge de rétention (`dry_run=True` par défaut) | `purge_runtime` sur sessions documentaires/checkpoints, sessions web, jobs/quotas/audit, photos, traces JSONL ; `PRAGMA secure_delete=ON` + checkpoint WAL ; préservation explicite des preuves `data/phase*/` et archives Streamlit | [privacy.py](../../src/maintidoc/security/privacy.py), `test_security_s5_privacy.py` |
 | Outil DSAR admin & refus post-effacement | `export_subject_data` / `erase_subject_data` (CLI + routes `/api/v1/admin/privacy/*` réservées à `responsable_maintenance` + allowlist `MAINTIDOC_PRIVACY_ADMIN_SUBJECTS`), tombe `erased_subjects` refusant tout accès ultérieur (`403 ACCESS_DENIED`) | [privacy.py](../../src/maintidoc/security/privacy.py), [api.py](../../src/maintidoc/security/api.py), [governance.py](../../src/maintidoc/security/governance.py) |
 | Pseudonymisation logs/traces | `pseudonymize_subject` & `Span.subject(...)` (HMAC-SHA256 via `MAINTIDOC_OBSERVABILITY_HMAC_KEY`), mode `off` vérifié sans écriture brute | [observability.py](../../src/maintidoc/observability.py) |
-| Démonstration & régressions | `verify_s5.py` `PASS` ; régression locale complète **`1 352 PASS, 1 skip, 0 échec`** ; suite de référence **`692 PASS, 0 skip, 0 échec`** | [S5_README.md](S5_README.md), `data/phase5/s5/review.json` (`56dbabb0...`), `local-regression.xml` (`30be56bb...`), `reference-regression.xml` (`5f8cd02d...`) |
+| Démonstration & régressions | `verify_s5.py` `PASS` ; `test_security_s5_privacy.py` **`5 PASS`** ; régression locale complète **`1 353 PASS, 1 skip, 0 échec`** ; suite de référence **`692 PASS, 0 skip, 0 échec`** | [S5_README.md](S5_README.md), `data/phase5/s5/review.json` (`56dbabb0...`), `local-regression.xml` (`6695da3e...`), `reference-regression.xml` (`d90bb02b...`) |
 
-**Décision attendue :** Acceptation humaine de `P5-S5` (Template A). `P5-S6`, `P5-S7` et Phase 7 restent fermés.
+**Clôture humaine P5-S5 (`CHG-0336`) :** Accord propriétaire exact `« J'accepte P5-S5 »` lié aux empreintes dans `data/phase5/s5/closure-approval.json`. `P5-S6`, `P5-S7` et Phase 7 restent fermés.
