@@ -7,6 +7,7 @@ services:
       POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?required}
     ports: ["127.0.0.1:${MAINTIDOC_S4_PG_PORT:-15441}:5432"]
     volumes: ["pgdata:/var/lib/postgresql"]
+    security_opt: ["no-new-privileges:true"]
     healthcheck:
       test: ["CMD-SHELL", "pg_isready -U maintidoc -d maintidoc"]
       interval: 3s
@@ -14,7 +15,9 @@ services:
       retries: 20
   minio:
     image: maintidoc-minio:s1-20251015
-    user: "0:0"
+    user: "1000:1000"
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       MINIO_ROOT_USER: ${MINIO_ROOT_USER:?required}
       MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:?required}
@@ -22,6 +25,8 @@ services:
     volumes: ["objects:/data"]
   qdrant:
     image: qdrant/qdrant@sha256:9bfc89f9914fc14876a88c05270685921a55b8877b254a98bcc1cc2f0a424cd2
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
     environment:
       QDRANT__CLUSTER__ENABLED: "false"
       QDRANT__TELEMETRY_DISABLED: "true"
