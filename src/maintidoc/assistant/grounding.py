@@ -296,9 +296,16 @@ def apply_review(value,review,has_photo=False):
     if (value.get('decision')=='clarify' and not value.get('claims') and not has_photo
             and review.get('answer_coverage')=='unrelated'):
         return safe_response(NO_DOCUMENTED_FACT,False)
-    if review.get('answer_coverage')=='unrelated':
+    coverage=review.get('answer_coverage')
+    if (coverage=='unrelated' and not has_photo and value.get('decision')=='answer'
+            and value.get('claims') and all(review['supported'])):
+        # P7-S2 Lot 6: every claim is quote-verified and judged supported; a
+        # coverage-only doubt keeps the claims with a clarification (answer + clarify)
+        # instead of a claim-less refusal. Contradiction/role/photo gates ran above.
+        coverage='ambiguous'
+    if coverage=='unrelated':
         return safe_response(MORE_CONTEXT_REQUIRED,has_photo)
-    if review.get('answer_coverage')=='ambiguous' and not has_photo:
+    if coverage=='ambiguous' and not has_photo:
         answer = safe_response(_with_clarification_detail(MORE_CONTEXT_REQUIRED,review.get('clarification_detail')))
         answer['claims'] = deepcopy(value['claims'])
         return answer
@@ -330,6 +337,64 @@ def check_receipt(result):
 _VERIFIED_SOURCES: ContextVar[set[tuple[str, str, int, str, str]] | None] = ContextVar(
     'maintidoc_verified_sources', default=None
 )
+
+
+class _ProcessPdfHashes:
+    """P7-S2 Lot 6: bounded, short-lived process cache of verified (subject, index,
+    policy revision, generation, sha256) tuples. Only used where a request-scoped
+    cache is active. Any key component change (revocation -> new policy revision,
+    re-ingestion -> new generation/sha) misses. Disable with
+    MAINTIDOC_PDF_HASH_CACHE_SECONDS=0."""
+
+    def __init__(self, max_items=256):
+        import threading
+        self._lock = threading.Lock()
+        self._items = {}
+        self._max = max_items
+
+    @staticmethod
+    def ttl():
+        import os
+        raw = os.environ.get('MAINTIDOC_PDF_HASH_CACHE_SECONDS', '300')
+        try:
+            value = int(raw)
+        except ValueError:
+            return 300
+        return value if 0 <= value <= 900 else 300
+
+    def hit(self, key):
+        import time
+        ttl = self.ttl()
+        if ttl == 0:
+            return False
+        with self._lock:
+            stamp = self._items.get(key)
+            if stamp is None:
+                return False
+            if time.monotonic() - stamp > ttl:
+                self._items.pop(key, None)
+                return False
+            return True
+
+    def add(self, key):
+        import time
+        if self.ttl() == 0:
+            return
+        with self._lock:
+            if len(self._items) >= self._max:
+                self._items.pop(next(iter(self._items)))
+            self._items[key] = time.monotonic()
+
+    def clear(self):
+        with self._lock:
+            self._items.clear()
+
+
+_PROCESS_PDF_HASHES = _ProcessPdfHashes()
+
+
+def process_pdf_hashes():
+    return _PROCESS_PDF_HASHES
 
 
 @contextmanager
@@ -365,17 +430,23 @@ def authorize_packet(index,subject,index_id,policy_revision,generation_id,source
             for key,expected in [('generation_id',generation_id),('index_id',index_id),('source_sha256',source_sha256)]:
                 if key in e and (e[key]!=expected or record.payload.get(key)!=expected):
                     raise IngestionError('CONSISTENCY_FAILED')
-    with span('request.integrity_pdf'):
+    with span('request.integrity_pdf') as pdf_span:
         cache = _VERIFIED_SOURCES.get()
         cache_key = (subject, index_id, policy_revision, generation_id, source_sha256)
-        if cache is not None and cache_key in cache:
+        if cache is not None and (cache_key in cache or _PROCESS_PDF_HASHES.hit(cache_key)):
+            # ACL/active-row/record checks above and below still run every call;
+            # only the full-PDF re-hash of an immutable generation is reused.
+            cache.add(cache_key)
+            pdf_span.count(cache_hits=1, cache_misses=0)
             source = b''
         else:
+            pdf_span.count(cache_hits=0, cache_misses=1)
             source = index.ingestion.source(subject, generation_id)
             if digest(source) != source_sha256:
-                raise IngestionError('CONSISTENCY_FAILED')
+                raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_CHECKSUM_MISMATCH')
             if cache is not None:
                 cache.add(cache_key)
+                _PROCESS_PDF_HASHES.add(cache_key)
     with span('request.integrity_active'):
         current,_=index._active(subject,index_id)
         if current['policy_revision']!=policy_revision or current.get('manifest')!=initial_manifest:

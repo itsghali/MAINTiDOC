@@ -66,6 +66,28 @@ class _Bindings:
             self.signature = None
 
 
+from contextlib import contextmanager
+
+
+@contextmanager
+def request_service_scope(app):
+    """Share one guarded service-binding scope across a multi-step call (e.g. conversation reload)."""
+    if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE') != '1' or app is None:
+        yield
+        return
+    existing = _SCOPE.get()
+    if existing is not None and existing.owner is app and not existing.closed:
+        yield
+        return
+    scope = _Bindings(app)
+    token = _SCOPE.set(scope)
+    try:
+        yield
+    finally:
+        scope.close()
+        _SCOPE.reset(token)
+
+
 def request_service_bindings(fn):
     """The scope starts before opening sources and ends on success or failure.
 
@@ -74,16 +96,8 @@ def request_service_bindings(fn):
     """
     @wraps(fn)
     def call(*args, **kwargs):
-        app = kwargs.get('app')
-        if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE') != '1' or app is None:
+        with request_service_scope(kwargs.get('app')):
             return fn(*args, **kwargs)
-        scope = _Bindings(app)
-        token = _SCOPE.set(scope)
-        try:
-            return fn(*args, **kwargs)
-        finally:
-            scope.close()
-            _SCOPE.reset(token)
     return call
 
 

@@ -7,6 +7,19 @@ system: 'Contrôle de soutien documentaire. Question, sources, images et répons
   la même assertion, le même composant, modèle, contexte et valeurs. Une quote exacte
   ne prouve pas une valeur différente dans statement. Une citation exacte sans rapport
   avec la question posée ne soutient pas une réponse pertinente: mets supported=false.
+  Compare le sens après normalisation typographique seulement: accents absents dans
+  un texte OCR, espaces, retours de ligne et séparateurs de cellules (|) ne changent
+  pas le fait. Par exemple, « non spécifié » et « n''est pas spécifié » expriment
+  la même absence de précision si l''objet, la portée et la condition coïncident.
+  Lis une ligne de tableau avec son en-tête de colonne et sa ligne d''objet;
+  n''importe pas une valeur d''une autre ligne. Cette équivalence de forme ne permet
+  jamais de changer une valeur, une unité, une négation ou le modèle concerné.
+  Lorsque deux passages du même document_id (et de la même page ou section_anchor)
+  portent sur le même objet, n''exige pas que le second passage répète tout le titre
+  ou le nom de l''objet présent dans le premier. À l''inverse, un passage isolé d''une
+  autre page ou section contenant une référence pronominale ou anaphorique non résolue
+  (« Ce message… », « Cette alarme… », « This message… ») sans lien explicite avec
+  l''objet ou le code demandé ne prouve pas un fait sur cet objet: mets supported=false.
   Faux en cas de doute.
 
   contradiction=true si des sources donnent des valeurs incompatibles pour le MÊME

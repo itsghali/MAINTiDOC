@@ -9,6 +9,7 @@ def main():
     args=parser.parse_args();config=json.loads(args.runtime.read_text(encoding='utf-8'))
     logger=logging.getLogger('maintidoc.security.oidc');logger.setLevel(logging.INFO);logger.addHandler(logging.StreamHandler())
     os.environ.update(config)
+    os.environ.setdefault('MAINTIDOC_STARTUP_PREWARM', '1')
     origin=urlsplit(config['MAINTIDOC_WEB_ORIGIN'])
     if origin.hostname not in {'127.0.0.1','localhost'}:raise ValueError('Local launch only')
     uvicorn.run('maintidoc.security.web:from_environment',factory=True,host='127.0.0.1',port=origin.port,

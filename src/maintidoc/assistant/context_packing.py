@@ -7,6 +7,55 @@ from collections import Counter
 from maintidoc.ingestion.model import IngestionError
 
 
+_NEGATIONS = frozenset({"no", "not", "non", "none", "sans", "aucun", "aucune", "absence", "never", "jamais", "pas", "ni", "without"})
+
+
+def identity_only_fragment(payload, question):
+    """Recognize a short label that repeats the question's identity, not an answer.
+
+    This only affects ranking. The caller retains every verified candidate and
+    may still select the fragment when no more informative passage exists.
+    Tables, quantities, negations and sentence-like text remain eligible.
+    """
+    from maintidoc.assistant.generic_ranking import terms
+    from maintidoc.assistant.candidate_ranking import lexical_tokens
+
+    if payload.get("element_type", "paragraph") not in {"paragraph", "ocr_text"}:
+        return False
+    raw = payload.get("text", "")
+    if not isinstance(raw, str) or len(raw.strip()) > 90 or not raw.strip():
+        return False
+    if re.search(r"[.!?;:=]", raw):
+        return False
+    words = terms(raw)
+    if not words or len(words) > 8 or set(lexical_tokens(raw)) & _NEGATIONS:
+        return False
+    if re.search(r"\d+(?:[.,]\d+)?\s*(?:%|°[CF]|mV|kV|V|mA|A|kW|W|kg|mm|cm|m|kPa|Pa|bar|ms|min|h)\b", raw):
+        return False
+    question_words = terms(question)
+    identity_label = re.match(
+        r"\s*(?:equipment|equipement|device|asset|document|manual|manuel)\b",
+        raw.casefold(),
+    ) is not None
+    return bool(words & question_words) and (identity_label or len(words - question_words) <= 2)
+
+
+def prioritize_informative(ranked, question):
+    """Put answer-bearing candidates before identity labels, preserving the tail.
+
+    Keep one leading identity fragment for source orientation. Never add or
+    discard a candidate, score, source or page; downstream caps still apply.
+    """
+    ranked = list(ranked)
+    informative = [pair for pair in ranked if not identity_only_fragment(pair[0].payload, question)]
+    if not informative:
+        return ranked
+    labels = [pair for pair in ranked if identity_only_fragment(pair[0].payload, question)]
+    if not labels:
+        return ranked
+    return [*informative[:1], *labels[:1], *informative[1:], *labels[1:]]
+
+
 def contextual_manifest(manifest):
     from maintidoc.context_index import CONTEXT_SCHEMA
     from maintidoc.chunk_representation import CANDIDATE_POLICY
@@ -170,6 +219,21 @@ def document_titles_context(titles):
         yield
     finally:
         _DOCUMENT_TITLES.reset(token)
+
+
+def prompt_sources(evidence, *, include_document=False, document_titles=None):
+    """Build prompt source dicts preserving section_anchor and multi-doc titles."""
+    titles = document_titles if document_titles is not None else (_DOCUMENT_TITLES.get() or {})
+    multi_doc = len({(item['document_id'], item['version'], item.get('source_sha256')) for item in evidence}) > 1
+    sources = []
+    for item in evidence:
+        source = prompt_source(item, include_document=include_document)
+        if multi_doc:
+            title = titles.get(item.get('source_sha256'))
+            if isinstance(title, str) and title.strip():
+                source['document_title'] = title.strip()[:120]
+        sources.append(source)
+    return sources
 
 
 def documentary_prompt_sources(evidence, *, document_titles=None):

@@ -118,6 +118,10 @@ export interface SavedSessionEntry {
   status: string;
 }
 
+export interface HealthStatus {
+  status: 'starting' | 'warming' | 'ready' | 'degraded' | 'unavailable';
+}
+
 export interface EquipmentHistory {
   equipment_id: string;
   demo_fictional: true;

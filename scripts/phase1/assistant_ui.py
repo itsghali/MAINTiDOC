@@ -3,6 +3,14 @@ import os
 import time
 from contextlib import nullcontext
 import streamlit as st
+from maintidoc.assistant.documentary_profile import PROFILE, resolve_documentary_profile, require_documentary_profile
+
+# Unprofiled legacy demo launchers retain their existing behavior.
+if PROFILE in os.environ:
+    _profile = resolve_documentary_profile()
+    _profile.apply()
+    import assistant_service as _documentary_adapter
+    require_documentary_profile(_documentary_adapter, _profile)
 from assistant_service import authorize_result
 from image_import import registered_images
 from manual_import import ManualImportError
@@ -14,7 +22,7 @@ from presentation_data import render_page
 def ask(document,question,visual,photo,pages,images,context,progress):
     from maintidoc.assistant.live_workflow import ask_workflow
     options = {}
-    if os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1':
+    if PROFILE in os.environ or os.environ.get('MAINTIDOC_GENERIC_PREVIEW') == '1':
         import assistant_service
         options['app'] = assistant_service
     return ask_workflow(document,question,visual,photo,pages,images,context,progress,

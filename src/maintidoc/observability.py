@@ -57,10 +57,20 @@ NAMES = frozenset({
     'ollama.version', 'ollama.tags', 'ollama.residency', 'ollama.model_check',
     'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify',
     'ollama.unload', 'ollama.request', 'storage.request',
+    'http.request', 'auth.session_resolve', 'auth.keycloak_introspect', 'auth.token_validate', 'auth.authorization',
+    'job.reserve', 'job.queue_wait', 'job.execute', 'job.readiness_wait',
+    'runtime.memory_admission', 'runtime.prewarm',
+    'conversation.submit', 'conversation.reload',
+    'storage.minio_read', 'storage.postgres_query', 'storage.qdrant_search',
+    'worker.create', 'worker.torch_import', 'worker.model_load',
+    'citation.validate', 'request.health', 'request.runtime_status',
 })
 COUNTS = frozenset({'candidate_count', 'result_count', 'index_count', 'page_count',
                     'depth', 'rrf_k', 'timing_available', 'model_calls', 'mcp_calls',
-                    'worker_reused', 'cache_hits', 'cache_misses', 'rerank_count'})
+                    'worker_reused', 'cache_hits', 'cache_misses', 'rerank_count',
+                    'http_status', 'turn_count',
+                    'admission_warm', 'admission_warming', 'admission_degraded',
+                    'memory_admitted', 'memory_refused', 'memory_measured'})
 MEASUREMENTS = frozenset({
     'load_duration_ns', 'prompt_eval_duration_ns', 'eval_duration_ns', 'total_duration_ns',
     'prompt_eval_count', 'eval_count', 'model_loading_seconds', 'inference_api_seconds',
@@ -72,6 +82,9 @@ MEASUREMENTS = frozenset({
     'request_encode_seconds', 'request_pipe_write_seconds', 'request_decode_seconds',
     'worker_reply_wait_seconds', 'reply_encode_seconds', 'reply_pipe_seconds',
     'runtime_versions_seconds', 'asset_identity_seconds',
+    'queue_wait_seconds', 'cold_load_seconds',
+    'readiness_wait_seconds', 'commit_available_bytes', 'commit_required_bytes',
+    'commit_headroom_bytes', 'physical_available_bytes', 'commit_deficit_bytes',
 })
 EXCEPTIONS = frozenset({
     'IngestionError', 'SecurityError', 'HTTPError', 'URLError', 'TimeoutError',
@@ -123,6 +136,11 @@ def describe_failure(error):
     else:
         code = getattr(error, 'code', None)
         category = CATEGORIES.get(code, 'operation_failed') if isinstance(code, str) else 'operation_failed'
+        reason = getattr(error, 'reason', None)
+        if isinstance(reason, str):
+            from maintidoc.ingestion.model import CONSISTENCY_REASONS
+            if reason in CONSISTENCY_REASONS:
+                diagnostic['reason'] = reason
     diagnostic['category'] = category
     return diagnostic
 
@@ -464,7 +482,7 @@ def correlation_id():
 
 
 @contextmanager
-def span(name):
+def span(name, *, correlation_id_override=None):
     if name not in NAMES:
         raise ValueError('OBSERVABILITY_UNKNOWN_SPAN')
     parent = ACTIVE.get()
@@ -474,8 +492,13 @@ def span(name):
     order = now.strftime('%Y%m%dT%H%M%S%fZ') + run_id
     sampled = parent.sampled if parent else (
         owner.config.mode != 'off' and random.random() < owner.config.sample_rate)
+    corr_id = (
+        correlation_id_override
+        if (isinstance(correlation_id_override, str) and len(correlation_id_override) == 36)
+        else (parent.correlation_id if parent else str(uuid4()))
+    )
     current = Span(owner, name, run_id, parent.trace_id if parent else run_id,
-                   parent.correlation_id if parent else str(uuid4()),
+                   corr_id,
                    parent.run_id if parent else None,
                    parent.dotted_order + '.' + order if parent else order,
                    now.isoformat(), time.perf_counter(), sampled)
@@ -499,12 +522,17 @@ def span(name):
                                     if key in COUNTS or key in MEASUREMENTS
                                 }))
         if sampled:
+            event_meta = dict(owner.versions, **current.metadata)
+            if current.status == 'error' and isinstance(current.failure, dict):
+                safe_failure = {k: current.failure[k] for k in ('exception_class', 'cause_class', 'category', 'reason', 'http_status') if k in current.failure}
+                if safe_failure:
+                    event_meta['failure'] = safe_failure
             owner.emit(dict(schema_revision=1, name=name, run_id=run_id, trace_id=current.trace_id,
                             correlation_id=current.correlation_id,
                             parent_run_id=current.parent_run_id, dotted_order=current.dotted_order,
                             start_time=current.start_time, end_time=datetime.now(timezone.utc).isoformat(),
                             duration_ms=duration,
-                            status=current.status, metadata=dict(owner.versions, **current.metadata)))
+                            status=current.status, metadata=event_meta))
 
 
 def observed(name):
@@ -532,7 +560,9 @@ def worker_environment(environment):
              'VIRTUAL_ENV','CUDA_VISIBLE_DEVICES','CUDA_MODULE_LOADING','CUDA_DEVICE_ORDER',
              'CUBLAS_WORKSPACE_CONFIG','TOKENIZERS_PARALLELISM','OMP_NUM_THREADS','MKL_NUM_THREADS',
              'OLLAMA_HOST','OLLAMA_MODELS','OLLAMA_KEEP_ALIVE','OLLAMA_MAX_LOADED_MODELS',
-             'OLLAMA_NUM_PARALLEL','OLLAMA_FLASH_ATTENTION','OLLAMA_KV_CACHE_TYPE'}
+             'OLLAMA_NUM_PARALLEL','OLLAMA_FLASH_ATTENTION','OLLAMA_KV_CACHE_TYPE',
+             # R1-B: the CPU worker rechecks the same measured admission policy.
+             'MAINTIDOC_MEMORY_HEADROOM_GB','MAINTIDOC_MEMORY_COSTS_FILE'}
     return {**{k:v for k,v in environment.items() if k.upper() in allowed},
             **configuration,
             **runtime.offline_environment(),

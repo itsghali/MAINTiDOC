@@ -4,6 +4,7 @@ import type {
   Conversation,
   ConversationSummary,
   DocumentEntry,
+  HealthStatus,
   SessionInfo,
   Turn,
   TurnState,
@@ -30,6 +31,25 @@ function isActiveTurn(turn: Turn): boolean {
 const TRANSIENT_READ_ERRORS = new Set(['RESOURCE_LIMIT', 'AUTHORITY_UNAVAILABLE', 'STORAGE_UNAVAILABLE']);
 /** Extra reads allowed for a complete turn whose answer could not be re-authorized transiently. */
 const MAX_TRANSIENT_RECHECKS = 8;
+/** Elapsed polling duration after which an active turn displays a clear long-wait hint. */
+const ACTIVE_POLL_SLOW_MS = 120_000;
+
+function mergePolledConversation(prev: Conversation | null, next: Conversation): Conversation {
+  if (!prev || prev.conversation_id !== next.conversation_id) return next;
+  const prevById = new Map(prev.turns.map((t) => [t.turn_id, t]));
+  return {
+    ...next,
+    turns: next.turns.map((t) => {
+      if (t.state === 'complete' && !t.verified_answer && !t.error && t.session_id) {
+        const prior = prevById.get(t.turn_id);
+        if (prior && prior.session_id === t.session_id && prior.verified_answer) {
+          return { ...t, verified_answer: prior.verified_answer };
+        }
+      }
+      return t;
+    }),
+  };
+}
 
 function needsRecheck(turn: Turn): boolean {
   return (
@@ -42,7 +62,7 @@ function needsRecheck(turn: Turn): boolean {
 }
 
 /** Status banner text once no turn is active: success only for a verified, complete last turn. */
-function settledStatus(convo: Conversation): string {
+function settledStatus(convo: Conversation, recheckTimedOut = false): string {
   const last = convo.turns.length > 0 ? convo.turns[convo.turns.length - 1] : null;
   if (!last) return '';
   if (last.state === 'complete' && last.verified_answer) {
@@ -50,6 +70,9 @@ function settledStatus(convo: Conversation): string {
   }
   if (last.state === 'cancelled') {
     return `Demande annulée (${last.error ?? 'EXECUTION_CANCELLED'}).`;
+  }
+  if (recheckTimedOut && last.error) {
+    return `Vérification expirée (${last.error}). Cliquez sur Actualiser pour réessayer.`;
   }
   return `Réponse indisponible (${last.error ?? 'EXECUTION_FAILED'}).`;
 }
@@ -79,6 +102,7 @@ export function App() {
   const [selectedEvidence, setSelectedEvidence] = useState<VerifiedEvidence | null>(null);
   const [equipmentId, setEquipmentId] = useState('');
   const [equipmentResult, setEquipmentResult] = useState('');
+  const [healthStatus, setHealthStatus] = useState<HealthStatus['status'] | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   selectedIdRef.current = selectedId;
@@ -91,6 +115,7 @@ export function App() {
     setDocuments([]);
     setSelectedEvidence(null);
     setEquipmentResult('');
+    setHealthStatus(null);
   }, []);
 
   const api = useMemo(
@@ -168,6 +193,39 @@ export function App() {
 
   useEffect(() => {
     if (!sessionSubject) return;
+    let cancelled = false;
+    let timer: number | undefined;
+    const checkHealth = async () => {
+      try {
+        const res = await api.getHealth();
+        if (cancelled) return;
+        setHealthStatus(res.status);
+        // R1-B: poll quickly while the runtime prepares; slowly while degraded or
+        // unavailable so a server-side bounded retry and recovery become visible.
+        if (res.status === 'starting' || res.status === 'warming') {
+          timer = window.setTimeout(() => {
+            void checkHealth();
+          }, 5000);
+        } else if (res.status === 'degraded' || res.status === 'unavailable') {
+          timer = window.setTimeout(() => {
+            void checkHealth();
+          }, 30000);
+        }
+      } catch {
+        // Ignore transient health probe errors; regular requests enforce auth/availability.
+      }
+    };
+    void checkHealth();
+    return () => {
+      cancelled = true;
+      if (timer !== undefined) {
+        window.clearTimeout(timer);
+      }
+    };
+  }, [api, sessionSubject]);
+
+  useEffect(() => {
+    if (!sessionSubject) return;
     const onVisibility = () => {
       if (!document.hidden) {
         void refreshSession(false);
@@ -192,12 +250,33 @@ export function App() {
     let cancelled = false;
     let timer: number | undefined;
     let transientRechecks = 0;
+    const pollStartedAt = Date.now();
 
     const poll = async () => {
       try {
-        const convo = await api.getConversation(selectedId);
+        const lightPoll = hasPendingTurn;
+        let convo = await api.getConversation(
+          selectedId,
+          lightPoll ? { includeCompletedAnswers: false } : undefined
+        );
         if (cancelled) return;
-        setActiveConversation(convo);
+        if (lightPoll && !convo.turns.some(isActiveTurn)) {
+          // The settled job view already re-authorized its answer. Render it now,
+          // then re-authorize every older turn before treating the read as final.
+          setActiveConversation((prev) => mergePolledConversation(prev, convo));
+          try {
+            convo = await api.getConversation(selectedId);
+          } catch (error) {
+            if (error instanceof ApiClientError && error.status === 403) {
+              setActiveConversation(null);
+            }
+            throw error;
+          }
+          if (cancelled) return;
+        }
+        setActiveConversation((prev) =>
+          lightPoll ? mergePolledConversation(prev, convo) : convo
+        );
         if (!convo.turns.some(isActiveTurn)) {
           // A finished turn whose answer hit a transient read error is read again (bounded)
           // instead of freezing the banner on that error.
@@ -205,10 +284,14 @@ export function App() {
             transientRechecks += 1;
             setStatus('Vérification de la réponse…');
           } else {
-            setStatus(settledStatus(convo));
+            const timedOut =
+              convo.turns.some(needsRecheck) && transientRechecks >= MAX_TRANSIENT_RECHECKS;
+            setStatus(settledStatus(convo, timedOut));
             void loadSidebar().catch(() => {});
             return;
           }
+        } else if (Date.now() - pollStartedAt >= ACTIVE_POLL_SLOW_MS) {
+          setStatus('Traitement long en cours. Vous pouvez actualiser ou annuler le tour.');
         }
       } catch (err) {
         if (cancelled) return;
@@ -231,7 +314,7 @@ export function App() {
         window.clearTimeout(timer);
       }
     };
-  }, [api, handleError, shouldPoll, loadSidebar, selectedId, sessionSubject]);
+  }, [api, handleError, hasPendingTurn, shouldPoll, loadSidebar, selectedId, sessionSubject]);
 
   const handleCreateConversation = async () => {
     if (creatingConversation) return;
@@ -357,6 +440,27 @@ export function App() {
         <span className="app-header-subtitle">Assistance documentaire maintenance</span>
         <div className="app-header-meta">
           <span className="badge">{platform.platformLabel}</span>
+          {session && healthStatus && (
+            <span
+              className={
+                healthStatus === 'warming' || healthStatus === 'starting'
+                  ? 'badge badge-warn'
+                  : healthStatus === 'degraded' || healthStatus === 'unavailable'
+                    ? 'badge badge-error'
+                    : 'badge'
+              }
+            >
+              {healthStatus === 'starting'
+                ? 'Démarrage…'
+                : healthStatus === 'warming'
+                  ? 'Chargement des modèles… (les questions attendent la fin)'
+                  : healthStatus === 'degraded'
+                    ? 'Mode dégradé (mémoire insuffisante pour la configuration normale)'
+                    : healthStatus === 'unavailable'
+                      ? 'Service temporairement indisponible (mémoire)'
+                      : 'Modèles prêts'}
+            </span>
+          )}
           {session && (
             <>
               <span>{session.subject}</span>
@@ -571,24 +675,44 @@ export function App() {
                           <p>{turn.verified_answer.answer.clarification}</p>
                         )}
 
-                        {turn.verified_answer.evidence.length > 0 && (
-                          <>
-                            <h3>Preuves citées</h3>
-                            <div className="evidence-list">
-                              {turn.verified_answer.evidence.map((ev) => (
-                                <button
-                                  key={ev.evidence_id}
-                                  type="button"
-                                  className="evidence-btn"
-                                  onClick={() => setSelectedEvidence(ev)}
-                                >
-                                  {ev.evidence_id} · page {ev.page}
-                                  {ev.kind === 'visual' ? ' · preuve visuelle' : ''}
-                                </button>
-                              ))}
-                            </div>
-                          </>
-                        )}
+                        {(() => {
+                          // P7-S2 Lot 6: "Preuves citées" lists only evidence referenced by a claim
+                          // or calculation; other retrieved passages stay available, collapsed.
+                          const va = turn.verified_answer;
+                          const citedIds = new Set<string>([
+                            ...va.answer.claims.map((c) => c.source_id),
+                            ...(va.calculation?.source_ids ?? []),
+                          ]);
+                          const cited = va.evidence.filter((ev) => citedIds.has(ev.evidence_id));
+                          const others = va.evidence.filter((ev) => !citedIds.has(ev.evidence_id));
+                          const renderEvidence = (ev: (typeof va.evidence)[number]) => (
+                            <button
+                              key={ev.evidence_id}
+                              type="button"
+                              className="evidence-btn"
+                              onClick={() => setSelectedEvidence(ev)}
+                            >
+                              {ev.evidence_id} · page {ev.page}
+                              {ev.kind === 'visual' ? ' · preuve visuelle' : ''}
+                            </button>
+                          );
+                          return (
+                            <>
+                              {cited.length > 0 && (
+                                <>
+                                  <h3>Preuves citées</h3>
+                                  <div className="evidence-list">{cited.map(renderEvidence)}</div>
+                                </>
+                              )}
+                              {others.length > 0 && (
+                                <details className="evidence-others">
+                                  <summary>Autres passages consultés ({others.length})</summary>
+                                  <div className="evidence-list">{others.map(renderEvidence)}</div>
+                                </details>
+                              )}
+                            </>
+                          );
+                        })()}
                       </div>
                     )}
                   </article>

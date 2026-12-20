@@ -7,10 +7,27 @@ import sys
 from maintidoc.config import get_runtime_settings
 
 
+CONSISTENCY_REASONS = frozenset({
+    "RUNTIME_REVISION_INCOMPATIBLE",
+    "PAYLOAD_DECODE_FAILED",
+    "PAYLOAD_CHECKSUM_MISMATCH",
+    "CHECKPOINT_INVALID",
+    "STORAGE_KEY_MISMATCH",
+    "REVISION_MISMATCH",
+    "BUDGET_MISMATCH",
+    "JOB_BINDING_MISMATCH",
+    # R1-B resource admission reasons (sanitized, no memory figures).
+    "READINESS_WAIT_EXCEEDED",
+    "RUNTIME_UNAVAILABLE",
+    "MEMORY_ADMISSION_REFUSED",
+})
+
+
 class IngestionError(Exception):
     """Sanitized public error: no document content, credentials or backend details."""
-    def __init__(self, code):
+    def __init__(self, code, *, reason=None):
         self.code = code
+        self.reason = reason if (isinstance(reason, str) and reason in CONSISTENCY_REASONS) else None
         super().__init__(code)
 
 

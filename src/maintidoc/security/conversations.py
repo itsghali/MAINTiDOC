@@ -5,7 +5,10 @@ re-authorizes completed answers from SessionStore via Documentary.load.
 """
 from __future__ import annotations
 
+import inspect
+import re
 import time
+import unicodedata
 
 from maintidoc.assistant.conversations import (
     Conversation,
@@ -20,6 +23,8 @@ from maintidoc.assistant.conversations import (
     TurnSubmissionResponse,
     VerifiedAnswer,
 )
+from maintidoc.assistant.grounding import verified_pdf_context
+from maintidoc.assistant.service_bindings import request_service_scope
 from maintidoc.ingestion.model import IngestionError
 from maintidoc.security.identity import SecurityError
 
@@ -34,6 +39,53 @@ _JOB_TO_TURN_STATE: dict[str, TurnState] = {
 
 # Pauses between Documentary.load attempts for a completed turn (~0.75 s worst case, 4 attempts).
 _COMPLETED_LOAD_RETRY_DELAYS: tuple[float, ...] = (0.1, 0.25, 0.4)
+
+
+_FOLLOWUP_START = re.compile(
+    r'^(?:et|ou|mais|alors|donc|puis|ensuite|aussi|sinon|and|or|but|so|then|also|otherwise)\b'
+)
+_FOLLOWUP_PHRASE = re.compile(
+    r'\b(?:'
+    r'ce\s+(?:message|defaut|code|probleme|capteur|detecteur|manuel|modele|composant|parametre|tableau)|'
+    r'cette\s+(?:erreur|alarme|panne|piece|valeur|tension|procedure|etape|figure|image|page)|'
+    r'ces\s+(?:etapes|erreurs|alarmes|valeurs|pieces|codes|messages|defauts)|'
+    r'celui[- ]?(?:ci|la)|celle[- ]?(?:ci|la)|ceux[- ]?(?:ci|la)|celles[- ]?(?:ci|la)|'
+    r'(?:le|la|les)\s+(?:corriger|reparer|regler|verifier|remplacer|nettoyer|reinitialiser|acquitter|traiter|tester)|'
+    r'this\s+(?:message|error|alarm|fault|code|issue|problem|sensor|detector|manual|model|part|step|value|figure)|'
+    r'these\s+(?:steps|errors|alarms|faults|values|parts|codes|messages)|'
+    r'that\s+(?:one|message|error|alarm|fault|code|issue|step|value)|'
+    r'(?:fix|reset|clear|check|verify|replace|repair|clean|test)\s+(?:it|them)|'
+    r'its\s+\w+|their\s+\w+|the\s+same\b|precedent\w*|previous|above'
+    r')\b'
+)
+_ELLIPTICAL_PRONOUN = re.compile(
+    r'\b(?:il|elle|ils|elles|le|la|les|lui|leur|en|y|ca|cela|it|them|they|that|this|these|those)\b'
+)
+
+
+def _needs_multiturn_context(question: str) -> bool:
+    """Return True only for elliptical/anaphoric follow-ups, never self-contained questions."""
+    norm = unicodedata.normalize('NFKD', question.casefold())
+    folded = ''.join(ch for ch in norm if not unicodedata.combining(ch))
+    folded = ' '.join(re.findall(r"[\w'-]+", folded))
+    if not folded:
+        return False
+    if _FOLLOWUP_START.search(folded) or _FOLLOWUP_PHRASE.search(folded):
+        return True
+    words = folded.split()
+    return len(words) <= 5 and bool(_ELLIPTICAL_PRONOUN.search(folded))
+
+
+def _needs_topic_hint(question: str) -> bool:
+    """P7-S2 Lot 6: short question naming no model/reference (no digit token), e.g.
+    "causes possible voyant orange ?" after a SAN-LAB 2000 turn. Only the previous
+    question text is carried (never answer values), to avoid value pollution."""
+    norm = unicodedata.normalize('NFKD', question.casefold())
+    folded = ''.join(ch for ch in norm if not unicodedata.combining(ch))
+    words = re.findall(r"[\w'-]+", folded)
+    if not words or len(words) > 6:
+        return False
+    return not any(any(ch.isdigit() for ch in w) for w in words)
 
 
 class ConversationFacade:
@@ -90,7 +142,14 @@ class ConversationFacade:
             raise IngestionError('ACCESS_DENIED')
         return persisted
 
-    def _reauthorize_turn(self, app, conversation_id: str, turn: Turn) -> Turn:
+    def _reauthorize_turn(
+        self,
+        app,
+        conversation_id: str,
+        turn: Turn,
+        *,
+        include_completed_answers: bool = True,
+    ) -> Turn:
         if turn.state in {'queued', 'running', 'cancelling'} and turn.job_id and self.jobs is not None:
             try:
                 job_view = self.jobs.view(app, turn.job_id)
@@ -133,13 +192,18 @@ class ConversationFacade:
             return turn
 
         if turn.state == 'complete' and turn.session_id:
+            if not include_completed_answers:
+                return Turn(**{**turn.model_dump(), 'verified_answer': None})
             # Always re-authorize completed runs against current user rights and authority stamp.
             try:
                 loaded = self._load_completed(app, turn.session_id)
                 verified = VerifiedAnswer.model_validate(loaded)
                 return Turn(**{**turn.model_dump(), 'verified_answer': verified, 'error': None})
             except IngestionError as error:
-                return Turn(**{**turn.model_dump(), 'verified_answer': None, 'error': error.code})
+                from maintidoc.ingestion.model import CONSISTENCY_REASONS
+                reason = getattr(error, 'reason', None)
+                safe_reason = reason if (isinstance(reason, str) and reason in CONSISTENCY_REASONS) else None
+                return Turn(**{**turn.model_dump(), 'verified_answer': None, 'error': error.code, 'error_reason': safe_reason})
         return turn
 
     def _load_completed(self, app, session_id: str):
@@ -159,33 +223,98 @@ class ConversationFacade:
             time.sleep(delay)
         return self.documentary.load(app, session_id)
 
-    def get_conversation(self, app, conversation_id: str) -> Conversation:
-        app.check()
-        convo = self.store.get(app.SUBJECT, conversation_id)
-        turns = [self._reauthorize_turn(app, conversation_id, t) for t in convo.turns]
-        session_refs: list[str] = []
-        source_refs: list[str] = []
-        for t in turns:
-            if t.session_id and t.session_id not in session_refs:
-                session_refs.append(t.session_id)
-            if t.verified_answer:
-                for ev in t.verified_answer.evidence:
-                    if ev.source_sha256 not in source_refs:
-                        source_refs.append(ev.source_sha256)
-        app.check()
-        return Conversation(
-            conversation_id=convo.conversation_id,
-            title=convo.title,
-            revision=convo.revision,
-            turns=turns,
-            session_refs=session_refs,
-            source_refs=source_refs,
-            created_at=convo.created_at,
-            updated_at=convo.updated_at,
-            expires_at=convo.expires_at,
-        )
+    def get_conversation(
+        self,
+        app,
+        conversation_id: str,
+        *,
+        include_completed_answers: bool = True,
+    ) -> Conversation:
+        from maintidoc.observability import span
+        with span('conversation.reload') as reload_span:
+            app.check()
+            convo = self.store.get(app.SUBJECT, conversation_id)
+            reload_span.count(turn_count=len(convo.turns))
+            with request_service_scope(app), verified_pdf_context(set()):
+                turns = [
+                    self._reauthorize_turn(
+                        app,
+                        conversation_id,
+                        t,
+                        include_completed_answers=include_completed_answers,
+                    )
+                    for t in convo.turns
+                ]
+            session_refs: list[str] = []
+            source_refs: list[str] = [] if include_completed_answers else list(convo.source_refs)
+            for t in turns:
+                if t.session_id and t.session_id not in session_refs:
+                    session_refs.append(t.session_id)
+                if t.verified_answer:
+                    for ev in t.verified_answer.evidence:
+                        if ev.source_sha256 not in source_refs:
+                            source_refs.append(ev.source_sha256)
+            app.check()
+            return Conversation(
+                conversation_id=convo.conversation_id,
+                title=convo.title,
+                revision=convo.revision,
+                turns=turns,
+                session_refs=session_refs,
+                source_refs=source_refs,
+                created_at=convo.created_at,
+                updated_at=convo.updated_at,
+                expires_at=convo.expires_at,
+            )
+
+    def _build_multiturn_context(self, app, convo: Conversation) -> str | None:
+        """Build a bounded, non-citable context summary from recent re-authorized turns."""
+        completed = [t for t in convo.turns if t.state == 'complete' and t.session_id][-2:]
+        if not completed:
+            return None
+        blocks: list[str] = []
+        with request_service_scope(app), verified_pdf_context(set()):
+            for prev in completed:
+                try:
+                    loaded = self._load_completed(app, prev.session_id)
+                    verified = VerifiedAnswer.model_validate(loaded)
+                except (IngestionError, SecurityError, ValueError):
+                    continue
+                claims = verified.answer.get('claims') or []
+                statements = [c.get('statement', '').strip() for c in claims if isinstance(c, dict) and c.get('statement')]
+                summary = ' '.join(statements) if statements else str(verified.answer.get('clarification') or '').strip()
+                q_text = prev.question.strip()
+                if self.governance is not None:
+                    q_text = self.governance.guard.minimize(q_text)
+                    summary = self.governance.guard.minimize(summary)
+                    self.governance.guard.inspect([q_text, summary])
+                if q_text or summary:
+                    blocks.append(f'Q: {q_text[:180]}\nR: {summary[:220]}')
+        if not blocks:
+            return None
+        joined = '\n'.join(blocks)[:600].rstrip()
+        if self.governance is not None:
+            self.governance.guard.inspect(joined)
+        return joined or None
+
+    def _build_topic_hint(self, convo: Conversation) -> str | None:
+        """Previous complete turn's question only; no document load, never evidence."""
+        completed = [t for t in convo.turns if t.state == 'complete' and t.question][-1:]
+        if not completed:
+            return None
+        q_text = completed[0].question.strip()
+        if self.governance is not None:
+            q_text = self.governance.guard.minimize(q_text)
+            self.governance.guard.inspect(q_text)
+        q_text = ' '.join(q_text.split())[:180]
+        return f'Q: {q_text}' if q_text else None
 
     def submit_turn(self, app, conversation_id: str, request: SubmitTurnRequest) -> TurnSubmissionResponse:
+        from maintidoc.observability import span
+        with span('conversation.submit'):
+            return self._submit_turn_inner(app, conversation_id, request)
+
+    def _submit_turn_inner(self, app, conversation_id: str, request: SubmitTurnRequest) -> TurnSubmissionResponse:
         app.check()
         if request.channel not in P7_S1_ACTIVE_CHANNELS:
             raise SecurityError('INVALID_ARGUMENTS', 422)
@@ -221,8 +350,18 @@ class ConversationFacade:
                 deduplicated=True,
             )
 
+        if _needs_multiturn_context(question):
+            conversation_context = self._build_multiturn_context(app, convo)
+        elif _needs_topic_hint(question):
+            conversation_context = self._build_topic_hint(convo)
+        else:
+            conversation_context = None
+
         if self.jobs is not None:
-            job = self.jobs.submit(app, question, request.photo_id)
+            if conversation_context:
+                job = self.jobs.submit(app, question, request.photo_id, conversation_context=conversation_context)
+            else:
+                job = self.jobs.submit(app, question, request.photo_id)
             try:
                 updated, turn, deduplicated = self.store.append_turn(
                     app.SUBJECT,
@@ -249,7 +388,21 @@ class ConversationFacade:
                 deduplicated=deduplicated,
             )
 
-        result = self.documentary.ask(app, question, request.photo_id)
+        if conversation_context:
+            ask_fn = self.documentary.ask
+            try:
+                params = inspect.signature(ask_fn).parameters
+                accepts_ctx = 'conversation_context' in params or any(
+                    p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values()
+                )
+            except (TypeError, ValueError):
+                accepts_ctx = False
+            if accepts_ctx:
+                result = ask_fn(app, question, request.photo_id, conversation_context=conversation_context)
+            else:
+                result = ask_fn(app, question, request.photo_id)
+        else:
+            result = self.documentary.ask(app, question, request.photo_id)
         verified = VerifiedAnswer.model_validate(result)
         updated, turn, deduplicated = self.store.append_turn(
             app.SUBJECT,

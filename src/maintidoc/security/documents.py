@@ -1,5 +1,6 @@
 """Request-owned adapters around existing documentary services and graph."""
 import hashlib
+import os
 import io
 import secrets
 import sqlite3
@@ -105,8 +106,15 @@ class Photos:
         with self.db() as conn:return conn.execute('DELETE FROM photos WHERE expires<=?',(int(time.time()),)).rowcount
 
 
+def _idp_recheck_seconds():
+    raw=os.environ.get('MAINTIDOC_IDP_RECHECK_SECONDS','0')
+    try:value=float(raw)
+    except ValueError:return 0.0
+    return value if 0<=value<=30 else 0.0
+
+
 class ScopedApp:
-    def __init__(self,base,identity,guard,private_root,photos,governance=None,*,processing=None):
+    def __init__(self,base,identity,guard,private_root,photos,governance=None,*,processing=None,runtime_identity=None):
         import manual_processing
         self.base=base;self.identity=identity;self.guard=guard
         self.processing=manual_processing if processing is None else processing
@@ -116,12 +124,26 @@ class ScopedApp:
         self.photos=photos
         self.governance=governance
         if governance is not None:self.SESSION_STORE=governance.store
-        self.EXTRA_RUNTIME_FILES=tuple(p for p in Path(__file__).parent.iterdir() if p.suffix in {'.py','.html','.js','.css'})
+        self.EXTRA_RUNTIME_FILES=tuple(sorted(p for p in Path(__file__).parent.iterdir() if p.suffix in {'.py','.html','.js','.css'}))
+        if runtime_identity is not None:
+            self.RUNTIME_IDENTITY=runtime_identity
 
     def __getattr__(self,name):return getattr(self.base,name)
     def check(self):
+        # Job cancellation/state is checked on every call. The IdP session re-check
+        # (JWKS refresh + introspection + revalidation, ~0.85 s each, ~56 per question)
+        # MAY be reused for a short window per identity-bound scope (P7-S2 Lot 6) when the
+        # owner opts in with MAINTIDOC_IDP_RECHECK_SECONDS>0. Default 0 = per-call checks.
+        import time
         from .jobs import checkpoint
-        checkpoint();self.guard()
+        checkpoint()
+        window=_idp_recheck_seconds()
+        now=time.monotonic()
+        last=getattr(self,'_guard_ok_at',None)
+        if window and last is not None and 0<=now-last<window:return
+        with span('auth.authorization'):
+            self.guard()
+        self._guard_ok_at=time.monotonic()
     def documents(self):self.check();return self.processing.documents()
 
     @observed('request.service_binding')
@@ -225,9 +247,12 @@ def public_result(result):
 
 
 class Documentary:
-    def __init__(self,base,private_root,photos,governance=None):
+    def __init__(self,base,private_root,photos,governance=None,*,runtime_identity=None):
         self.base=base;self.private_root=Path(private_root);self.photos=photos;self.governance=governance
-    def scoped(self,identity,guard):return ScopedApp(self.base,identity,guard,self.private_root,self.photos,self.governance)
+        self.runtime_identity=runtime_identity
+    def scoped(self,identity,guard):
+        return ScopedApp(self.base,identity,guard,self.private_root,self.photos,self.governance,
+                         runtime_identity=self.runtime_identity)
 
     def listing(self,app):
         allowed=[]
@@ -258,28 +283,34 @@ class Documentary:
         index._active(app.SUBJECT,job['index_id']);app.check()
         return data
 
-    def ask(self,app,question,photo_id=None):
+    def ask(self,app,question,photo_id=None,*,conversation_context=None):
         if self.governance:
             with self.governance.question(app.SUBJECT) as folder:
                 app.EXECUTION_ROOT=folder
                 question=self.governance.guard.minimize(question)
                 self.governance.guard.inspect(question)
+                if conversation_context is not None:
+                    conversation_context=self.governance.guard.minimize(conversation_context)
+                    self.governance.guard.inspect(conversation_context)
+                    return self._ask(app,question,photo_id,conversation_context=conversation_context)
                 return self._ask(app,question,photo_id)
+        if conversation_context is not None:
+            return self._ask(app,question,photo_id,conversation_context=conversation_context)
         return self._ask(app,question,photo_id)
 
-    def _ask(self,app,question,photo_id=None):
+    def _ask(self,app,question,photo_id=None,*,conversation_context=None):
         photo_sha=None
         if photo_id:
             photo=next((p for p in app.registered_images() if p['id']==photo_id),None)
             if photo is None:raise IngestionError('ACCESS_DENIED')
             photo_sha=photo['sha256']
-        from maintidoc.assistant.request_router import documentary_settings
+        from maintidoc.assistant.request_router import scoped_documentary_settings
 
-        settings = documentary_settings(question, photo_sha,
-                                        generic_documentary=getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True)
+        settings = scoped_documentary_settings(app, question, photo_sha)
+        kwargs = {'conversation_context': conversation_context} if conversation_context else {}
         result=ask_workflow(None,question,visual_query=settings['visual'],photo_sha=photo_sha,
                             pages=settings['pages'],images=settings['images'],context=settings['context'],
-                            documentary_only=True,corpus_mode=True,app=app)
+                            documentary_only=True,corpus_mode=True,app=app,**kwargs)
         app.check();return public_result(result)
 
     def load(self,app,sid):

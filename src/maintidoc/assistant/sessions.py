@@ -51,7 +51,7 @@ class Handle:
             self.store.alive(conn,self.id)
             row=conn.execute('SELECT * FROM sessions WHERE id=? AND owner=?',(self.id,self.store.owner_key(self.owner))).fetchone()
             if row is None or row['status']!='RUNNING':raise IngestionError('ACCESS_DENIED')
-            if (row['model_calls'],row['mcp_calls'])!=(model,mcp):raise IngestionError('CONSISTENCY_FAILED')
+            if (row['model_calls'],row['mcp_calls'])!=(model,mcp):raise IngestionError('CONSISTENCY_FAILED', reason='BUDGET_MISMATCH')
             new_model=model+(count if kind=='model' else 0)
             new_mcp=mcp+(count if kind=='mcp' else 0)
             if new_model>6 or new_mcp>3:raise IngestionError('RESOURCE_LIMIT')
@@ -70,7 +70,7 @@ class Handle:
             self.store.alive(conn,self.id)
             row=conn.execute('SELECT * FROM sessions WHERE id=? AND owner=?',(self.id,self.store.owner_key(self.owner))).fetchone()
             if row is None or row['status']!='RUNNING':raise IngestionError('SESSION_CONFLICT')
-            if (row['model_calls'],row['mcp_calls'])!=(budget['model'],budget['mcp']):raise IngestionError('CONSISTENCY_FAILED')
+            if (row['model_calls'],row['mcp_calls'])!=(budget['model'],budget['mcp']):raise IngestionError('CONSISTENCY_FAILED', reason='BUDGET_MISMATCH')
             status='PAUSED' if state['status']=='awaiting_approval' else 'COMPLETE'
             conn.execute('UPDATE sessions SET status=?,payload=?,payload_sha=? WHERE id=?',
                          (status,self.store.encode(result),checksum(result),self.id))
@@ -104,9 +104,9 @@ class SessionStore:
                     expected=self.codec.subject('storage-format')
                     candidates=self.codec.subject_candidates('storage-format') if hasattr(self.codec,'subject_candidates') else (expected,)
                     if row is None:
-                        if conn.execute('SELECT count(*) FROM sessions').fetchone()[0]:raise IngestionError('CONSISTENCY_FAILED')
+                        if conn.execute('SELECT count(*) FROM sessions').fetchone()[0]:raise IngestionError('CONSISTENCY_FAILED', reason='STORAGE_KEY_MISMATCH')
                         conn.execute('INSERT INTO private_format VALUES (1,?)',(expected,))
-                    elif row['key_id'] not in candidates:raise IngestionError('CONSISTENCY_FAILED')
+                    elif row['key_id'] not in candidates:raise IngestionError('CONSISTENCY_FAILED', reason='STORAGE_KEY_MISMATCH')
                     conn.execute('CREATE TABLE IF NOT EXISTS private_expiry(id TEXT PRIMARY KEY,expires INTEGER NOT NULL)')
                     conn.execute('CREATE TABLE IF NOT EXISTS private_jobs(session_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0)')
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
@@ -151,7 +151,7 @@ class SessionStore:
             with FileLock(self.root/(session_id+'.lock'),timeout=0,thread_local=False):yield
         except Timeout:raise IngestionError('RESOURCE_LIMIT') from None
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
-        except (KeyError,TypeError,ValueError):raise IngestionError('CONSISTENCY_FAILED') from None
+        except (KeyError,TypeError,ValueError):raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID') from None
 
     @contextmanager
     def start(self,owner,document_sha,runtime_stamp):
@@ -190,12 +190,12 @@ class SessionStore:
         self.alive(conn,session_id)
         if self.codec and conn.execute('SELECT 1 FROM private_jobs WHERE session_id=? AND published=0',(session_id,)).fetchone():raise IngestionError('SESSION_INCOMPLETE')
         if row['status']=='RUNNING':raise IngestionError('SESSION_INCOMPLETE')
-        if row['runtime_stamp']!=runtime_stamp:raise IngestionError('CONSISTENCY_FAILED')
+        if row['runtime_stamp']!=runtime_stamp:raise IngestionError('CONSISTENCY_FAILED', reason='RUNTIME_REVISION_INCOMPATIBLE')
         try:result=self.codec.decode(row['payload']) if self.codec else json.loads(row['payload'])
-        except (TypeError,ValueError):raise IngestionError('CONSISTENCY_FAILED') from None
-        if checksum(result)!=row['payload_sha']:raise IngestionError('CONSISTENCY_FAILED')
+        except (TypeError,ValueError):raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_DECODE_FAILED') from None
+        if checksum(result)!=row['payload_sha']:raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_CHECKSUM_MISMATCH')
         guard(result)
-        if result['orchestration']['draft_revision']!=row['revision']:raise IngestionError('CONSISTENCY_FAILED')
+        if result['orchestration']['draft_revision']!=row['revision']:raise IngestionError('CONSISTENCY_FAILED', reason='REVISION_MISMATCH')
         return row,result
 
     def _graph(self,handle,owner,result,guard,approval_handler=None):
@@ -213,12 +213,12 @@ class SessionStore:
         if (snapshot.values.get('ticket_draft',{})!=state['ticket_draft'] or
             snapshot.values.get('model_calls',0)!=row['model_calls'] or
             snapshot.values.get('mcp_calls',0)!=row['mcp_calls']):
-            raise IngestionError('CONSISTENCY_FAILED')
+            raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
         expected=(PAUSE,) if row['status']=='PAUSED' else ()
-        if snapshot.next!=expected:raise IngestionError('CONSISTENCY_FAILED')
+        if snapshot.next!=expected:raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
         if row['status']=='APPROVED' and (snapshot.values.get('approved_user_id')!=owner or
                 snapshot.values.get('approved_draft_sha256')!=draft_digest(owner,result)):
-            raise IngestionError('CONSISTENCY_FAILED')
+            raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
         return snapshot
 
     def load(self,owner,session_id,guard,runtime_stamp):
@@ -255,10 +255,10 @@ class SessionStore:
                         approval_status='pending',approved_draft_sha256='',approved_user_id=''),as_node='preparation_ticket')
                     status='PAUSED';event='draft_edited'
                 else:
-                    if approve_digest!=draft_digest(owner,result):raise IngestionError('CONSISTENCY_FAILED')
+                    if approve_digest!=draft_digest(owner,result):raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
                     if row['status']=='APPROVED':return deepcopy(result)
                     def approve(state_value):
-                        if state_value['ticket_draft']!=state['ticket_draft']:raise IngestionError('CONSISTENCY_FAILED')
+                        if state_value['ticket_draft']!=state['ticket_draft']:raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
                         return dict(status='approved_pending_mcp',approval_status='approved',
                                     approved_user_id=owner,approved_draft_sha256=approve_digest)
                     graph=self._graph(handle,owner,result,guard,approve)
@@ -281,7 +281,7 @@ class SessionStore:
         with self.lock(sid),self.transaction() as conn:
             self.alive(conn,sid)
             row=conn.execute("SELECT 1 FROM sessions s JOIN private_jobs j ON j.session_id=s.id WHERE s.id=? AND s.owner=? AND s.status='COMPLETE' AND j.job_id=?",(sid,self.owner_key(owner),jid)).fetchone()
-            if row is None:raise IngestionError('CONSISTENCY_FAILED')
+            if row is None:raise IngestionError('CONSISTENCY_FAILED', reason='JOB_BINDING_MISMATCH')
             conn.execute('UPDATE private_jobs SET published=1 WHERE session_id=?',(sid,))
 
     def abandon_job(self,jid):

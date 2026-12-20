@@ -2,6 +2,7 @@
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from contextvars import ContextVar
+import inspect
 import time,uuid
 from maintidoc.ingestion.model import IngestionError
 from .identity import SecurityError
@@ -20,9 +21,12 @@ def binding():
     value=ACTIVE.get();return value[1] if value else None
 
 class Jobs:
-    def __init__(self,governance,documentary,*,executor=None):
+    def __init__(self,governance,documentary,*,executor=None,readiness=None):
         self.gov=governance;self.documentary=documentary
+        # R1-B: optional coordinated admission; None preserves previous behaviour.
+        self.readiness=readiness
         self.executor=executor or ThreadPoolExecutor(max_workers=2,thread_name_prefix='maintidoc-documentary')
+        self._pending_meta={}
         with self.gov.db() as conn:
             conn.execute('CREATE TABLE IF NOT EXISTS jobs(id TEXT PRIMARY KEY,actor TEXT NOT NULL,status TEXT NOT NULL,payload TEXT,session_id TEXT,error TEXT,cancelled INTEGER NOT NULL DEFAULT 0,expires INTEGER NOT NULL)')
             conn.execute("CREATE UNIQUE INDEX IF NOT EXISTS jobs_active_actor ON jobs(actor) WHERE status IN ('QUEUED','RUNNING','CANCELLING')")
@@ -35,16 +39,30 @@ class Jobs:
         if row is None:raise SecurityError('ACCESS_DENIED',403)
         return dict(zip(('id','actor','status','payload','session_id','error','cancelled','expires'),row))
 
-    def submit(self,app,question,photo_id=None):
+    def submit(self,app,question,photo_id=None,*,conversation_context=None):
+        from maintidoc.observability import correlation_id, span
         app.check();jid=uuid.uuid4().hex;subject=app.SUBJECT
-        payload=self.gov.codec.encode(dict(question=self.gov.guard.minimize(question),photo_id=photo_id))
-        with self.gov.db() as conn:
-            if conn.execute("SELECT 1 FROM jobs WHERE actor=? AND status IN ('QUEUED','RUNNING','CANCELLING')",(self.gov.actor(subject),)).fetchone():raise SecurityError('USER_REQUEST_ACTIVE',429)
-            if conn.execute("SELECT count(*) FROM jobs WHERE status IN ('QUEUED','RUNNING','CANCELLING')").fetchone()[0]>=4:raise SecurityError('JOB_CAPACITY_EXCEEDED',429)
-            self.gov._reserve(conn,subject,'requests',reservation='job:'+jid)
-            conn.execute('INSERT INTO jobs(id,actor,status,payload,expires) VALUES (?,?,?,?,?)',(jid,self.gov.actor(subject),'QUEUED',payload,int(time.time())+self.gov.policy.retention_seconds))
+        queued_at=time.monotonic()
+        parent_cid=correlation_id()
+        payload_data=dict(question=self.gov.guard.minimize(question),photo_id=photo_id)
+        if conversation_context is not None:
+            if not isinstance(conversation_context,str) or len(conversation_context)>600:
+                raise SecurityError('INVALID_ARGUMENTS',422)
+            safe_ctx=self.gov.guard.minimize(conversation_context)
+            self.gov.guard.inspect(safe_ctx)
+            if safe_ctx.strip():
+                payload_data['conversation_context']=safe_ctx
+        payload=self.gov.codec.encode(payload_data)
+        with span('job.reserve'):
+            with self.gov.db() as conn:
+                if conn.execute("SELECT 1 FROM jobs WHERE actor=? AND status IN ('QUEUED','RUNNING','CANCELLING')",(self.gov.actor(subject),)).fetchone():raise SecurityError('USER_REQUEST_ACTIVE',429)
+                if conn.execute("SELECT count(*) FROM jobs WHERE status IN ('QUEUED','RUNNING','CANCELLING')").fetchone()[0]>=4:raise SecurityError('JOB_CAPACITY_EXCEEDED',429)
+                self.gov._reserve(conn,subject,'requests',reservation='job:'+jid)
+                conn.execute('INSERT INTO jobs(id,actor,status,payload,expires) VALUES (?,?,?,?,?)',(jid,self.gov.actor(subject),'QUEUED',payload,int(time.time())+self.gov.policy.retention_seconds))
+        self._pending_meta[jid]=(queued_at,parent_cid)
         try:self.executor.submit(self.run,jid,app)
         except Exception:
+            self._pending_meta.pop(jid,None)
             self.finish(jid,subject,'FAILED',error='EXECUTION_INTERRUPTED')
             raise SecurityError('SERVICE_UNAVAILABLE',503) from None
         return dict(job_id=jid,status='QUEUED')
@@ -62,25 +80,68 @@ class Jobs:
             else:self.gov.store.abandon_job(jid)
             conn.execute("UPDATE jobs SET status=?,payload=NULL,session_id=?,error=? WHERE id=? AND actor=? AND status IN ('QUEUED','RUNNING','CANCELLING')",(status,session_id,error,jid,self.gov.actor(subject)))
 
-    def run(self,jid,app):
+    def run(self,jid,app,*,queued_at=None,parent_correlation_id=None):
+        from maintidoc.observability import span
+        meta=self._pending_meta.pop(jid,None)
+        if meta is not None:
+            if queued_at is None:queued_at=meta[0]
+            if parent_correlation_id is None:parent_correlation_id=meta[1]
         subject=app.SUBJECT
-        try:
-            with self.gov.db() as conn:
-                row=self.record(conn,jid,subject)
-                if row['status']!='QUEUED':return
-                payload=self.gov.codec.decode(row['payload'])
-                conn.execute("UPDATE jobs SET status='RUNNING',payload=NULL WHERE id=?",(jid,))
-            token=ACTIVE.set((self,jid,subject))
+        with span('job.execute', correlation_id_override=parent_correlation_id):
+            if isinstance(queued_at, (int, float)):
+                with span('job.queue_wait') as qw_span:
+                    qw_span.measure(queue_wait_seconds=max(0.0, time.monotonic() - queued_at))
+            admitted=False
             try:
-                self.check(jid,subject);result=self.documentary.ask(app,payload['question'],payload['photo_id']);app.check()
-                sid=result['session_id']
-                if not isinstance(sid,str) or len(sid)!=32:raise IngestionError('CONSISTENCY_FAILED')
-                self.finish(jid,subject,'COMPLETE',session_id=sid)
-            finally:ACTIVE.reset(token)
-        except Exception as exc:
-            known={'ACCESS_DENIED','RESOURCE_LIMIT','UNTRUSTED_DATA','SENSITIVE_DATA','MODEL_UNAVAILABLE','STORAGE_UNAVAILABLE','CONSISTENCY_FAILED','EXECUTION_CANCELLED'}
-            code=getattr(exc,'code','EXECUTION_FAILED');code=code if code in known else 'EXECUTION_FAILED'
-            self.finish(jid,subject,'CANCELLED' if code=='EXECUTION_CANCELLED' else 'FAILED',error=code)
+                if self.readiness is not None:
+                    # Stay QUEUED (cancellable) while startup/prewarm owns the runtime;
+                    # never contend on the database GPU lock with an incompatible prewarm.
+                    with span('job.readiness_wait') as rw_span:
+                        admission,waited=self.readiness.wait_until_admissible(
+                            cancelled=lambda:self._queued_cancelled(jid,subject))
+                        admitted=True
+                        rw_span.measure(readiness_wait_seconds=max(0.0,waited))
+                        rw_span.count(**{'admission_'+admission:1})
+                with self.gov.db() as conn:
+                    row=self.record(conn,jid,subject)
+                    if row['status']!='QUEUED':return
+                    payload=self.gov.codec.decode(row['payload'])
+                    conn.execute("UPDATE jobs SET status='RUNNING',payload=NULL WHERE id=?",(jid,))
+                token=ACTIVE.set((self,jid,subject))
+                try:
+                    self.check(jid,subject)
+                    ctx=payload.get('conversation_context')
+                    ask_fn=self.documentary.ask
+                    accepts_ctx=False
+                    if ctx:
+                        try:
+                            params=inspect.signature(ask_fn).parameters
+                            accepts_ctx='conversation_context' in params or any(p.kind is inspect.Parameter.VAR_KEYWORD for p in params.values())
+                        except (TypeError,ValueError):
+                            accepts_ctx=False
+                    if ctx and accepts_ctx:
+                        result=ask_fn(app,payload['question'],payload['photo_id'],conversation_context=ctx)
+                    else:
+                        result=ask_fn(app,payload['question'],payload['photo_id'])
+                    app.check()
+                    sid=result['session_id']
+                    if not isinstance(sid,str) or len(sid)!=32:raise IngestionError('CONSISTENCY_FAILED', reason='JOB_BINDING_MISMATCH')
+                    self.finish(jid,subject,'COMPLETE',session_id=sid)
+                finally:ACTIVE.reset(token)
+            except Exception as exc:
+                known={'ACCESS_DENIED','RESOURCE_LIMIT','UNTRUSTED_DATA','SENSITIVE_DATA','MODEL_UNAVAILABLE','STORAGE_UNAVAILABLE','CONSISTENCY_FAILED','EXECUTION_CANCELLED','ENCODING_FAILED'}
+                code=getattr(exc,'code','EXECUTION_FAILED');code=code if code in known else 'EXECUTION_FAILED'
+                self.finish(jid,subject,'CANCELLED' if code=='EXECUTION_CANCELLED' else 'FAILED',error=code)
+            finally:
+                if admitted:self.readiness.release()
+
+    def _queued_cancelled(self,jid,subject):
+        """Cheap poll while waiting for readiness: cancelled/expired/abandoned stops the wait."""
+        try:
+            with self.gov.db() as conn:row=self.record(conn,jid,subject)
+        except Exception:
+            return True
+        return bool(row['cancelled']) or row['status']!='QUEUED'
 
     def view(self,app,jid):
         app.check()
@@ -106,6 +167,7 @@ class Jobs:
         return self.view(app,jid)
 
     def close(self):
+        if self.readiness is not None:self.readiness.close()
         with self.gov.db() as conn:
             conn.execute("UPDATE jobs SET cancelled=1,status=CASE WHEN status='QUEUED' THEN 'CANCELLED' ELSE 'CANCELLING' END,payload=NULL WHERE status IN ('QUEUED','RUNNING','CANCELLING')")
         self.executor.shutdown(wait=False,cancel_futures=True)

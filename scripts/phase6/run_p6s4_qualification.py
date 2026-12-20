@@ -21,12 +21,10 @@ DIAGNOSTIC_MANIFESTS = {
     "e2d33ded5ddf0ad40ec786f4df899dc17c44af2d5cd7e5768d2d9eebab4f5cb6",
     "2b1b513815590cba8b578cd06527fe7914d155c99742fc9e15b232ccf56453f0",
 }
-FLAGS = dict(MAINTIDOC_NETWORK_PROFILE="local-v1", MAINTIDOC_OBSERVABILITY_MODE="off",
-             LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false",
-             MAINTIDOC_ASSISTANT_RUNTIME="optimized", MAINTIDOC_CANDIDATE_RETRIEVAL="1",
-             MAINTIDOC_QWEN_FIRST="1", MAINTIDOC_PREWARM="1", MAINTIDOC_GENERIC_PREVIEW="1",
-             MAINTIDOC_TEXT_FIRST="1", MAINTIDOC_REQUEST_SERVICE_REUSE="1",
-             MAINTIDOC_CANDIDATE_PARALLEL_SOURCE_READS="1")
+from maintidoc.assistant.documentary_profile import PROFILE, resolve_documentary_profile, require_documentary_profile
+
+ISOLATION_FLAGS = dict(MAINTIDOC_NETWORK_PROFILE="local-v1", MAINTIDOC_OBSERVABILITY_MODE="off",
+                       LANGSMITH_TRACING="false", LANGCHAIN_TRACING_V2="false")
 
 
 def sha(blob):
@@ -179,11 +177,12 @@ def processing(manifest, indexed, identity, directory):
 
 def run(args, out, started):
     import assistant_service as base
+    require_documentary_profile(base, args.inference)
     from cryptography.fernet import Fernet
     from maintidoc.assistant.corpus import open_sources
     from maintidoc.assistant.grounding import normalized
     from maintidoc.assistant.live_workflow import ask_workflow
-    from maintidoc.assistant.request_router import documentary_settings
+    from maintidoc.assistant.request_router import scoped_documentary_settings
     from maintidoc.observability import capture_request_diagnostics, describe_failure
     from maintidoc.security.documents import Photos, ScopedApp
     from maintidoc.security.governance import Governance, Policy
@@ -243,7 +242,8 @@ def run(args, out, started):
                "existing_stores_started": stores_started, "diagnostic_cases": sorted(diagnostic_ids),
                "selected_cases": sorted(selected_ids),
                "ollama_resident_at_start": [m["name"] for m in resident],
-               "cpu_process_initially_cold": cpu_cold, "flags": FLAGS,
+               "cpu_process_initially_cold": cpu_cold, "flags": {**ISOLATION_FLAGS, **dict(args.inference.values)},
+               "documentary_profile": args.inference.audit(),
                "reset_seconds": reset_seconds,
                "subject_quota": policy.model_dump(),
                "index_manifest_sha256": index_hash,
@@ -336,7 +336,7 @@ def run(args, out, started):
             question = case["question"]
             truth = sorted({(manifest["documents"][e["document"]]["sha256"], e["page"]) for e in case["evidence"]})
             photo_sha = uploaded if mode == "uploaded_photo" else None
-            settings = documentary_settings(question, photo_sha, generic_documentary=True)
+            settings = scoped_documentary_settings(app, question, photo_sha)
             if mode == "text_only":
                 settings = {**settings, "visual": "", "images": 0}
             request_id = f"{case['id']}-{mode}" if mode else case["id"]
@@ -429,6 +429,10 @@ def main():
                             help="Capture bounded model content for the frozen synthetic development corpus")
     parser.add_argument("--reset-runtime", action="store_true",
                         help="Deliberately unload the local Qwen runtime in an exclusive cold-start experiment")
+    parser.add_argument("--documentary-profile", choices=("interactive", "generic-comparison", "legacy"),
+                        help="Use the same named inference profile as Web; defaults to historical generic behavior.")
+    parser.add_argument("--profile-only", action="store_true",
+                        help="Print the effective inference profile without starting services.")
     args = parser.parse_args()
     if args.diagnostic_cases and (args.label != "holdout" or args.smoke):
         parser.error("Content diagnostics require synthetic holdout development cases")
@@ -440,7 +444,15 @@ def main():
         parser.error("Reranker-first requires cold startup preloading")
     if (args.paired_visual or args.repeat_alternating or args.photo_control) and args.smoke:
         parser.error("Paired and repeated modes require frozen cases")
-    os.environ.update(FLAGS)
+    overrides = dict(os.environ)
+    if args.documentary_profile:
+        overrides[PROFILE] = args.documentary_profile
+    args.inference = resolve_documentary_profile(overrides, default="generic-comparison")
+    if args.profile_only:
+        print(json.dumps(args.inference.audit(), sort_keys=True))
+        return
+    args.inference.apply()
+    os.environ.update(ISOLATION_FLAGS)
     stamp = datetime.now(timezone.utc).strftime("%Y%m%dT%H%M%SZ")
     out = (args.output or args.directory / f"{args.label}-{'control-' if args.smoke else ''}{stamp}").resolve()
     out.mkdir(parents=True)

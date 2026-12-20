@@ -44,7 +44,24 @@ class Access:
     csrf: str = field(default='',repr=False)
 
 
-def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None,conversations=None):
+def readiness_summary(readiness):
+    """Authenticated runtime view: state, reason and measured residency (MiB, no paths)."""
+    if readiness is None:
+        return {}
+    snap = readiness.snapshot()
+    residency = snap.get('residency') if isinstance(snap.get('residency'), dict) else {}
+    plan = residency.get('plan') if isinstance(residency.get('plan'), dict) else {}
+    return {'readiness': {
+        'status': snap.get('status'), 'reason': snap.get('reason'),
+        'active_requests': snap.get('active_requests'), 'prewarm_attempts': snap.get('prewarm_attempts'),
+        'mode': residency.get('mode'), 'resident': residency.get('resident'),
+        'refused': residency.get('refused'),
+        'plan': {k: plan.get(k) for k in ('mode', 'load', 'skip', 'available_mib', 'headroom_mib',
+                                          'required_full_mib', 'full_deficit_mib') if k in plan},
+    }}
+
+
+def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None,conversations=None,health_state=None,runtime_identity=None,runtime_base=None):
     import os
     auth = Authenticator(settings)
     reader = reader or MCPReads(settings.maintenance_database)
@@ -56,10 +73,14 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
     @app.middleware('http')
     async def no_cache(request, call_next):
-        try:response = await call_next(request)
-        except Exception:
-            log.info('access_result status=503 code=SERVICE_UNAVAILABLE')
-            response=JSONResponse({'error':{'code':'SERVICE_UNAVAILABLE'}},status_code=503)
+        from maintidoc.observability import span as obs_span
+        with obs_span('http.request') as http_span:
+            try:response = await call_next(request)
+            except Exception:
+                log.info('access_result status=503 code=SERVICE_UNAVAILABLE')
+                response=JSONResponse({'error':{'code':'SERVICE_UNAVAILABLE'}},status_code=503)
+            http_span.count(http_status=response.status_code)
+            response.headers['X-Correlation-ID'] = http_span.correlation_id
         response.headers['Cache-Control'] = 'no-store'
         response.headers['Pragma'] = 'no-cache'
         response.headers['X-Content-Type-Options'] = 'nosniff'
@@ -83,12 +104,17 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
     @app.exception_handler(IngestionError)
     async def documentary_error(request,error):
+        from maintidoc.ingestion.model import CONSISTENCY_REASONS
         known={'ACCESS_DENIED','RESOURCE_LIMIT','INVALID_REQUEST','INVALID_IMAGE','MODEL_UNAVAILABLE',
                'DOCUMENT_NOT_INDEXED','STORAGE_UNAVAILABLE','CONSISTENCY_FAILED','SESSION_INCOMPLETE','UNVERIFIED_RESPONSE',
-               'UNTRUSTED_DATA','SENSITIVE_DATA','CONVERSATION_CONFLICT'}
+               'UNTRUSTED_DATA','SENSITIVE_DATA','CONVERSATION_CONFLICT','ENCODING_FAILED'}
         code=error.code if error.code in known else 'DOCUMENTARY_UNAVAILABLE'
         status=403 if code=='ACCESS_DENIED' else 409 if code=='CONVERSATION_CONFLICT' else 422 if code in {'UNTRUSTED_DATA','SENSITIVE_DATA','INVALID_REQUEST'} else 503
-        return JSONResponse({'error':{'code':code}},status_code=status)
+        body={'code':code}
+        reason=getattr(error,'reason',None)
+        if code=='CONSISTENCY_FAILED' and isinstance(reason,str) and reason in CONSISTENCY_REASONS:
+            body['reason']=reason
+        return JSONResponse({'error':body},status_code=status)
 
     async def access(request: Request):
         values = request.headers.getlist('authorization')
@@ -126,6 +152,38 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         log.info('access_result status=200 code=AUTHENTICATED')
         return dict(subject=current.identity.subject, roles=sorted(current.identity.roles),
                     groups=sorted(current.identity.groups))
+
+    @app.get('/api/v1/health')
+    async def health(current: dependency):
+        await anyio.to_thread.run_sync(guard, current)
+        retry = (health_state or {}).get('retry')
+        if callable(retry):
+            # P7-S2 Lot 6: bounded, non-blocking prewarm retry after a low-memory skip.
+            retry()
+        readiness = (health_state or {}).get('readiness')
+        if readiness is not None:
+            # R1-B: starting | warming | ready | degraded | unavailable.
+            return {'status': readiness.status}
+        state = (health_state or {}).get('status', 'ready')
+        if state not in {'starting', 'warming', 'ready', 'degraded', 'unavailable'}:
+            state = 'ready'
+        return {'status': state}
+
+    @app.get('/api/v1/runtime/status')
+    async def runtime_status(current: dependency):
+        await anyio.to_thread.run_sync(guard, current)
+        snap = runtime_identity or getattr(documentary, 'runtime_identity', None)
+        readiness = (health_state or {}).get('readiness')
+        readiness_view = readiness_summary(readiness)
+        if snap is None:
+            return {'status': 'unfrozen', 'drift_detected': False, 'changed_files_count': 0, **readiness_view}
+        base = runtime_base or getattr(documentary, 'base', None)
+        if base is None:
+            return {**snap.public_summary(drift_detected=False, changed_files_count=0), **readiness_view}
+        from maintidoc.assistant.live_workflow import check_runtime_drift
+        info = await anyio.to_thread.run_sync(check_runtime_drift, snap, base)
+        # Never return local file paths over HTTP.
+        return {**{k: v for k, v in info.items() if k != 'changed_files'}, **readiness_view}
 
     async def equipment(current, equipment_id, tool):
         try:
@@ -320,8 +378,12 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                 return [item.model_dump() for item in items]
 
             @app.get('/api/v1/conversations/{conversation_id}')
-            async def get_conversation(conversation_id: str, current: dependency):
-                result = await anyio.to_thread.run_sync(conversations.get_conversation, scoped(current), conversation_id)
+            async def get_conversation(conversation_id: str, current: dependency, include_completed_answers: bool = True):
+                result = await anyio.to_thread.run_sync(
+                    lambda: conversations.get_conversation(
+                        scoped(current), conversation_id, include_completed_answers=include_completed_answers
+                    )
+                )
                 return result.model_dump()
 
             @app.post('/api/v1/conversations/{conversation_id}/turns')

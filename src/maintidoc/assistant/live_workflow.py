@@ -26,7 +26,111 @@ from maintidoc.assistant.sessions import SessionStore, draft_digest
 from maintidoc.security.artifacts import PRIVATE,write_text,write_bytes
 
 
+def _runtime_paths(app, *, extra_files=()):
+    paths = list(Path(__file__).parent.glob('*.py')) + list((app.ROOT / 'prompts').glob('*.yaml')) + [Path(app.__file__)]
+    paths += list((Path(__file__).parent.parent / 'maintenance').glob('*.py'))
+    paths += list(extra_files or getattr(app, 'EXTRA_RUNTIME_FILES', ()))
+    ui = app.ROOT / 'scripts/phase1/assistant_ui.py'
+    if ui.is_file():
+        paths.append(ui)
+    maintenance_ui = app.ROOT / 'scripts/phase1/maintenance_ui.py'
+    if maintenance_ui.is_file():
+        paths.append(maintenance_ui)
+    return sorted({Path(p).resolve() for p in paths if Path(p).is_file()}, key=str)
+
+
+def _runtime_code_hashes(paths):
+    return {str(p): digest(p.read_bytes()) for p in paths}
+
+
+def _runtime_identity_payload(app, code_hashes):
+    from importlib.metadata import version
+    return dict(
+        code=code_hashes,
+        versions={n: version(n) for n in ['langgraph', 'langchain-core', 'langgraph-checkpoint-sqlite', 'pydantic']},
+        vlm=app.MODEL,
+        documentary_profile=getattr(app, "DOCUMENTARY_PROFILE_FINGERPRINT", None),
+        candidate_retrieval=bool(getattr(app, 'CANDIDATE_RETRIEVAL', False)),
+        qwen_first=bool(getattr(app, 'QWEN_FIRST', False)),
+    )
+
+
+class RuntimeIdentitySnapshot:
+    """Immutable runtime identity frozen at server/qualification start."""
+
+    def __init__(self, *, runtime_stamp, code_hashes, versions, vlm, candidate_retrieval, qwen_first, captured_at_utc, extra_files=()):
+        self.runtime_stamp = runtime_stamp
+        self.code_hashes = dict(code_hashes)
+        self.versions = dict(versions)
+        self.vlm = vlm
+        self.candidate_retrieval = bool(candidate_retrieval)
+        self.qwen_first = bool(qwen_first)
+        self.captured_at_utc = captured_at_utc
+        self.extra_files = tuple(Path(p).resolve() for p in extra_files)
+
+    def public_summary(self, *, drift_detected=False, changed_files_count=0):
+        return {
+            'status': 'drift_detected' if drift_detected else 'stable',
+            'runtime_stamp': self.runtime_stamp,
+            'drift_detected': bool(drift_detected),
+            'changed_files_count': int(changed_files_count),
+            'captured_at_utc': self.captured_at_utc,
+            'candidate_retrieval': self.candidate_retrieval,
+            'qwen_first': self.qwen_first,
+        }
+
+
+def compute_runtime_identity(app, *, extra_files=()):
+    from maintidoc.assistant.sessions import checksum
+    paths = _runtime_paths(app, extra_files=extra_files)
+    code_hashes = _runtime_code_hashes(paths)
+    payload = _runtime_identity_payload(app, code_hashes)
+    return RuntimeIdentitySnapshot(
+        runtime_stamp=checksum(payload),
+        code_hashes=code_hashes,
+        versions=payload['versions'],
+        vlm=payload['vlm'],
+        candidate_retrieval=payload['candidate_retrieval'],
+        qwen_first=payload['qwen_first'],
+        captured_at_utc=datetime.now(timezone.utc).isoformat(),
+        extra_files=extra_files,
+    )
+
+
+def freeze_runtime_identity(app, *, extra_files=()):
+    """Capture an immutable identity snapshot at startup."""
+    return compute_runtime_identity(app, extra_files=extra_files)
+
+
+def check_runtime_drift(snapshot, app):
+    """Compare on-disk runtime files against the frozen startup snapshot.
+
+    Never mutates the snapshot; returns explicit drift diagnostics without
+    exposing raw file contents or secrets.
+    """
+    current_paths = _runtime_paths(app, extra_files=snapshot.extra_files)
+    current_hashes = _runtime_code_hashes(current_paths)
+    all_keys = sorted(set(snapshot.code_hashes) | set(current_hashes))
+    changed = [k for k in all_keys if snapshot.code_hashes.get(k) != current_hashes.get(k)]
+    drift = bool(changed)
+    summary = snapshot.public_summary(drift_detected=drift, changed_files_count=len(changed))
+    if drift:
+        root = Path(app.ROOT).resolve()
+        rel_changed = []
+        for item in changed:
+            p = Path(item)
+            try:
+                rel_changed.append(str(p.relative_to(root)).replace('\\', '/'))
+            except ValueError:
+                rel_changed.append(p.name)
+        summary['changed_files'] = rel_changed
+    return summary
+
+
 def runtime_stamp(app):
+    frozen = getattr(app, 'RUNTIME_IDENTITY', None)
+    if isinstance(frozen, RuntimeIdentitySnapshot):
+        return frozen.runtime_stamp
     from importlib.metadata import version
     from maintidoc.assistant.sessions import checksum
     paths=list(Path(__file__).parent.glob('*.py'))+list((app.ROOT/'prompts').glob('*.yaml'))+[Path(app.__file__)]
@@ -38,6 +142,7 @@ def runtime_stamp(app):
     if maintenance_ui.is_file():paths.append(maintenance_ui)
     return checksum(dict(code={str(p):digest(p.read_bytes()) for p in paths},
                          versions={n:version(n) for n in ['langgraph','langchain-core','langgraph-checkpoint-sqlite','pydantic']},
+                         documentary_profile=getattr(app, "DOCUMENTARY_PROFILE_FINGERPRINT", None),
                          vlm=app.MODEL, candidate_retrieval=bool(getattr(app, 'CANDIDATE_RETRIEVAL', False)),
                          qwen_first=bool(getattr(app, 'QWEN_FIRST', False))))
 
@@ -124,7 +229,7 @@ def unavailable_history(request):
 def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, images=1,
                  context=4096, progress=lambda _: None, *, equipment_id=None,
                  history_provider=None, history_mode='UNAVAILABLE', documentary_only=False, corpus_mode=False,
-                 maintenance_bridge=None, ticket_requested=True, app=None):
+                 maintenance_bridge=None, ticket_requested=True, conversation_context=None, app=None):
     # Import only after the existing application has initialized its local paths.
     if app is None:import assistant_service as app
     if (type(corpus_mode) is not bool or (corpus_mode and not documentary_only and maintenance_bridge is None)
@@ -132,7 +237,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         or not isinstance(visual_query,str) or len(visual_query)>500
         or type(pages) is not int or not 1<=pages<=5 or type(images) is not int or not 0<=images<=2
         or context not in {4096,6144,8192} or (photo_sha and images<1)
-        or (equipment_id is not None and not isinstance(equipment_id,str))):
+        or (equipment_id is not None and not isinstance(equipment_id,str))
+        or (conversation_context is not None and (not isinstance(conversation_context,str) or len(conversation_context)>600))):
         raise IngestionError('INVALID_REQUEST')
     if maintenance_bridge is not None:
         from maintidoc.maintenance.workflow import Bridge
@@ -224,7 +330,11 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             from maintidoc.assistant.corpus import prepare
             from maintidoc.assistant import issue_catalogue
             for_listing=not generic_documentary and not photo_sha and issue_catalogue.requested(question)
-            prepared,attachments=prepare(app,sources,result,question,visual_query,photo_sha,pages,images,context,folder,progress,
+            retrieval_query = question
+            if isinstance(conversation_context, str) and conversation_context.strip():
+                hint = ' '.join(conversation_context.split())[:300]
+                retrieval_query = f'{question.strip()} ({hint})'[:1000]
+            prepared,attachments=prepare(app,sources,result,retrieval_query,visual_query,photo_sha,pages,images,context,folder,progress,
                 for_listing=for_listing)
             if for_listing:
                 progress('Lecture des tableaux après recherche globale dans tous les index autorisés…')
@@ -264,7 +374,7 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                 app.ensure_ollama()
             gpu_started=True
     def _multi_doc_titles(evidence):
-        if not (corpus_mode and generic_documentary):
+        if not corpus_mode:
             return {}
         ev_shas = {item.get('source_sha256') for item in evidence if item.get('source_sha256')}
         if len(ev_shas) <= 1:
@@ -305,6 +415,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             options['compact_documentary'] = True
             if getattr(app, 'CANDIDATE_LINKED_QUOTES', False) is True:
                 options['linked_quotes'] = True
+        if isinstance(conversation_context, str) and conversation_context.strip():
+            options['conversation_context'] = conversation_context.strip()
         from maintidoc.assistant.context_packing import document_titles_context
         with document_titles_context(_multi_doc_titles(evidence)):
             value,generation=app.generate(question,evidence,attachments,context,bool(photo_sha),folder,candidate_only=True,**options)
@@ -334,6 +446,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         review_options = {'check_completeness': True} if generation.get('linked_quotes') is True else {}
         if generic_documentary:
             review_options.update(generic_documentary=True, check_completeness=True)
+        if isinstance(conversation_context, str) and conversation_context.strip():
+            review_options['conversation_context'] = conversation_context.strip()
         from maintidoc.assistant.context_packing import document_titles_context
         with document_titles_context(_multi_doc_titles(evidence)):
             _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
@@ -438,8 +552,10 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     except Exception as error:
         result.update(status='FAILED',error=error.code if isinstance(error,IngestionError) else 'ASSISTANT_FAILED',
                       execution=dict(budget=dict(model=budget.model,mcp=budget.mcp,events=budget.events)))
+        if isinstance(error, IngestionError) and error.reason:
+            result['error_reason'] = error.reason
         write_text(folder/'failure.json',json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
-        raise IngestionError(result['error']) from None
+        raise IngestionError(result['error'], reason=result.get('error_reason')) from None
     finally:
         with span('request.session_cleanup'):
             session_stack.__exit__(*sys.exc_info())

@@ -61,6 +61,12 @@ def documentary_settings(question, photo=None, *, text_first=None, generic_docum
     return dict(context=4096, pages=3, images=int(bool(photo or visual)), visual=visual)
 
 
+def scoped_documentary_settings(app, question, photo=None):
+    """Shared evidence budget for governed and direct documentary requests."""
+    return documentary_settings(question, photo,
+                                generic_documentary=getattr(app, "CANDIDATE_GENERIC_RANKING", False) is True)
+
+
 def query_placement(
     question,
     visual_query="",

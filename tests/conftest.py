@@ -86,3 +86,35 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
             explicit = marker.kwargs.get("reason")
             skip_reason = f"{explicit} ({reason})" if explicit else reason
             item.add_marker(pytest.mark.skip(reason=skip_reason))
+
+
+@pytest.fixture(autouse=True)
+def _isolate_process_pdf_hash_cache():
+    """P7-S2 Lot 6: the bounded process PDF-hash cache must not leak between tests."""
+    try:
+        from maintidoc.assistant.grounding import process_pdf_hashes
+    except Exception:
+        yield
+        return
+    process_pdf_hashes().clear()
+    yield
+    process_pdf_hashes().clear()
+
+
+@pytest.fixture(autouse=True)
+def _r1b_host_memory_isolation(monkeypatch):
+    """R1-B: unit tests must not depend on the host's live Windows commit.
+
+    Measured admission reads real counters at runtime. In tests the counters are
+    neutralized (``unmeasured`` -> previous behaviour) unless a test injects its
+    own snapshot; the native reader stays reachable as ``_native_read_system_memory``.
+    """
+    try:
+        from maintidoc.assistant import memory_admission
+    except ImportError:
+        yield
+        return
+    if not hasattr(memory_admission, "_native_read_system_memory"):
+        memory_admission._native_read_system_memory = memory_admission.read_system_memory
+    monkeypatch.setattr(memory_admission, "read_system_memory", lambda: None)
+    yield

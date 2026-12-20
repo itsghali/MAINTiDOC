@@ -24,6 +24,64 @@ def discovery_pool(ranking, *additional):
     return list(dict.fromkeys(cid for ids in (ranking, *additional) for cid in ids))
 
 
+def scoped_attribute_rows(question, ids, by_id, owners):
+    """Find up to three verified rows about a uniquely named model's attributes.
+
+    Only for the recovery experiment. A compound model identifier must occur
+    in a single authorized profile. Identity terms alone cannot select a row.
+    """
+    from maintidoc.assistant.generic_ranking import terms
+
+    def parts(text):
+        return lexical_tokens(re.sub(r"[-_.:/]+", " ", text))
+
+    query = parts(question)
+    if set(query).intersection(_COMPLEX_SCOPE):
+        return []
+    # Prefer a complete compound identifier to a partial model-number match.
+    codes = re.findall(r"\b[a-zA-Z]{2,}(?:[-_][a-zA-Z]+)*[-_ ]\d{2,}[a-zA-Z]*\b", question)
+    if len(codes) != 1:
+        return []
+    code = parts(codes[0])
+    attributes = terms(question) - terms(codes[0])
+    if not attributes:
+        return []
+    profiles = {owner["job"]["index_id"]: owner.get("profile", {}) for owner in owners.values()}
+    matched = []
+    for iid, profile in profiles.items():
+        fields = [profile.get("title", ""), profile.get("description", "")]
+        fields.extend(item.get("text", "") for item in profile.get("excerpts", ()))
+        if any(" " + " ".join(code) + " " in " " + " ".join(parts(field)) + " "
+               for field in fields if isinstance(field, str)):
+            matched.append(iid)
+    if len(matched) != 1:
+        return []
+    rows = []
+    seen = set()
+    for cid in ids:
+        if owners[cid]["job"]["index_id"] != matched[0]:
+            continue
+        payload = by_id[cid].payload
+        text = payload["text"].strip()
+        if "?" in text or not text or len(text) > 1200:
+            continue
+        words = terms(text)
+        overlap = attributes & words
+        if not overlap or not (words - terms(question)):
+            continue
+        cells = [cell for cell in re.split(r"[\n|]", text) if cell.strip()]
+        if payload.get("element_type") != "table" and len(cells) < 2:
+            continue
+        normalized = " ".join(text.split()).casefold()
+        if normalized not in seen:
+            rows.append((cid, len(overlap)))
+            seen.add(normalized)
+    return [cid for cid, _ in sorted(rows, key=lambda row: -row[1])[:3]]
+
+
+_COMPLEX_SCOPE = frozenset("versus compare comparer comparaison difference differences between entre".split())
+
+
 def channel_preserving_order(ids, bilingual_channels, *, limit=20, preferred=()):
     """Candidate shortlist: retain global leaders and per-index bilingual heads.
 

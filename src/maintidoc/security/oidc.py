@@ -8,6 +8,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import threading
 import time
 from urllib.parse import urlencode, urlsplit
 
@@ -60,6 +61,17 @@ class Keycloak:
     def __init__(self,settings,config):
         self.settings=settings;self.config=config
         self.base=settings.issuer.rstrip('/')+'/protocol/openid-connect/'
+        self._client_lock=threading.Lock()
+        self._client=None
+
+    def _transport(self):
+        # Keep only the HTTP connection pool. Every call still checks the target,
+        # contacts Keycloak, and validates the fresh response. httpx.Client is
+        # thread-safe; initialization is serialized for concurrent first requests.
+        with self._client_lock:
+            if self._client is None:
+                self._client=httpx.Client(timeout=5,trust_env=False,follow_redirects=False)
+            return self._client
 
     def call(self,endpoint,*,form=None):
         if endpoint not in {'certs','token','token/introspect','logout'}:
@@ -67,20 +79,19 @@ class Keycloak:
         try:
             from .outbound import url
             url(self.base+endpoint)
-            with httpx.Client(timeout=5,trust_env=False,follow_redirects=False) as client:
-                with client.stream('GET' if form is None else 'POST',self.base+endpoint,data=form,
+            with self._transport().stream('GET' if form is None else 'POST',self.base+endpoint,data=form,
                         auth=None if form is None else (self.config.client_id,self.config.client_secret)) as response:
-                    if response.status_code not in {200,204}:
-                        if response.status_code in {400,401} and endpoint in {'token','token/introspect'}:
-                            raise SecurityError('AUTHENTICATION_REQUIRED',401)
-                        raise SecurityError('AUTHORITY_UNAVAILABLE',503)
-                    chunks=[];size=0
-                    for chunk in response.iter_bytes():
-                        size+=len(chunk)
-                        if size>131072:raise SecurityError('AUTHORITY_UNAVAILABLE',503)
-                        chunks.append(chunk)
-                    raw=b''.join(chunks)
-                    return json.loads(raw) if raw else {}
+                if response.status_code not in {200,204}:
+                    if response.status_code in {400,401} and endpoint in {'token','token/introspect'}:
+                        raise SecurityError('AUTHENTICATION_REQUIRED',401)
+                    raise SecurityError('AUTHORITY_UNAVAILABLE',503)
+                chunks=[];size=0
+                for chunk in response.iter_bytes():
+                    size+=len(chunk)
+                    if size>131072:raise SecurityError('AUTHORITY_UNAVAILABLE',503)
+                    chunks.append(chunk)
+                raw=b''.join(chunks)
+                return json.loads(raw) if raw else {}
         except (httpx.HTTPError,ValueError,TypeError):
             raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
 
@@ -104,9 +115,11 @@ class Keycloak:
         except OSError:raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
 
     def active(self,token):
-        data=self.call('token/introspect',form={'token':token})
-        if not isinstance(data,dict) or data.get('active') is not True:
-            raise SecurityError('AUTHENTICATION_REQUIRED',401)
+        from maintidoc.observability import span
+        with span('auth.keycloak_introspect'):
+            data=self.call('token/introspect',form={'token':token})
+            if not isinstance(data,dict) or data.get('active') is not True:
+                raise SecurityError('AUTHENTICATION_REQUIRED',401)
 
 
 class WebSessions:
@@ -197,41 +210,47 @@ class WebSessions:
         return row,record
 
     def resolve(self,cookie):
-        row,record=self.record(cookie)
-        # Network calls never hold a SQLite transaction or global session lock.
-        self.provider.refresh_keys()
-        # A valid access token may expire during introspection/revalidation.
-        # Refresh the server session before that boundary; never accept an
-        # expired JWT for a business response or extend the absolute session.
-        data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
-        if data['exp']>time.time()+30:
-            who=self.auth.verify(record['access_token'])
-        else:
-            try:
-                with FileLock(self.refresh_locks/(fingerprint(cookie)+'.lock'),timeout=10,thread_local=False):
-                    row,record=self.record(cookie)
-                    data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
-                    if data['exp']>time.time()+30:
-                        who=self.auth.verify(record['access_token'])
-                    else:
-                        value=self.provider.call('token',form=dict(grant_type='refresh_token',refresh_token=record['refresh_token']))
-                        if not isinstance(value,dict):raise SecurityError('AUTHORITY_UNAVAILABLE',503)
-                        who=self.auth.verify(value.get('access_token'))
-                        if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:raise SecurityError('AUTHENTICATION_REQUIRED',401)
-                        next_refresh=value.get('refresh_token')
-                        if not isinstance(next_refresh,str) or not next_refresh:raise SecurityError('AUTHENTICATION_REQUIRED',401)
-                        record.update(access_token=value['access_token'],refresh_token=next_refresh)
-                        with self.db(write=True) as conn:
-                            changed=conn.execute('UPDATE web_sessions SET payload=? WHERE id=? AND payload=? AND expires>?',
-                                (self.pack(record),fingerprint(cookie),row['payload'],int(time.time()))).rowcount
-                            if changed!=1:raise SecurityError('AUTHENTICATION_REQUIRED',401)
-            except Timeout:raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
-        if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:
-            raise SecurityError('ACCESS_DENIED',403)
-        self.provider.active(record['access_token'])
-        self.auth.revalidate(record['access_token'],who)
-        self.record(cookie)  # Logout/revocation during introspection still wins.
-        return record['access_token'],who,record['csrf']
+        from maintidoc.observability import span
+        with span('auth.session_resolve'):
+            row,record=self.record(cookie)
+            # Network calls never hold a SQLite transaction or global session lock.
+            self.provider.refresh_keys()
+            # A valid access token may expire during introspection/revalidation.
+            # Refresh the server session before that boundary; never accept an
+            # expired JWT for a business response or extend the absolute session.
+            data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
+            if data['exp']>time.time()+30:
+                with span('auth.token_validate'):
+                    who=self.auth.verify(record['access_token'])
+            else:
+                try:
+                    with FileLock(self.refresh_locks/(fingerprint(cookie)+'.lock'),timeout=10,thread_local=False):
+                        row,record=self.record(cookie)
+                        data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
+                        if data['exp']>time.time()+30:
+                            with span('auth.token_validate'):
+                                who=self.auth.verify(record['access_token'])
+                        else:
+                            value=self.provider.call('token',form=dict(grant_type='refresh_token',refresh_token=record['refresh_token']))
+                            if not isinstance(value,dict):raise SecurityError('AUTHORITY_UNAVAILABLE',503)
+                            with span('auth.token_validate'):
+                                who=self.auth.verify(value.get('access_token'))
+                            if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+                            next_refresh=value.get('refresh_token')
+                            if not isinstance(next_refresh,str) or not next_refresh:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+                            record.update(access_token=value['access_token'],refresh_token=next_refresh)
+                            with self.db(write=True) as conn:
+                                changed=conn.execute('UPDATE web_sessions SET payload=? WHERE id=? AND payload=? AND expires>?',
+                                    (self.pack(record),fingerprint(cookie),row['payload'],int(time.time()))).rowcount
+                                if changed!=1:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+                except Timeout:raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
+            if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:
+                raise SecurityError('ACCESS_DENIED',403)
+            self.provider.active(record['access_token'])
+            with span('auth.token_validate'):
+                self.auth.revalidate(record['access_token'],who)
+            self.record(cookie)  # Logout/revocation during introspection still wins.
+            return record['access_token'],who,record['csrf']
 
     def guard(self,cookie,token,identity):
         # A long document run may outlive one access token. Renew only through

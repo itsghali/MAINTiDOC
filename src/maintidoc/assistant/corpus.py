@@ -1,6 +1,7 @@
 """Authorized multi-document retrieval. Descriptions aid ranking, never citations."""
 from maintidoc.observability import observed, span, track_passages, ACTIVE
 from copy import deepcopy
+from functools import wraps
 import json
 from pathlib import Path
 import os
@@ -103,7 +104,15 @@ def open_sources(app, *, start_stores=True):
                     elements=index.ingestion.profile_elements(app.SUBJECT,job['generation_id'],
                                                               policy_revision=row['policy_revision'])
                 with span('request.integrity_pdf'):
-                    index.ingestion.source(app.SUBJECT,job['generation_id'])
+                    # P7-S2 Lot 6: the ACL/revision checks before and after still run;
+                    # only the full-object re-read of an immutable, recently verified
+                    # generation is skipped (bounded TTL, see grounding._ProcessPdfHashes).
+                    from maintidoc.assistant.grounding import process_pdf_hashes
+                    pdf_key=(app.SUBJECT,job['index_id'],row['policy_revision'],
+                             job['generation_id'],document['sha256'])
+                    if not process_pdf_hashes().hit(pdf_key):
+                        index.ingestion.source(app.SUBJECT,job['generation_id'])
+                        process_pdf_hashes().add(pdf_key)
                 current, current_principal=index._active(app.SUBJECT,job['index_id'])
                 if (current != row or frozenset(current_principal.groups) != groups):
                     raise IngestionError('ACCESS_DENIED')
@@ -311,11 +320,41 @@ def choose_text(ranked,pages,*,generic=False):
     seen={str(record.id) for record, _ in chosen}
     had_prefix = bool(chosen)
     page_cap = min(pages, 3) if generic else pages
+    # Relative coherence guard: when the primary page already has a linked
+    # group (>= 2 passages) and a scored tail page from the SAME document drops
+    # sharply below top_score, do not let that weak tail page displace primary
+    # same-page passages. Competing documents (different doc[:3]) are never skipped.
+    primary_key = page_key(ranked[0][0]) if ranked else None
+    primary_page_count = sum(1 for r, _ in ranked if page_key(r) == primary_key) if primary_key else 0
+    scored_values = [s for _, s in ranked if s is not None]
+    top_score = max(scored_values) if scored_values else None
+
+    def _is_weak_same_doc_tail(record, score):
+        if primary_key is None or primary_page_count < 2 or top_score is None or top_score <= 0 or score is None:
+            return False
+        key = page_key(record)
+        return (
+            key != primary_key
+            and key[:3] == primary_key[:3]
+            and score < 0.5 * top_score
+            and (top_score - score) >= 0.35
+        )
+
+    def _is_irrelevant_foreign_doc(record, score):
+        if primary_key is None or top_score is None or top_score <= 0 or score is None:
+            return False
+        key = page_key(record)
+        return key[:3] != primary_key[:3] and score < 0.02 * top_score
+
     for record,score in ranked:
         key=page_key(record)
+        if _is_weak_same_doc_tail(record, score) or _is_irrelevant_foreign_doc(record, score):
+            continue
         if len(chosen)<5 and key not in keys and len(keys)<page_cap:
             keys.append(key);chosen.append((record,score));seen.add(str(record.id))
     for idx, (record, score) in enumerate(ranked[:5] if (generic and not had_prefix) else ranked):
+        if _is_irrelevant_foreign_doc(record, score):
+            continue
         if len(chosen)<5 and str(record.id) not in seen and (
             page_key(record) in keys
             or (generic and not had_prefix and idx == 4 and record.payload.get('element_type') == 'table')
@@ -323,6 +362,13 @@ def choose_text(ranked,pages,*,generic=False):
             if page_key(record) not in keys:
                 keys.append(page_key(record))
             chosen.append((record,score));seen.add(str(record.id))
+    if len(chosen)<2:
+        for record,score in ranked:
+            key=page_key(record)
+            if _is_irrelevant_foreign_doc(record, score):
+                continue
+            if len(chosen)<5 and key not in keys and len(keys)<page_cap and str(record.id) not in seen:
+                keys.append(key);chosen.append((record,score));seen.add(str(record.id))
     if generic and len(chosen)<5 and page_cap<pages:
         for record,score in ranked:
             key=page_key(record)
@@ -403,7 +449,7 @@ def _page_banners_for(candidates, owners, context_reports=None, *, subject='asse
     return {k: ' | '.join(v) for k, v in by_page.items()}
 
 
-def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution, *, context_reports=None, subject='assessor'):
+def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution, *, context_reports=None, subject='assessor', scoped_rows=False):
     """Rank the already authorized pool. Generation and citation checks are unchanged."""
     by_id = {str(record.id): record for record in candidates}
     if getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True:
@@ -419,7 +465,10 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                          candidate_generic_route='fast' if depth == 0 else 'deep',
                          candidate_generic_reason=reason, candidate_rerank_depth=depth)
         track_passages('fusion.generic', (by_id[cid].payload for cid in ids))
-        if depth and execution.get('query',{}).get('reranker_evicted_for_visual_allocation'):
+        query_execution = execution.get('query', {})
+        if depth and (query_execution.get('reranker_evicted_for_visual_allocation')
+                      or query_execution.get('reranker_evicted_for_memory')):
+            # The reranker was released for memory in this request: do not reload it now.
             execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
                              candidate_rerank_fallback='reranker_memory_limit')
         elif depth:
@@ -550,6 +599,16 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             lookup_preferred, strong = (preferred_lookup(question, ids, by_id, owners)
                                         if shortlist_enabled and len(channels) > 1 else ([], []))
             preferred = list(dict.fromkeys([*lookup_preferred, *preferred]))
+            if scoped_rows and depth and not preferred and len(channels) > 1:
+                from maintidoc.assistant.candidate_ranking import scoped_attribute_rows
+                rows = scoped_attribute_rows(question, ids, by_id, owners)
+                if rows:
+                    # Reserve room for two global leaders. Only the isolated
+                    # experiment changes the default cross-encoder budget.
+                    depth = min(depth, 5)
+                    preferred = rows
+                    execution['scoped_row_count'] = len(rows)
+                    track_passages('fusion.scoped_rows', (by_id[cid].payload for cid in rows))
             shortlist_depth = depth or 5
             if preserve_channels or preferred:
                 ids = channel_preserving_order(ids, bilingual_channels, limit=shortlist_depth, preferred=preferred)
@@ -557,8 +616,21 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             if fast_shortlist:
                 execution['candidate_fast_shortlist'] = True
             else:
-                track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
-                ids = rerank_prefix(ids, renderings, score, limit=depth)
+                from maintidoc.assistant.worker import RerankerMemoryLimit
+                query_execution = execution.get('query', {})
+                if (query_execution.get('reranker_evicted_for_memory')
+                        or query_execution.get('reranker_evicted_for_visual_allocation')):
+                    # R1-B: reranker released for memory in this request -> documented
+                    # degraded route (fusion order kept, no neural scores attached).
+                    execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
+                    depth = 0
+                else:
+                    track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
+                    try:
+                        ids = rerank_prefix(ids, renderings, score, limit=depth)
+                    except RerankerMemoryLimit:
+                        execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
+                        depth = 0
             # For a uniquely matched explicit manual and component, retain one
             # scored direct reference passage at the front of the context. All
             # other candidates and neural scores remain available to review.
@@ -574,10 +646,37 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
     track_passages('rerank.output', (by_id[cid].payload for cid in ids),
                    scores=[scores_by_text.get(renderings[cid]) if rank < depth else None
                            for rank, cid in enumerate(ids)])
-    return [(by_id[cid], None) for cid in ids]
+    return [(by_id[cid], scores_by_text.get(renderings[cid]) if rank < depth else None)
+            for rank, cid in enumerate(ids)]
+
+
+def _capture_recovery_ranks(fn):
+    """Record local, opt-in rank transitions without exporting passage text."""
+    @wraps(fn)
+    def wrapped(app, sources, result, question, *args, **kwargs):
+        from maintidoc.observability import CAPTURE, capture_request_diagnostics
+        writer = getattr(app, '_quality_diagnostic', None) if os.environ.get(
+            'MAINTIDOC_QUALITY_DIAGNOSTICS_FILE') else None
+        if (not callable(writer) or CAPTURE.get() is not None
+                or os.environ.get('MAINTIDOC_RECOVERY_RANK_TRACE') != '1'):
+            return fn(app, sources, result, question, *args, **kwargs)
+        with capture_request_diagnostics(all_passages=True) as capture:
+            output = fn(app, sources, result, question, *args, **kwargs)
+            snap = capture.snapshot()
+        stages = snap['tracked_passages']
+        for stage in stages:
+            for hit in stage['hits']:
+                key = [hit.pop(k, None) for k in ('document_id', 'version', 'generation_id',
+                                                  'index_id', 'element_id')]
+                hit['passage_ref'] = digest(canonical(key).encode())
+        writer('retrieval_ranks', question_sha256=digest(question.encode()),
+               stages=stages, dropped_stages=snap['dropped_passage_stages'])
+        return output
+    return wrapped
 
 
 @observed('retrieval.corpus')
+@_capture_recovery_ranks
 def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,context,folder,progress,*,for_listing=False):
     """One query embedding and one shared reranker across all allowed indexes."""
     if ACTIVE.get() is not None: ACTIVE.get().count(index_count=len(sources))
@@ -735,7 +834,9 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         if candidate_mode:
             ranked = rank_candidate_corpus(app, anchor, folder, question, candidates, texts,
                                            retrievals, owners, execution,
-                                           context_reports=context_reports, subject=app.SUBJECT)
+                                           context_reports=context_reports, subject=app.SUBJECT,
+                                           scoped_rows=(not photo_sha and not visual_query and
+                                               os.environ.get('MAINTIDOC_RECOVERY_SCOPED_ROWS') == '1'))
         else:
             from maintidoc.assistant.cpu_worker import GROUP_SIZE, MAX_GROUPS
             ranking_placement=placement
@@ -774,11 +875,14 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         with span('retrieval.context') as context_span:
             # Unlike a user photo, a search image alone must not displace the ranked text.
             context_ranked = prefer_photo_pages(ranked, visual_seeds, pages) if photo_sha and visual_seeds else ranked
+            if candidate_mode:
+                from maintidoc.assistant.context_packing import prioritize_informative
+                context_ranked = prioritize_informative(context_ranked, question)
             chosen=choose_text(context_ranked,pages,generic=generic_mode)
             if not generic_mode:
                 track_passages('context.selected', (record.payload for record, _ in chosen))
 
-            if generic_mode:
+            if generic_mode or candidate_mode or result.get('request', {}).get('documentary_only') is True:
                 # Restore a bounded header/row group before unrelated pages fill
                 # the five available text slots. Keep separate citable records.
                 # Try only already-selected anchors; at most one group per request.
@@ -816,8 +920,12 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                         unique.setdefault(str(pair[0].id), pair)
                     chosen = list(unique.values())[:5]
                     break
-                for idx_anchor, (rec_a, _) in enumerate(chosen[:4]):
+                top_chosen_score = max((sc for _, sc in chosen if sc is not None), default=None)
+                for idx_anchor, (rec_a, sc_a) in enumerate(chosen[:4]):
                     if idx_anchor >= 2 and not has_dangling_step(rec_a.payload["text"]):
+                        continue
+                    if (top_chosen_score is not None and top_chosen_score > 0
+                            and sc_a is not None and sc_a < 0.25 * top_chosen_score):
                         continue
                     src_a = owners[str(rec_a.id)]
                     cont_ids = continuation_text_neighbors(rec_a, lambda src_a=src_a: elements_for(src_a))
@@ -906,7 +1014,7 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             adaptive=all(contextual_manifest(s['row']['manifest']['models']) for s in sources)
             budget = max(1800,(context-2500-images*300)*2)
             chosen,texts=pack_texts(chosen,budget,adaptive or candidate_mode,
-                                    question=question if generic_mode else None)
+                                    question=question if (generic_mode or candidate_mode) else None)
             def pack(record,kind,score=None,text=''):
                 return evidence_entry(len(evidence)+1, record, owners[str(record.id)], kind, text, score, adaptive)
             for (record,score),text in zip(chosen,texts):

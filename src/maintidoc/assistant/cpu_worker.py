@@ -102,18 +102,66 @@ def check_model(model, torch):
             raise ValueError("MODEL_UNAVAILABLE")
 
 
+def admitted_asset(kind, paths, measurements):
+    """R1-B: measured commit admission immediately before a cache-miss load."""
+    if kind not in worker.CACHE:
+        worker.require_admission(kind, 'load', 'asset_load')
+    return worker.asset(kind, paths, measurements)
+
+
+def evict(kind, measurements):
+    del worker.CACHE[kind]
+    gc.collect()
+    # Measured: freed tensors return commit on gc; _heapmin is a no-op safeguard.
+    worker.release_heap()
+
+
+def admit_inference(kind, payload, measurements):
+    """Admit one inference; under external commit pressure release OPTIONAL models first.
+
+    R1-B run 3: other applications consumed ~1.1 GiB of commit during an idle gap and
+    the query-encoder inference was refused, failing the request. Optional residents
+    (CLIP text unless this request needs it, then the reranker, whose absence has a
+    documented degraded ranking route) are evicted and the decision is rechecked before
+    the request is refused.
+    """
+    operation = 'bge_encode' if kind == 'bge' else 'reranker_predict'
+    try:
+        worker.require_admission(kind, 'infer', operation)
+        return
+    except worker.WorkerFailure as failure:
+        if failure.detail.get('category') != 'commit_admission':
+            raise
+        keep = {kind}
+        if kind == 'bge' and payload.get('visual_text_cpu'):
+            keep.add('clip_text')
+        optional = [name for name in ('clip_text', 'reranker') if name in worker.CACHE and name not in keep]
+        if not optional:
+            raise
+    for name in optional:
+        evict(name, measurements)
+        if name == 'reranker':
+            measurements['reranker_evicted_for_memory'] = True
+        try:
+            worker.require_admission(kind, 'infer', operation)
+            return
+        except worker.WorkerFailure as failure:
+            if failure.detail.get('category') != 'commit_admission' or name == optional[-1]:
+                raise
+
+
 def load_visual_encoder(paths, measurements):
     try:
-        return worker.asset('clip_text', paths, measurements)
+        return admitted_asset('clip_text', paths, measurements)
     except worker.WorkerFailure as error:
         if not worker.asset_memory_limit(error.detail, 'clip_text') or 'reranker' not in worker.CACHE:
             raise
-    # Release the optional CPU reranker only after an actual allocation failure.
-    # A successful retry keeps the required query encoder and visual encoder.
-    del worker.CACHE['reranker']
-    gc.collect()
+    # Release the optional CPU reranker only after an admission refusal or an
+    # actual allocation failure. A successful retry keeps the required query
+    # encoder and visual encoder.
+    evict('reranker', measurements)
     measurements['reranker_evicted_for_visual_allocation'] = True
-    return worker.asset('clip_text', paths, measurements)
+    return admitted_asset('clip_text', paths, measurements)
 
 
 def run(payload, *, load_only=False, measurements=None):
@@ -176,7 +224,7 @@ def run(payload, *, load_only=False, measurements=None):
         else "reranker"
     )
 
-    model = worker.asset(
+    model = admitted_asset(
         kind,
         payload["paths"],
         measurements
@@ -189,8 +237,11 @@ def run(payload, *, load_only=False, measurements=None):
 
     if load_only:
         return {"execution": dict(measurements, placement=PLACEMENT, device="cpu",
+                                  resident=sorted(worker.CACHE),
                                   worker_seconds=perf_counter() - started)}
 
+    # Inference transient (activations) is admitted separately from the load.
+    admit_inference(kind, payload, measurements)
     inference_started = perf_counter()
 
     with torch.inference_mode():
@@ -221,6 +272,7 @@ def run(payload, *, load_only=False, measurements=None):
                 visual_model = load_visual_encoder(payload["paths"], measurements)
                 with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
                     check_model(visual_model, torch)
+                worker.require_admission('clip_text', 'infer', 'clip_text_encode')
                 with worker.operation("clip_text_encode"):
                     visual_vector = visual_model.encode(payload["visual_query"], normalize_embeddings=True).tolist()
                     if (len(visual_vector) != 512 or not all(math.isfinite(value) for value in visual_vector)
@@ -244,8 +296,15 @@ def run(payload, *, load_only=False, measurements=None):
 
     elapsed = perf_counter() - started
 
+    from maintidoc.assistant.memory_admission import read_system_memory
+    memory = read_system_memory()
+    if memory is not None:
+        measurements['commit_available_bytes'] = memory.available_commit_bytes
+        if memory.physical_available_bytes is not None:
+            measurements['physical_available_bytes'] = memory.physical_available_bytes
     result["execution"] = dict(
         **measurements,
+        resident=sorted(worker.CACHE),
         device="cpu",
         placement=PLACEMENT,
         cpu_fallback=False,

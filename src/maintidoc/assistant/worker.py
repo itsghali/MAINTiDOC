@@ -42,7 +42,7 @@ OPERATIONS = frozenset({
 
 
 def diagnostic(operation, error, code, *, winerror=None, errno=None, asset=None, loader_step=None,
-               loader_function=None, winerror_source=None, process_returncode=None):
+               loader_function=None, winerror_source=None, process_returncode=None, admission=None):
     result = dict(operation=operation if isinstance(operation, str) and operation in OPERATIONS else 'worker_setup',
                 exception_class=error if isinstance(error, str) and error in EXCEPTION_CLASSES else 'OtherError',
                 code=code if isinstance(code, str) and code in ERROR_CODES else 'ENCODING_FAILED')
@@ -80,6 +80,9 @@ def diagnostic(operation, error, code, *, winerror=None, errno=None, asset=None,
         result['category'] = 'access_denied'
     elif error in ('OSError', 'BrokenPipeError'):
         result['category'] = 'os_io_failure'
+    if admission is True:
+        # R1-B: refused BEFORE allocating; Windows commit headroom preserved.
+        result['category'] = 'commit_admission'
     return result
 
 
@@ -129,9 +132,44 @@ class RerankerMemoryLimit(IngestionError):
 
 
 def asset_memory_limit(detail, asset):
-    return (isinstance(detail, dict) and detail.get('operation') == 'asset_load'
-            and detail.get('asset') == asset
+    if not isinstance(detail, dict) or detail.get('asset') != asset:
+        return False
+    if detail.get('category') == 'commit_admission':
+        # Admission refusals happen before any allocation, at load or inference.
+        return detail.get('operation') in {'asset_load', 'reranker_predict', 'clip_text_encode'}
+    return (detail.get('operation') == 'asset_load'
             and detail.get('category') in {'commit_limit', 'allocation_failure'})
+
+
+class AdmissionRefused(Exception):
+    """Raised inside a worker when measured commit headroom refuses an allocation."""
+
+    def __init__(self, operation, asset, decision):
+        self.detail = diagnostic(operation, 'MemoryError', 'RESOURCE_LIMIT', asset=asset, admission=True)
+        self.decision = decision.public()
+        self.detail['admission'] = self.decision
+        super().__init__('RESOURCE_LIMIT')
+
+
+def require_admission(asset, phase, operation):
+    """Recheck system commit right before an expensive allocation (no allocation here)."""
+    from maintidoc.assistant.memory_admission import ALLOCATION_GATE, admit, read_system_memory
+    with ALLOCATION_GATE:
+        decision = admit(asset, phase, read_system_memory())
+    if not decision.admitted:
+        raise WorkerFailure(AdmissionRefused(operation, asset, decision).detail)
+    return decision
+
+
+def release_heap():
+    """Return freed C-runtime heap pages to Windows after an eviction."""
+    if sys.platform != 'win32':
+        return None
+    try:
+        import ctypes
+        return ctypes.cdll.ucrtbase._heapmin() == 0
+    except (OSError, AttributeError):
+        return None
 
 
 def reranker_memory_limit(detail):
@@ -139,6 +177,10 @@ def reranker_memory_limit(detail):
 
 
 def recoverable_cpu_allocation(detail):
+    if (isinstance(detail, dict) and detail.get('category') == 'commit_admission'
+            and detail.get('operation') != 'asset_load'):
+        # Inference refused before allocating: resident models are intact.
+        return True
     return reranker_memory_limit(detail) or asset_memory_limit(detail, 'clip_text')
 
 

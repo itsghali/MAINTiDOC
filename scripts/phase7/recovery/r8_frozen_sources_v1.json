@@ -1,0 +1,55 @@
+{
+  "schema_version": "r8-frozen-sources-v1",
+  "scope": "P7-S2 R8; source hashes frozen before integrated changes",
+  "sources": [
+    {
+      "id": "qualification-50-v1",
+      "path": "data/phase6/s4/qualification-50-v1/manifest-validated.json",
+      "sha256": "f4a0ce9d61fd3c71e5a4f6ba3c4244a57462a550561d2cc02e0413321f966381",
+      "role": "qualification_50",
+      "tune_allowed": false
+    },
+    {
+      "id": "qualification-holdout-v1",
+      "path": "data/phase6/s4/qualification-holdout-v1/manifest-validated.json",
+      "sha256": "e2d33ded5ddf0ad40ec786f4df899dc17c44af2d5cd7e5768d2d9eebab4f5cb6",
+      "role": "holdout",
+      "tune_allowed": false
+    },
+    {
+      "id": "qualification-cross-document-v1",
+      "path": "data/phase6/s4/qualification-cross-document-v1/manifest-validated.json",
+      "sha256": "ad303d7b7128d190e531225addba8668d95fd1bff426e8257a675597580df77b",
+      "role": "cross_document_6",
+      "tune_allowed": false
+    },
+    {
+      "id": "qualification-i10-s5-fresh",
+      "path": "data/phase6/s4/qualification-i10-s5-fresh/manifest-validated.json",
+      "sha256": "96bb51576624f39a4285a61f0898af04b1dc9c8fb1b7177b2b5f020d44d66694",
+      "role": "fresh_24",
+      "tune_allowed": false
+    },
+    {
+      "id": "upload-control-v1",
+      "path": "data/phase6/s4/qualification-50-v1/upload-control-v1.json",
+      "sha256": "4c9038e0e098cab5ea7df1809d4d06d865bf41a9b658902c50adc79de71ff1f4",
+      "role": "photo_upload_controls",
+      "tune_allowed": false
+    },
+    {
+      "id": "r1b-representative-cases-v2",
+      "path": "data/phase7/s2/recovery/manifests/r1b-representative-cases-v2.json",
+      "sha256": "604743cb1c3849ba1cc6fe8c3aac35c7aa0ad9e04a05236560eb07acba3dc44d",
+      "role": "representative",
+      "tune_allowed": true
+    },
+    {
+      "id": "r1b-live-cases-v1",
+      "path": "data/phase7/s2/recovery/manifests/r1b-live-cases-v1.json",
+      "sha256": "19110dd075d9821a9b85d44555615ccd739f8c78a56c5cc5be765342629f8a5b",
+      "role": "representative",
+      "tune_allowed": true
+    }
+  ]
+}

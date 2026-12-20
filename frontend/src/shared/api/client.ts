@@ -5,6 +5,7 @@ import type {
   DocumentEntry,
   EquipmentHistory,
   EquipmentTickets,
+  HealthStatus,
   SavedSessionEntry,
   SessionInfo,
   TurnSubmissionResponse,
@@ -34,6 +35,14 @@ const ERROR_MESSAGES: Record<string, string> = {
   UNTRUSTED_DATA: 'Contenu rejeté par la garde de sécurité.',
   SENSITIVE_DATA: 'Donnée sensible bloquée par la garde de sécurité.',
   EXECUTION_CANCELLED: 'Demande annulée.',
+  ENCODING_FAILED: 'Erreur d’encodage ou de mémoire du worker local.',
+  MODEL_UNAVAILABLE: 'Modèle local indisponible ou en cours de chargement.',
+  STORAGE_UNAVAILABLE: 'Stockage documentaire temporairement indisponible.',
+  EXECUTION_FAILED: 'Échec du traitement de la demande.',
+  EXECUTION_INTERRUPTED: 'Traitement interrompu avant complétion.',
+  CONSISTENCY_FAILED: 'Contrôle d’intégrité refusé.',
+  DOCUMENT_NOT_INDEXED: 'Aucun document indexé autorisé.',
+  SERVICE_UNAVAILABLE: 'Service temporairement indisponible. Réessayez.',
 };
 
 export function createRequestId(): string {
@@ -116,6 +125,10 @@ export class MaintidocApiClient {
     return this.request<SessionInfo>('/auth/session');
   }
 
+  getHealth(): Promise<HealthStatus> {
+    return this.request<HealthStatus>('/api/v1/health');
+  }
+
   async logout(): Promise<void> {
     try {
       await this.request('/auth/logout', {
@@ -150,8 +163,15 @@ export class MaintidocApiClient {
     });
   }
 
-  getConversation(conversationId: string): Promise<Conversation> {
-    return this.request<Conversation>('/api/v1/conversations/' + encodeURIComponent(conversationId));
+  getConversation(
+    conversationId: string,
+    options?: { includeCompletedAnswers?: boolean }
+  ): Promise<Conversation> {
+    const query =
+      options?.includeCompletedAnswers === false ? '?include_completed_answers=false' : '';
+    return this.request<Conversation>(
+      '/api/v1/conversations/' + encodeURIComponent(conversationId) + query
+    );
   }
 
   uploadPhoto(file: File): Promise<{ id: string; sha256: string }> {

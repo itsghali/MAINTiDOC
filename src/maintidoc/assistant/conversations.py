@@ -99,6 +99,7 @@ class Turn(ContractModel):
     job_id: ConversationId | None = None
     session_id: ConversationId | None = None
     error: Annotated[str, Field(min_length=1, max_length=64)] | None = None
+    error_reason: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     verified_answer: VerifiedAnswer | None = None
     ticket_preview: TicketPreview | None = None
     created_at: Annotated[int, Field(ge=0)]
@@ -498,6 +499,7 @@ class ConversationStore:
         state: TurnState | None = None,
         session_id: str | None = None,
         error: str | None = None,
+        error_reason: str | None = None,
         verified_answer: VerifiedAnswer | None = None,
         ticket_preview: TicketPreview | None = None,
         now: int | None = None,
@@ -524,6 +526,7 @@ class ConversationStore:
                 job_id=cur.job_id,
                 session_id=session_id if session_id is not None else cur.session_id,
                 error=error if error is not None else cur.error,
+                error_reason=error_reason if error_reason is not None else cur.error_reason,
                 verified_answer=verified_answer if verified_answer is not None else cur.verified_answer,
                 ticket_preview=ticket_preview if ticket_preview is not None else cur.ticket_preview,
                 created_at=cur.created_at,

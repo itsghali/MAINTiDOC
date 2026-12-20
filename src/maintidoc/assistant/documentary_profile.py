@@ -1,0 +1,87 @@
+"""Shared documentary inference defaults; never applies auth or storage settings."""
+from dataclasses import dataclass
+from hashlib import sha256
+import json
+import os
+
+from maintidoc.assistant.worker_manager import cpu_idle_seconds
+from maintidoc.config import subprocess_configuration
+
+PROFILE = "MAINTIDOC_DOCUMENTARY_PROFILE"
+_PREFIX = "MAINTIDOC_"
+_FLAGS = (
+    "CANDIDATE_RETRIEVAL", "GENERIC_PREVIEW", "TEXT_FIRST", "QWEN_FIRST",
+    "REQUEST_SERVICE_REUSE", "REQUEST_ADAPTER_REUSE",
+    "CANDIDATE_PARALLEL_SOURCE_READS", "STARTUP_PREWARM",
+)
+_DEFAULT = dict.fromkeys(_FLAGS, "0") | {
+    "QWEN_FIRST": "1", "ASSISTANT_RUNTIME": "original", "CPU_IDLE_SECONDS": str(cpu_idle_seconds()),
+    "OLLAMA_KEEP_ALIVE": "5m", "RERANK_BATCH_SIZE": "4",
+    "VLM_MODEL": "qwen3.5:4b-q8_0",
+}
+_INTERACTIVE = _DEFAULT | dict.fromkeys((
+    "CANDIDATE_RETRIEVAL", "TEXT_FIRST", "REQUEST_SERVICE_REUSE", "REQUEST_ADAPTER_REUSE",
+    "CANDIDATE_PARALLEL_SOURCE_READS",
+), "1") | {"ASSISTANT_RUNTIME": "optimized", "CPU_IDLE_SECONDS": "1800", "OLLAMA_KEEP_ALIVE": "30m"}
+_PROFILES = {
+    "legacy": _DEFAULT,
+    "interactive": _INTERACTIVE,
+    "generic-comparison": _INTERACTIVE | {"GENERIC_PREVIEW": "1"},
+}
+_OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE")
+
+
+@dataclass(frozen=True)
+class DocumentaryProfile:
+    name: str
+    values: tuple[tuple[str, str], ...]
+
+    @property
+    def fingerprint(self):
+        return sha256(json.dumps(dict(self.values), sort_keys=True, separators=(",", ":")).encode()).hexdigest()
+
+    def apply(self, environ=None):
+        env = os.environ if environ is None else environ
+        env.update(dict(self.values))
+        env[PROFILE] = self.name
+
+    def audit(self):
+        return {"profile": self.name, "fingerprint": self.fingerprint, "effective": dict(self.values)}
+
+
+def resolve_documentary_profile(environ=None, *, default="legacy"):
+    env = os.environ if environ is None else environ
+    name = env.get(PROFILE, default)
+    if name not in _PROFILES:
+        raise ValueError("Invalid documentary profile")
+    values = {key: env.get(_PREFIX + key, value) for key, value in _PROFILES[name].items()}
+    for key in _OPTIONAL:
+        if env.get(_PREFIX + key):
+            values[key] = env[_PREFIX + key]
+    for key in _FLAGS:
+        if values[key] not in {"0", "1"}:
+            raise ValueError(f"Invalid documentary setting: {_PREFIX}{key}")
+    if values["ASSISTANT_RUNTIME"] not in {"original", "optimized"}:
+        raise ValueError("Invalid assistant runtime")
+    if values["OLLAMA_KEEP_ALIVE"] not in {"5m", "12m", "15m", "30m"}:
+        raise ValueError("Invalid Ollama residency")
+    if values["RERANK_BATCH_SIZE"] not in {"2", "4", "8"}:
+        raise ValueError("Invalid CPU reranker batch size")
+    values["CPU_IDLE_SECONDS"] = str(cpu_idle_seconds(values["CPU_IDLE_SECONDS"]))
+    model = values["VLM_MODEL"]
+    if not isinstance(model, str) or not model.strip() or any(ch.isspace() for ch in model):
+        raise ValueError("Invalid VLM model")
+    if values["GENERIC_PREVIEW"] == "1":
+        if values["CANDIDATE_RETRIEVAL"] != "1":
+            raise ValueError("Generic documentary ranking requires candidate retrieval")
+        values["CANDIDATE_PARALLEL_SOURCE_READS"] = "1"
+        values["REQUEST_ADAPTER_REUSE"] = "1"
+    effective = {_PREFIX + key: value for key, value in values.items()}
+    effective.update(subprocess_configuration({**env, **effective}))
+    return DocumentaryProfile(name, tuple(sorted(effective.items())))
+
+
+def require_documentary_profile(adapter, profile):
+    """Reject importing a previously initialized adapter under different flags."""
+    if getattr(adapter, "DOCUMENTARY_PROFILE_FINGERPRINT", None) != profile.fingerprint:
+        raise RuntimeError("Documentary profile changed; start a fresh process")
