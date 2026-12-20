@@ -71,3 +71,19 @@ Les scénarios ci-dessous sont marqués **`NOT TESTED` en P5-S7** (absence de cl
 | **Appel vidéo/voix temps réel** | Micro + caméra réels + LiveKit local | Synchronisation image caméra ↔ tour oral, réponse citée vérifiée, enregistrement OFF vérifié (0 fichier média résiduel), coupure session en cours d'appel = extinction immédiate | Audit disque post-appel + journal latence |
 | **Telegram (si retenu)** | Compte de test fictif + bot de test isolé | Appairage défi unique, refus de rejeu, révocation locale (refus immédiat), refus de création directe de ticket MCP, vérification avertissement transfert | Journal serveur + capture bot fictif |
 | **Migration MinIO `0:0 → 1000:1000`** | Volumes de test clonés depuis sauvegarde vérifiée | `Backup-LocalState.ps1` vers disque sain, migration `chown`, démarrage sans `minio-legacy-root.override.yaml`, intégrité SHA-256 des objets | Manifestes SHA-256 avant/après |
+
+---
+
+## 6. Vérification contre P7-S1 Web livré (`CHG-0345` / `CHG-0346`, révision `de94c11`)
+
+| Exigence du contrat | État P7-S1 livré | Preuve / Écart |
+|---|---|---|
+| **Auth Web OIDC PKCE + cookies `HttpOnly` + sans JWT en `localStorage`** | **PASS** (loopback HTTP) | `keycloak-live/summary.json` (`13/13 PASS`, `demo-tech-a` fictif). Flag `Secure` HTTPS reste `NOT TESTED` (sans TLS local). |
+| **CSRF + contrôle `Origin` strict sur mutations** | **PASS** | `csrf_missing_refused=403`, `bad_origin_refused=403`, `post_logout_refused_401` (`401`/`401`). |
+| **CSP stricte UI + `CSP: sandbox` et `nosniff` sur `/pdf` (`R-05`)** | **PASS** | CSP exacte sur `/` et reload ; `/pdf` retourne `Content-Security-Policy: sandbox` + `X-Content-Type-Options: nosniff`. |
+| **Isolation serveur / re-autorisation à chaque lecture (`Documentary.load`)** | **PASS** | Suite sécurité + P7-S1 (`895 passed`) + `verify_s1.py` (`18/18 PASS`) + Cas 3 reload live `PASS`. |
+| **Grounding, citations exactes, Option B sans preuve orpheline** | **PASS** (mécanique) | `108/108` requêtes P6 `de94c11` (`100%` provenance, `100%` quotes exactes) ; limite sémantique critique 4B Cas 2 (`S2` vs `S5`) enregistrée (`CHG-0344`). |
+| **Garde `actuation_request` pré-modèle** | **PASS** | `test_actuation_guard.py` + `I40` (`physical_control_request==True`, 0 appel modèle/MCP). |
+| **Confidentialité `conversations.sqlite3` (chiffrement, HMAC, purge, DSAR)** | **PASS** (écart mineur export photo) | `S7-INC-01-resumed-de94c11` (`PASS`). Observation mineure : `export_subject_data` retourne `photos_count=0` vs `erase_subject_data` `photos_deleted=1`. |
+| **Desktop (Tauri 2), Mobile (Android/iOS), médias temps réel (`EXT-INT-010`), Telegram** | **`NOT TESTED` / différés** | Hors périmètre Web P7-S1 (`CHG-0342`/`CHG-0345`). |
+| **TLS / `docker/production.override.yaml` & migration MinIO `0:0 → 1000:1000`** | **`NOT TESTED` / différés** | Certificats CA/clés absents localement ; MinIO existant reste sous `minio-legacy-root.override.yaml`. |

@@ -44,3 +44,12 @@ Les points suivants **bloquent tout passage sur données personnelles réelles**
 - Aucun dépôt, formulaire ou notification envoyé à la CNDP.
 - Aucun traitement de données personnelles réelles réalisé ni autorisé dans ce sprint.
 - Les obligations **réseau/TLS/production** (`docker/production.override.yaml`, certificats CA, Postgres `sslmode=verify-full`, reverse-proxy HTTPS) restent **not tested** localement et devront être vérifiées avant tout déploiement réel.
+
+---
+
+## 4. Actualisation post-P7-S1 (`CHG-0346`, révision `de94c11`, `2026-12-20`)
+
+- **Nouvelle surface intégrée (`conversations.sqlite3`) :** ajoutée par P7-S1 (`CHG-0342`..`CHG-0345`), chiffrée Fernet (`StorageCodec`), `PRAGMA secure_delete=ON`, espace HMAC séparé `conversation-owner:`, couverte par `purge_runtime`, `export_subject_data` et `erase_subject_data`.
+- **Re-vérification `S7-INC-01-resumed-de94c11` (`PASS`, `data/phase5/s7/resumed-de94c11/incident-simulation.json`) :** trace locale pseudonymisée HMAC sans sujet ni question bruts, export pré-confinement `conversations_count=1`, effacement `dry_run` puis exécution (`conversations_deleted=1`, `photos_deleted=1`, `erased_tombstone_recorded=true`), accès post-effacement refusé (`conversations_after=0`, `photo_read_refused=true`), séparation HMAC par domaine et rotation vérifiées, archive historique intacte, `0` hit canari.
+- **Écart mineur observé (enregistré en risque faible dans `S7_README.md`) :** `export_subject_data` a retourné `photos_count=0` alors que `erase_subject_data` a supprimé `1` photo (cohérent avec le drill initial `b0c77c0`). À corriger avant tout usage sur données personnelles réelles.
+- **Aucune certification juridique ni dépôt CNDP effectué.** Les 8 obligations bloquantes §2 restent applicables avant toute donnée personnelle réelle.
