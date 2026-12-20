@@ -1089,7 +1089,7 @@ def prompt_snapshot(trace,phase,hashes):
 
 
 @observed('answer.verify')
-def review_value(question,value,evidence,attachments,context,has_photo,trace=None,*,review_policy='evidence_check_v1',catalogue_rows=None,check_completeness=False,generic_documentary=False,conversation_context=None):
+def review_value(question,value,evidence,attachments,context,has_photo,trace=None,*,review_policy='evidence_check_v1',catalogue_rows=None,check_completeness=False,generic_documentary=False,conversation_context=None,r2_strict=False):
     incompatible_completeness = review_policy != 'evidence_check_v1' or (
         not generic_documentary and bool(has_photo or attachments)
     )
@@ -1109,6 +1109,12 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
     review_hashes=dict(hashes)
     system=prompts['evidence_check_v1']
     review_meta={}
+    if r2_strict:
+        from maintidoc.assistant.r2_claim_verification import eligible, REVIEW_RULES
+        if review_policy != 'evidence_check_v1' or not eligible(evidence, attachments, has_photo, generic=generic_documentary):
+            raise IngestionError('INVALID_REQUEST')
+        system += REVIEW_RULES
+        review_meta['effective_review_system_sha256']=digest(system.encode('utf-8'))
     compact_review=generic_documentary and not has_photo and check_completeness
     visual_tasks=visual_requirements(question) if visual_hashes else {}
     if compact_review:
@@ -1196,7 +1202,7 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
     message=dict(role='user',content=json.dumps(packet,ensure_ascii=False,
                  **({'separators': (',', ':')} if generic_documentary else {})))
     if attachments:message['images']=[resized(raw) for _,raw in attachments]
-    check_coverage=generic_documentary and check_completeness
+    check_coverage=r2_strict or (generic_documentary and check_completeness)
     fixed = (dict(observations_supported=[], hypotheses_safe=[], photo_status='not_provided')
              if compact_review and not value['observations'] and not value['hypotheses'] else {})
 
@@ -1221,6 +1227,8 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
                                       text=(e.get('text') or '')[:300]) for e in evidence])
     if check_coverage and critique.get('answer_coverage') not in ('complete','partial','unrelated','ambiguous'):
         raise IngestionError('INVALID_RESPONSE')
+    if r2_strict:
+        return value,dict(**review_meta,critique=critique,prompt_sha256=hashes,ollama=ollama_metrics(critic))
     try:
         checked=apply_review(value,critique,has_photo)
     except IngestionError as error:
@@ -1320,7 +1328,7 @@ def review_value(question,value,evidence,attachments,context,has_photo,trace=Non
 
 
 @observed('answer.generate')
-def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None,compact_documentary=False,linked_quotes=False,generic_documentary=False,conversation_context=None):
+def generate(question,evidence,attachments,context,has_photo,trace=None,candidate_only=False,*,prompt_policy='answer_v1',review_policy='evidence_check_v1',catalogue_rows=None,compact_documentary=False,linked_quotes=False,generic_documentary=False,conversation_context=None,r2_repair=False):
     if type(linked_quotes) is not bool or (linked_quotes and not compact_documentary):
         raise IngestionError('INVALID_REQUEST')
     if type(compact_documentary) is not bool or (compact_documentary and (has_photo or attachments or not candidate_only or prompt_policy!='answer_v1' or review_policy!='evidence_check_v1')):
@@ -1488,6 +1496,21 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
         prompt_meta=dict(generation_prompt_policy=prompt_policy,
                          generation_prompt_asset_sha256=asset_hash,
                          effective_system_sha256=digest(system.encode('utf-8')))
+    from maintidoc.assistant.generation_policy import r2_evidence_decision_prompt
+    revised_system = r2_evidence_decision_prompt(
+        system, enabled=os.environ.get('MAINTIDOC_R2_EVIDENCE_DECISIONS') == '1',
+        evidence=evidence, attachments=attachments, has_photo=has_photo,
+        generic_documentary=generic_documentary, prompt_policy=prompt_policy, review_policy=review_policy)
+    if revised_system != system:
+        system = revised_system
+        prompt_meta['r2_evidence_decisions'] = True
+        prompt_meta['effective_system_sha256'] = digest(system.encode('utf-8'))
+    if r2_repair:
+        from maintidoc.assistant.r2_claim_verification import eligible, REPAIR_RULES
+        if not candidate_only or not eligible(evidence, attachments, has_photo, generic=generic_documentary):
+            raise IngestionError('INVALID_REQUEST')
+        system += REPAIR_RULES
+        prompt_meta['effective_system_sha256'] = digest(system.encode('utf-8'))
     prompt_snapshot(trace,'generation',generation_hashes)
     if trace:
         write_text(trace/'generation-prompt-policy.json',json.dumps(dict(
@@ -1591,7 +1614,7 @@ def generate(question,evidence,attachments,context,has_photo,trace=None,candidat
         choices = []
         if prompt_policy == 'answer_v1':
             choices = distance_quote_choices(evidence) if distance_request else exact_quote_choices(evidence, max_per_source=48)
-        if not may_retry_generation(error, ACTIVE_BUDGET.get(), has_quotes=bool(choices or visual_hashes)):
+        if r2_repair or not may_retry_generation(error, ACTIVE_BUDGET.get(), has_quotes=bool(choices or visual_hashes)):
             raise
         retry_system = system + ('\nRégénère la réponse à la question initiale en JSON complet. '
                                  'Si aucune preuve ne soutient le fait, clarifie ou abstiens-toi.')

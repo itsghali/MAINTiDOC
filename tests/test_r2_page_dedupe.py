@@ -133,3 +133,110 @@ def test_simulator_reproduces_merge_and_predicts_dedupe(monkeypatch, tmp_path):
     assert lo <= deduped.index(GOLD_ID) + 1 <= hi <= 20
     assert 'sim_merged_rank_page_dedupe' in r2_rank_report.markdown(
         r2_rank_report.report(lines, manifest), simulation=True)
+
+
+def test_r2_depth_preserves_default_and_admits_rank_eleven(monkeypatch, tmp_path):
+    records, owners, retrieved = _pool()
+    for source, found in retrieved:
+        iid = source['job']['index_id']
+        found['candidates'] = [_record(iid, j, j + 1) for j in range(8)]
+    records = [record for _, found in retrieved for record in found['candidates']]
+    owners = {record.id: source for source, found in retrieved for record in found['candidates']}
+    gold = next(record.payload['text'] for record in records if record.id == 'i2-2')
+    batches = []
+
+    def worker(*args, texts, **kwargs):
+        batches.append(texts)
+        return {'execution': {}, 'scores': [0.] * len(texts)}
+
+    def run():
+        execution = {}
+        ranked = rank_candidate_corpus(
+            SimpleNamespace(worker=worker), None, None, 'What RAID level?', records,
+            [record.payload['text'] for record in records], retrieved, owners, execution,
+            page_dedupe=True)
+        return execution['candidate_rerank_depth'], [record.id for record, _ in ranked]
+
+    monkeypatch.delenv('MAINTIDOC_R2_RERANK_DEPTH', raising=False)
+    depth, ids = run()
+    assert depth == 10 and ids.index('i2-2') == 10 and gold not in batches[0]
+    monkeypatch.setenv('MAINTIDOC_R2_RERANK_DEPTH', '20')
+    assert run() == (20, ids)
+    assert len(batches[1]) == 20 and gold in batches[1]
+    monkeypatch.setenv('MAINTIDOC_R2_RERANK_DEPTH', '40')
+    assert run() == (40, ids)
+    assert len(batches[2]) == len(records)
+
+    base = {'MAINTIDOC_DOCUMENTARY_PROFILE': 'interactive', 'MAINTIDOC_MODEL_ROOT': str(tmp_path)}
+    normal = resolve_documentary_profile(base)
+    widened = resolve_documentary_profile(dict(base, MAINTIDOC_R2_RERANK_DEPTH='20'))
+    assert 'MAINTIDOC_R2_RERANK_DEPTH' not in dict(normal.values)
+    assert dict(widened.values)['MAINTIDOC_R2_RERANK_DEPTH'] == '20'
+    assert widened.fingerprint != normal.fingerprint
+    with pytest.raises(ValueError):
+        resolve_documentary_profile(dict(base, MAINTIDOC_R2_RERANK_DEPTH='41'))
+    with pytest.raises(ValueError):
+        resolve_documentary_profile(dict(base, MAINTIDOC_R2_RERANK_DEPTH='20',
+                                         MAINTIDOC_DOCUMENTARY_PROFILE='generic-comparison'))
+
+
+
+def test_question_evidence_changes_only_each_page_representative():
+    def record(cid, page, text, kind='paragraph'):
+        row = _record('i0', cid, page)
+        row.payload.update(text=text, element_type=kind)
+        return row
+
+    rows = [
+        record(0, 1, 'Asset CT-3500'),
+        record(1, 2, 'Figure 2: indicator legend for CT-3500.'),
+        record(2, 3, 'Operating pressure is 8 bar.'),
+        record(3, 1, 'Safety certification\nNo ingress rating specified.'),
+        record(4, 2, 'X1 | Amber | Low coolant\nX2 | Amber | Sensor failure\nX3 | Red | Shutdown', 'table'),
+        record(5, 2, 'X1\nAmber\nLow coolant'),
+        record(6, 3, 'Operating pressure | Bar\nNormal | 8', 'table'),
+        record(7, 1, 'Asset\nCT-3500'),
+    ]
+    by_id = {r.id: r for r in rows}
+    ids = list(by_id)
+    assert page_first_order(ids, by_id)[:3] == ids[:3]
+    assert page_first_order(ids, by_id, question='What is the ingress rating of CT-3500?')[:3] == [
+        rows[3].id, rows[1].id, rows[2].id]
+    selected = page_first_order(ids, by_id, question='Which amber faults are possible for CT-3500?')
+    assert selected[:3] == [rows[0].id, rows[4].id, rows[2].id]
+    assert selected[3:] == [cid for cid in ids if cid not in selected[:3]]
+    assert page_first_order(ids, by_id, question='What is the operating pressure of CT-3500?')[:3] == ids[:3]
+    assert page_first_order(ids, by_id, question='CT-3500')[:3] == ids[:3]
+
+
+def test_question_evidence_flag_changes_the_profile_only_when_explicit(tmp_path):
+    base = {'MAINTIDOC_DOCUMENTARY_PROFILE': 'interactive',
+            'MAINTIDOC_MODEL_ROOT': str(tmp_path), 'MAINTIDOC_R2_PAGE_DEDUPE': '1'}
+    normal = resolve_documentary_profile(base)
+    candidate = resolve_documentary_profile(dict(base, MAINTIDOC_R2_PAGE_EVIDENCE='1'))
+    assert 'MAINTIDOC_R2_PAGE_EVIDENCE' not in dict(normal.values)
+    assert dict(candidate.values)['MAINTIDOC_R2_PAGE_EVIDENCE'] == '1'
+    assert candidate.fingerprint != normal.fingerprint
+    with pytest.raises(ValueError):
+        resolve_documentary_profile(dict(base, MAINTIDOC_R2_PAGE_DEDUPE='0', MAINTIDOC_R2_PAGE_EVIDENCE='1'))
+
+
+def test_r2_decision_policy_is_opt_in_and_text_only(tmp_path):
+    from maintidoc.assistant.generation_policy import r2_evidence_decision_prompt
+
+    args = dict(enabled=True, evidence=[{'kind': 'text'}], attachments=[], has_photo=False,
+                generic_documentary=False, prompt_policy='answer_v1', review_policy='evidence_check_v1')
+    revised = r2_evidence_decision_prompt('baseline', **args)
+    assert revised.startswith('baseline\n') and 'decision=answer' in revised
+    assert 'gardent le silence' in revised
+    assert 'Ne r' in revised and 'qualificatif essentiel' in revised
+    for overrides in ({'enabled': False}, {'evidence': []}, {'has_photo': True},
+                      {'attachments': [('S1', b'image')]}, {'evidence': [{'kind': 'visual'}]},
+                      {'generic_documentary': True}, {'prompt_policy': 'answer_v2'},
+                      {'review_policy': 'evidence_check_v2'}):
+        assert r2_evidence_decision_prompt('baseline', **(args | overrides)) == 'baseline'
+    base = {'MAINTIDOC_DOCUMENTARY_PROFILE': 'interactive', 'MAINTIDOC_MODEL_ROOT': str(tmp_path)}
+    assert resolve_documentary_profile(base).fingerprint != resolve_documentary_profile(
+        dict(base, MAINTIDOC_R2_EVIDENCE_DECISIONS='1')).fingerprint
+    with pytest.raises(ValueError):
+        resolve_documentary_profile(dict(base, MAINTIDOC_R2_EVIDENCE_DECISIONS='2'))

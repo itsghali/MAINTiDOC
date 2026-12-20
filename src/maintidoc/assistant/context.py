@@ -161,6 +161,43 @@ def split_table_context(anchor, elements, question):
     return [row[0]['element_id'] for row in group if row[0]['element_id'] in selected]
 
 
+_CAPTION_LABEL = re.compile(r"^\s*(?:fig(?:ure)?|table(?:au)?|diagram|sch.ma|illustration)\s*[. #:–-]*\d+", re.I)
+
+
+def caption_companion_id(anchor, elements, question, selected_elements):
+    """One distinct, indexed prose candidate for a selected numeric caption."""
+    from maintidoc.assistant.generic_ranking import terms
+
+    caption = anchor.payload.get('text', '').strip()
+    if not _CAPTION_LABEL.match(caption) or len(caption) > 220:
+        return None
+    scope = page_key(anchor)
+    # Only text tied to at least two query attributes already present in the
+    # caption. The title alone never becomes evidence for a body-text fact.
+    keywords = terms(question) & terms(caption)
+    keywords -= terms('figure diagram table tableau schema illustration') | {k for k in keywords if k.isdigit()}
+    if len(keywords) < 2:
+        return None
+    candidates = []
+    for element in elements() if callable(elements) else elements:
+        if (tuple(element.get(k) for k in ('document_id','version','generation_id','page')) != scope
+                or element.get('element_type') != 'paragraph'):
+            continue
+        text = element.get('text','').strip()
+        eid = element.get('element_id')
+        if not eid or len(text) < 72 or '.' not in text or _CAPTION_LABEL.match(text):
+            continue
+        words = terms(text)
+        matched = words & keywords
+        if len(matched) < max(2,(len(keywords) + 1)//2) or len(words - terms(caption)) < 5:
+            continue
+        # This explanation is already in the packet; do not take a second slot.
+        if eid in selected_elements:
+            return None
+        candidates.append((-len(matched), len(text), eid))
+    return min(candidates)[-1] if candidates else None
+
+
 def has_dangling_step(text):
     return isinstance(text, str) and bool(re.search(r'(?:^|\s)\d+\.\s*$', text))
 

@@ -189,3 +189,33 @@ Reading:
 - Four tests in `test_r2_documentary_profile.py` fail the same way on the pushed branch without these changes (Linux only, Windows default `D:/models`); expected to pass on the host.
 
 **Next (host):** run `--simulate` on the CHG-0359 trace to predict orange. Then, still before any live run, decide step 4 for RAID (10 → 20 window when there is no bilingual channel).
+
+### R2 steps 3–4 (CHG-0362)
+
+**Step 3:** no separate global page dedupe. Treat the absence of duplicate pages in the live shortlist as a hypothesis; check it from `rerank.input`. Page-first ordering is not a global uniqueness guarantee.
+
+**Step 4:** `MAINTIDOC_R2_RERANK_DEPTH=20` expands the 10-slot branch, while the existing 20-slot branch remains 20. `40` is supported but is not the first live candidate. Unset it to revert without changing the default profile fingerprint. The neutral-score RAID fixture ranks the gold page #11; it is outside the default 10 inputs and inside the first 20. Unit evidence does not prove it survives context packing or gets cited. Run the same five authenticated API/Web pairs for Step 5; validate prompt entry, decision, citations and regressions separately from latency.
+
+### R2 exact-passage follow-up (CHG-0363)
+
+The Step 5 retry completed all five authenticated API/Web pairs on the same corpus; 8/10 turns contained a chunk from the expected page. The three controls' decisions, evidence references and budgets were unchanged. RAID cited page 4; page 2's #4 reranker hit was its equipment ID, not the RAID row/table. Orange's page 5 hit was its caption, not the alarm table. Its generation returned clarification without review. Exact PDF hashes matched both unselected tables.
+
+The first candidate changes only the choice of representative within each page group. Opt in with `MAINTIDOC_R2_PAGE_EVIDENCE=1` plus existing per-manual dedupe and depth 20. Keep the same five questions for live comparison; compare answer passages, not just pages. Separate held-out positive/ambiguous cases and independent citation review are required for generalization; no context-packing or generation policy change is included here.
+
+### R2 decision-policy experiment (CHG-0364)
+
+The digest-matched isolated RAID probe reproduced clarification with full evidence and with the gold table alone. One explicit-absence prompt rule answered with the page 2 table, but generated a redundant page 4 claim whose quote omitted the qualifier; a missing serial number still clarified. The final opt-in candidate adds complete, non-redundant quotes and preserves clarification on true ambiguity. Rerank depth stays 20, page-evidence selection on for the experiment, no change to the built-in reviewer.
+
+The live manifest combines the five previous exact questions and three frozen unseen cases, without changing either input; SHA-256 `4ee88212c34e80e060ddb0d7b1bd0b3994ad1e54e7bfaab6c4c9c0c03c22850b`. Treat live parity, exact supporting quotes, holdout quality, independent review and human acceptance separately. No hard-coded document IDs, alarm codes or page numbers in the runtime policy.
+
+
+## CHG-0365 status: local verifier and companion tested, live gate blocked
+
+- Prior run r2-generality-gate-20261220T213525Z: 5/8 on strict human-readable checks. Orange cases, two voltage controls, warranty excerpt answer and ambiguity abstention passed the original rubric. RAID had a valid page 2 answer plus truncated page 4 support for an extra claim. Installation Failed lost the documented alignment cause after review. Switch location produced incompatible API/Web decisions; neither answered the location. Both channels got the same caption with no supporting page-5 prose.
+- Added independent opt-ins for complete same-source quote repair, coverage over supported claims, one bounded regeneration/review, and same-page indexed caption companion. 107 local tests passed; no new live semantic verdict.
+- Run r2-strict-review-20261220T222943Z: model prewarm unavailable because Windows detected only C: after restart; missing D:\models, not commit pressure. Restore normal access to the original model store before another live run. Existing eight-case and fresh three-case sets are frozen separately. Fresh manifest r2-fresh-claims-v2.json SHA-256 6a359a05e48451face58b85e2410ac445a1abe0c333909313d98dc20f8d5c566. Original warranty question is a known rubric ambiguity: introductory warranty references original shipment, a numbered condition references purchase. Preserve the old result and manifest; treat any conflict-aware reply according to a separately specified scope.
+
+
+## CHG-0366 verdict: R2 remains unqualified (22:53 UTC)
+
+Reconnected D: allowed `r2-both-fixes-20261220T223310Z` to complete. 11 matched API/Web pairs, unchanged authorized corpus, stable runtime, no outside evidence or model-budget overrun. Strict review: 7/11, including 2/3 fresh. Four failed cases: Installation Failed (alignment condition lost), RAID and warranty-exclusion (extra incomplete citations), switch location (answer-bearing paragraph missing in both prompts). See raw result, trace and frozen manifest. No further live pass or generalization claim from this run.

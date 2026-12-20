@@ -452,6 +452,14 @@ def _page_banners_for(candidates, owners, context_reports=None, *, subject='asse
 def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution, *, context_reports=None, subject='assessor', scoped_rows=False, page_dedupe=False):
     """Rank the already authorized pool. Generation and citation checks are unchanged."""
     by_id = {str(record.id): record for record in candidates}
+    r2_depth = os.environ.get('MAINTIDOC_R2_RERANK_DEPTH')
+    if r2_depth and (r2_depth not in {'20', '40'}
+                     or hasattr(app, 'CANDIDATE_RERANK_DEPTH')
+                     or getattr(app, 'CANDIDATE_GENERIC_RANKING', False)
+                     or getattr(app, 'CANDIDATE_ADAPTIVE_ROUTING', False)
+                     or getattr(app, 'CANDIDATE_SCOPED_RANKING', False)
+                     or scoped_rows):
+        raise IngestionError('INVALID_CONFIG')
     if getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True:
         from maintidoc.assistant.generic_ranking import plan
         from maintidoc.assistant.worker import RerankerMemoryLimit
@@ -516,8 +524,10 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
         # cross-manual fusion, so several chunks of one page cannot push
         # another page of the same manual out of the rerank window.
         from maintidoc.assistant.candidate_ranking import page_first_order
-        channels = {iid: page_first_order(ranking, by_id) for iid, ranking in channels.items()}
-        execution['r2_page_dedupe'] = 'per_manual'
+        prefer_evidence = os.environ.get('MAINTIDOC_R2_PAGE_EVIDENCE') == '1'
+        channels = {iid: page_first_order(ranking, by_id, question=question if prefer_evidence else None)
+                    for iid, ranking in channels.items()}
+        execution['r2_page_dedupe'] = 'question_evidence' if prefer_evidence else 'per_manual'
     with span('retrieval.fusion') as fusion:
         ids = weighted_rrf(channels, dict.fromkeys(channels, 1))
         fusion.count(candidate_count=len(ids), index_count=len(channels))
@@ -529,8 +539,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                       for _, found in retrieved]
     shortlist_enabled = os.environ.get('MAINTIDOC_CANDIDATE_CHANNEL_SHORTLIST', '1') == '1'
     preserve_channels = shortlist_enabled and len(channels) > 1 and any(bilingual_channels)
-    depth = getattr(app, 'CANDIDATE_RERANK_DEPTH', 20 if preserve_channels else 10)
-    if type(depth) is not int or depth not in {0, 3, 5, 10, 20}:
+    depth = int(r2_depth) if r2_depth else getattr(app, 'CANDIDATE_RERANK_DEPTH', 20 if preserve_channels else 10)
+    if type(depth) is not int or depth not in ({20, 40} if r2_depth else {0, 3, 5, 10, 20}):
         raise IngestionError('INVALID_CONFIG')
     renderings = dict(zip(by_id, texts, strict=True))
     references, aliases, matches = {}, {}, {}
@@ -1014,6 +1024,35 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             for record,score in expanded:
                 if str(record.id) not in seen and len(chosen)<5:
                     chosen.append((record,score));seen.add(str(record.id))
+            if (not photo_sha and not generic_mode and chosen
+                    and result.get('request', {}).get('documentary_only') is True
+                    and os.environ.get('MAINTIDOC_R2_CAPTION_COMPANION') == '1'):
+                from maintidoc.assistant.context import caption_companion_id
+                for i,(record,_) in enumerate(chosen[:2]):
+                    src = owners[str(record.id)]
+                    selected_ids = {r.payload['element_id'] for r,_ in chosen if page_key(r)==page_key(record)}
+                    eid = caption_companion_id(record, lambda: elements_for(src), question, selected_ids)
+                    if not eid:
+                        continue
+                    chunks = src['index'].read(app.SUBJECT, src['job']['index_id'], 'text', [eid])
+                    if not chunks:
+                        continue
+                    if len(chunks)!=1 or (chunks[0].payload['element_id']!=eid
+                            or page_key(chunks[0])!=page_key(record)
+                            or chunks[0].payload['index_id']!=src['job']['index_id']):
+                        raise IngestionError('CONSISTENCY_FAILED')
+                    companion = chunks[0]
+                    if str(companion.id) in seen:
+                        continue
+                    owners[str(companion.id)] = src
+                    # Prefer explanatory prose in the caption slot. Only keep
+                    # the caption as additional context if a slot is spare.
+                    if len(chosen) < 5:
+                        chosen.insert(i, (companion, None))
+                    else:
+                        chosen[i] = (companion, None)
+                    execution['r2_caption_companion'] = True
+                    break
             if photo_sha and visual_seeds and chosen:
                 from maintidoc.indexing.model import modality
                 photo_source, photo_visual = visual_seeds[0]

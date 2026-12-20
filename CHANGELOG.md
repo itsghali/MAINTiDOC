@@ -5292,3 +5292,29 @@ Owner-authorized R2 retrieval fix, step 1, with no ranking behavior change. The 
 ## CHG-0361 - R2 retrieval fix step 1 baseline and step 2 per-manual page dedupe - 2026-12-20
 
 Step 1 baseline (owner, offline on the CHG-0359 trace): gold page in prompt 3/5. RAID: own-manual rank 3, merged #11, window 10, no duplicate page ahead. Orange: own-manual rank 7 behind 6 chunks from 3 pages, merged #28, window 20. Step 2 adds opt-in `MAINTIDOC_R2_PAGE_DEDUPE=1`: within each manual's list, the first chunk per page leads before the k=60 cross-manual merge; nothing is dropped. The flag is fingerprinted in the documentary profile only when set. `r2_rank_report.py --simulate` replays the merge from the trace as a best–worst range. Five new tests; 85 passed in the cloud container. Four `test_r2_documentary_profile` tests fail on Linux with or without this change because of the Windows default model root. Dedupe cannot fix RAID (no duplicate pages ahead); RAID needs the step 4 window. No live run, R3, merge.
+
+### CHG-0362 - P7-S2 R2 step 4: opt-in reranker depth (2026-12-20)
+
+Adds fingerprinted `MAINTIDOC_R2_RERANK_DEPTH=20|40` for non-generic candidate retrieval. Unset retains route defaults of 10/20 and the existing profile fingerprint. The experiment rejects incompatible ranking modes; existing authorization, memory admission and citation verification remain unchanged. Step 3 is not implemented separately; count repeat pages in the actual rerank input instead. Step 5 starts with 20 plus the separately gated per-manual page dedupe. No promotion, merge, or sprint closure.
+
+### CHG-0363 - P7-S2 R2 question-aware per-page representatives (2026-12-20)
+
+Opt-in `MAINTIDOC_R2_PAGE_EVIDENCE=1` selects a more query-relevant structured passage inside each page group before the same k=60 cross-manual merge. Keeps page order, every authorized candidate, the current rerank and prompt budgets, and existing selection/citation checks. Unset leaves previous behavior and existing profile fingerprints intact. Focused Windows regression: 54 passed. Offline check against the exact SAN PDF found that both answer tables now beat their heading/caption representatives; this does not establish live correctness. No promotion or merge.
+
+### CHG-0364 - P7-S2 R2 explicit document absence and complete quotations (2026-12-20)
+
+Adds opt-in `MAINTIDOC_R2_EVIDENCE_DECISIONS=1`, scoped to ordinary text answer_v1 requests and fingerprinted only when set. Policy distinguishes an explicitly unspecified attribute from silence, ambiguity and contradictions. Do not duplicate one fact, truncate a qualification, or turn a documented limitation into an assertion of nonexistence. No verifier, authorization, retrieval/context budget, multimodal, or default changes in this increment. 55 targeted Windows tests passed. Live decision and held-out evidence pending.
+
+
+### CHG-0365 - P7-S2 R2 strict claim verification and caption companion (2026-12-20)
+
+Prior eight-case authenticated run: 5/8 strict provisional pass; the correct pages reached the prompt in all ten original turns. Fit-for-question claim checking and a single bounded repair/review now have their own opt-in (MAINTIDOC_R2_CLAIM_VERIFICATION). Text-only and interactive; no changes to the normal default, model budget, photo path, or authorization checks. A separate opt-in, MAINTIDOC_R2_CAPTION_COMPANION, selects at most one strongly matching authorized paragraph from the same document revision and page as a selected caption, with no added slots or reranker calls. The original Series 3000 document confirmed that the location was in body prose, while both previous generation inputs contained only the caption for its page. Neither option contains benchmark-specific rules.
+
+107 targeted Windows tests, syntax compilation, and diff checks passed. Strict verifier-only authenticated run r2-strict-review-20261220T222943Z could sign in but never reached model readiness after reboot: Windows reported no D: drive or D:\models, despite plenty of system commit headroom. Stopped only the isolated test and restored the four test containers to their original stopped state. No live semantic result from this attempt. Fresh three-case manifest frozen before any output review. R2 remains unqualified, with no defaults promoted, commit, push, merge, or sprint closure.
+
+
+### CHG-0366 - P7-S2 R2 live verification of both opt-ins (2026-12-20)
+
+Run `data/phase7/s2/recovery/r2-both-fixes-20261220T223310Z` completed all 11 authenticated paired API/Web cases (22 turns) using the same authorized corpus, invariant runtime stamp, and at most six model calls per turn. Expected manifest SHA-256 94efe29f951c63a9f404954fac5dbc1ef6b20963170315108d6b83463fa019fc matched. No out-of-corpus displayed evidence. Playwright transport PASS, strict semantic review **7/11, NOT QUALIFIED**, with 2/3 fresh cases passing. The old warranty-period answer matches the frozen criterion and introductory clause; a numbered warranty condition separately refers to the purchase date.
+
+Failures: Installation Failed retained timing, not the documented alignment cause; RAID and the fresh warranty-exclusion case each retained an additional, insufficiently quoted claim despite a supported first claim; switch-location requests clarified without the answer-bearing prose in the prompt. The strict reviewer sometimes marked incomplete retained facts as complete. Paired decisions and cited pages agreed; this does not establish semantic correctness. Both opt-ins remain experimental. Cleanup restored the four test containers; no commit, push, merge, deployment, or sprint closure.

@@ -61,6 +61,12 @@ class ReviewedSubset:
 
 
 @dataclass(frozen=True)
+class StrictDocumentaryResult:
+    """Result from the trusted, budgeted R2 text verifier, not model output."""
+    answer: dict
+
+
+@dataclass(frozen=True)
 class Ports:
     # These are trusted implementations, not functions selected by model output.
     authorize: Callable[[Request], bool]
@@ -68,7 +74,7 @@ class Ports:
     retrieve: Callable[[Request], list]
     get_equipment_history: Callable[[Request], dict]
     generate: Callable[[Request, list], dict]
-    review: Callable[[Request, dict, list], dict | ReviewedSubset]
+    review: Callable[[Request, dict, list], dict | ReviewedSubset | StrictDocumentaryResult]
 
 
 def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None, approval_handler=None, documentary_only=False, ticket_requested=True, *, allow_visual=False, generic_documentary=False):
@@ -160,6 +166,14 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
             raise IngestionError('RESOURCE_LIMIT')
         review = ports.review(request, state['answer'], state['evidence'])
         candidate = state['answer']
+        if isinstance(review, StrictDocumentaryResult):
+            if (not documentary_only or generic_documentary or request.has_photo
+                    or 'calculation' in review.answer or review.answer['observations']
+                    or review.answer['hypotheses']):
+                raise IngestionError('INVALID_RESPONSE')
+            answer = validate_answer(review.answer, state['evidence'])
+            return dict(answer=answer, model_calls=state['model_calls'] + 1,
+                        status='ready' if answer['decision'] == 'answer' else answer['decision'])
         subset_used = isinstance(review, ReviewedSubset)
         if subset_used:
             if (not documentary_only or request.has_photo

@@ -31,7 +31,9 @@ _PROFILES = {
 _OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE")
 # R2 retrieval experiments: fingerprinted only when set, so the default
 # fingerprint (and existing sessions) stay unchanged while they are off.
-_R2_EXPERIMENTS = ("R2_PAGE_DEDUPE",)
+_R2_EXPERIMENTS = {"R2_PAGE_DEDUPE": {"0", "1"}, "R2_RERANK_DEPTH": {"20", "40"},
+                   "R2_PAGE_EVIDENCE": {"0", "1"}, "R2_EVIDENCE_DECISIONS": {"0", "1"},
+                   "R2_CLAIM_VERIFICATION": {"0", "1"}, "R2_CAPTION_COMPANION": {"0", "1"}}
 
 
 @dataclass(frozen=True)
@@ -61,9 +63,9 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
     for key in _OPTIONAL:
         if env.get(_PREFIX + key):
             values[key] = env[_PREFIX + key]
-    for key in _R2_EXPERIMENTS:
+    for key, allowed in _R2_EXPERIMENTS.items():
         if env.get(_PREFIX + key):
-            if env[_PREFIX + key] not in {"0", "1"}:
+            if env[_PREFIX + key] not in allowed:
                 raise ValueError(f"Invalid documentary setting: {_PREFIX}{key}")
             values[key] = env[_PREFIX + key]
     for key in _FLAGS:
@@ -84,6 +86,14 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
             raise ValueError("Generic documentary ranking requires candidate retrieval")
         values["CANDIDATE_PARALLEL_SOURCE_READS"] = "1"
         values["REQUEST_ADAPTER_REUSE"] = "1"
+    if "R2_RERANK_DEPTH" in values and (values["CANDIDATE_RETRIEVAL"] != "1"
+                                      or values["GENERIC_PREVIEW"] == "1"):
+        raise ValueError("R2 rerank depth requires non-generic candidate retrieval")
+    if values.get("R2_PAGE_EVIDENCE") == "1" and (
+        values.get("R2_PAGE_DEDUPE") != "1" or values["CANDIDATE_RETRIEVAL"] != "1"
+        or values["GENERIC_PREVIEW"] == "1"
+    ):
+        raise ValueError("R2 page evidence requires non-generic per-manual page dedupe")
     effective = {_PREFIX + key: value for key, value in values.items()}
     effective.update(subprocess_configuration({**env, **effective}))
     return DocumentaryProfile(name, tuple(sorted(effective.items())))

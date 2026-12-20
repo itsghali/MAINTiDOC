@@ -20,7 +20,7 @@ from maintidoc.assistant.service_bindings import request_service_bindings
 from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
                                          NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response, validate_answer)
 from maintidoc.assistant.candidate_ranking import unscoped_part_lookup
-from maintidoc.assistant.orchestration import Ports, ReviewedSubset, TicketDraft, build_graph
+from maintidoc.assistant.orchestration import Ports, ReviewedSubset, StrictDocumentaryResult, TicketDraft, build_graph
 from maintidoc.ingestion.model import IngestionError, digest
 from maintidoc.assistant.sessions import SessionStore, draft_digest
 from maintidoc.security.artifacts import PRIVATE,write_text,write_bytes
@@ -449,6 +449,47 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         if isinstance(conversation_context, str) and conversation_context.strip():
             review_options['conversation_context'] = conversation_context.strip()
         from maintidoc.assistant.context_packing import document_titles_context
+        from maintidoc.assistant.r2_claim_verification import eligible
+        strict = (os.environ.get('MAINTIDOC_R2_CLAIM_VERIFICATION') == '1' and documentary_only
+                  and eligible(evidence, attachments, bool(photo_sha), generic=generic_documentary))
+        if strict:
+            from maintidoc.assistant.r2_claim_verification import complete_quotes, may_repair, supported_answer
+            from maintidoc.assistant.grounding import CONFLICT
+            with document_titles_context(_multi_doc_titles(evidence)):
+                def strict_review(candidate):
+                    candidate = complete_quotes(candidate, evidence)
+                    _, meta = app.review_value(question,candidate,evidence,attachments,context,False,folder,
+                                               r2_strict=True,**review_options)
+                    if meta['prompt_sha256'] != generation['prompt_sha256']:
+                        raise IngestionError('CONSISTENCY_FAILED')
+                    verified, outcome = supported_answer(candidate,meta['critique'])
+                    return verified, outcome, meta
+
+                verified, outcome, verification = strict_review(answer)
+                if verified is None and may_repair(outcome,budget.model):
+                    previous_outcome = outcome
+                    try:
+                        repaired, retry_generation = app.generate(
+                            question,evidence,attachments,context,False,folder,candidate_only=True,
+                            r2_repair=True,conversation_context=conversation_context)
+                        if retry_generation['prompt_sha256'] != generation['prompt_sha256']:
+                            raise IngestionError('CONSISTENCY_FAILED')
+                        if repaired['decision'] == 'answer':
+                            verified,outcome,verification = strict_review(repaired)
+                        else:
+                            outcome = 'nonanswer'
+                    except IngestionError as error:
+                        if error.code not in {'INVALID_RESPONSE','UNSUPPORTED_CITATION'}:
+                            raise
+                        outcome = 'invalid_repair'
+                    verification['r2_repair'] = dict(previous_outcome=previous_outcome,outcome=outcome)
+                if verified is None:
+                    critique = verification['critique']
+                    reason = OUT_OF_ROLE if critique['outside_documentary_role'] else CONFLICT if critique['contradiction'] else NO_SUPPORT
+                    verified = safe_response(reason)
+                verification['r2_coverage_outcome'] = outcome
+                return StrictDocumentaryResult(verified)
+
         with document_titles_context(_multi_doc_titles(evidence)):
             _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
         if verification['prompt_sha256']!=generation['prompt_sha256']:
