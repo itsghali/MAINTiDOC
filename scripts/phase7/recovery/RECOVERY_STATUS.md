@@ -136,3 +136,20 @@ See CHG-0358 and r2-web-comparison-20261220.json. Web/Web trial completed; both 
 ## R2 same-corpus live verification (2026-12-20)
 
 CHG-0359 records 5/5 direct HTTP/Web parity for observed decisions, visible evidence pages, citation references and model-call budgets using one authorized corpus and stable runtime. RAID and orange alarm still fail the expected behavior. Native Python fixture equivalence, semantic qualification and broader coverage are open; R2 is not qualified.
+
+## R2 retrieval fix — step 1: rank baseline tooling (2026-12-20, CHG-0360)
+
+**Goal of the R2 retrieval fix:** gold page in the prompt for 5/5 paired questions, no clarification on RAID or the orange alarm, API and Web still matching. Latency is out of scope; R3 is not started.
+
+**What the code shows.** In the `interactive` profile, both merges already use reciprocal rank fusion with k=60: per manual (`retrieval.py`, `text_mode='candidate'`) and across manuals (`corpus.rank_candidate_corpus` → `weighted_rrf`). With four equal-weight manuals, the cross-manual merge is roughly an interleave. A merged rank of #28 therefore means about rank 7 inside the gold manual, and #11 about rank 3. Replacing the merge with RRF would change nothing. A per-manual quota of 5 would cut the orange page; a quota of 8 fills 32 slots, more than the 20-slot window. Agreed with the owner: measure first, then dedupe by page; the quota is only a fallback. The rerank window is 20 when a bilingual channel exists, else 10. Shortlist and rerank helpers reject windows above 20.
+
+**Changed (no ranking behavior change):**
+- `corpus._capture_recovery_ranks` also records a `ranking` summary in each `retrieval_ranks` entry: candidate count, rerank depth, route, fallback and numeric reranker timings. No text or identifiers. The trace already carried `source_sha256` and `page` per hit, so gold pages can be matched exactly.
+- New `scripts/phase7/recovery/r2_rank_report.py`: for each case, reports the gold page's best rank inside its own manual (plus chunks and distinct pages ranked above it), after the merge, after the shortlist, rerank depth, rerank input/output rank, whether it was selected and whether it reached the prompt (`context.packed`), plus reranker seconds. Questions are matched by SHA-256; the report contains no question or passage text.
+- New `tests/test_r2_rank_report.py` (5 tests), including an end-to-end pass through the real trace wrapper and a no-text-leak check.
+
+**Tests (cloud container, offline):** `test_r2_rank_report`, `test_recovery_rank_path`, `test_corpus`, `test_reactive_rag`, `test_generic_ranking`: **73 passed**.
+
+**Errors and fixes.** `test_recovery_rank_path::test_experiment_scores_deep_row_preserving_tail_and_global_leaders` failed on the pushed branch before any change. Cause: importing the worker module validates the default model root `D:/models`, which is not absolute on Linux (`Model root must be an absolute path`), and the ranking code reports this as `CONSISTENCY_FAILED`. This is a test-environment issue, not a ranking bug. It passes with `MAINTIDOC_MODEL_ROOT` set to an absolute local path. Missing container packages were installed in a throwaway venv (the pinned `langgraph==1.2.20`, `langchain-core==1.7.6` and `langgraph-checkpoint-sqlite==3.1.3`, plus the other imports the tests need). No project dependency was changed.
+
+**Live baseline: not run yet.** The cloud session cannot reach the host: the MAINTiDOC folder is not in the Remote Control list. The CHG-0359 run used the R1-B launcher, which already sets `MAINTIDOC_RECOVERY_RANK_TRACE=1`. Its `quality-r1b.jsonl` should therefore already contain the baseline ranks. Those older entries lack the new `ranking` summary (depth and reranker time appear as `—`). The gold-page manifest for the 5 questions (source SHA-256 and pages checked against the PDFs) still needs to be written on the host.

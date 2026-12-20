@@ -670,9 +670,34 @@ def _capture_recovery_ranks(fn):
                                                   'index_id', 'element_id')]
                 hit['passage_ref'] = digest(canonical(key).encode())
         writer('retrieval_ranks', question_sha256=digest(question.encode()),
-               stages=stages, dropped_stages=snap['dropped_passage_stages'])
+               stages=stages, dropped_stages=snap['dropped_passage_stages'],
+               ranking=_ranking_summary(output))
         return output
     return wrapped
+
+
+_RANKING_KEYS = ('candidate_route', 'candidate_count', 'candidate_rerank_depth',
+                 'candidate_rerank_fallback', 'rerank_placement', 'scoped_row_count')
+
+
+def _ranking_summary(output):
+    """Counts and reranker timings only (R2 diagnostics); no text, no identifiers."""
+    try:
+        execution = output[0]['execution']
+    except (TypeError, KeyError, IndexError):
+        return {}
+    if not isinstance(execution, dict):
+        return {}
+    summary = {k: execution[k] for k in _RANKING_KEYS
+               if type(execution.get(k)) in (int, float, str)}
+    rerank = execution.get('rerank')
+    if isinstance(rerank, dict):
+        summary['rerank'] = {k: v for k, v in rerank.items()
+                             if type(v) in (int, float) and not isinstance(v, bool)}
+    timings = execution.get('timings')
+    if isinstance(timings, dict) and type(timings.get('retrieval_seconds')) in (int, float):
+        summary['retrieval_seconds'] = timings['retrieval_seconds']
+    return summary
 
 
 @observed('retrieval.corpus')
