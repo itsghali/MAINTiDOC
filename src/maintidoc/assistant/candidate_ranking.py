@@ -24,6 +24,24 @@ def discovery_pool(ranking, *additional):
     return list(dict.fromkeys(cid for ids in (ranking, *additional) for cid in ids))
 
 
+def page_first_order(ids, by_id):
+    """R2: keep the first chunk of each page in place; move later chunks of the
+    same page behind every first chunk. Reorders one manual's list only: no
+    candidate is dropped, so same-page chunks stay available for context fill.
+    A record without a page is its own group.
+    """
+    ordered = list(dict.fromkeys(ids))
+    firsts, repeats, seen = [], [], set()
+    for cid in ordered:
+        payload = by_id[cid].payload
+        page = payload.get('page')
+        key = (cid,) if page is None else (payload.get('index_id'), payload.get('document_id'),
+                                           payload.get('version'), payload.get('generation_id'), page)
+        (repeats if key in seen else firsts).append(cid)
+        seen.add(key)
+    return firsts + repeats
+
+
 def scoped_attribute_rows(question, ids, by_id, owners):
     """Find up to three verified rows about a uniquely named model's attributes.
 

@@ -29,6 +29,9 @@ _PROFILES = {
     "generic-comparison": _INTERACTIVE | {"GENERIC_PREVIEW": "1"},
 }
 _OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE")
+# R2 retrieval experiments: fingerprinted only when set, so the default
+# fingerprint (and existing sessions) stay unchanged while they are off.
+_R2_EXPERIMENTS = ("R2_PAGE_DEDUPE",)
 
 
 @dataclass(frozen=True)
@@ -57,6 +60,11 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
     values = {key: env.get(_PREFIX + key, value) for key, value in _PROFILES[name].items()}
     for key in _OPTIONAL:
         if env.get(_PREFIX + key):
+            values[key] = env[_PREFIX + key]
+    for key in _R2_EXPERIMENTS:
+        if env.get(_PREFIX + key):
+            if env[_PREFIX + key] not in {"0", "1"}:
+                raise ValueError(f"Invalid documentary setting: {_PREFIX}{key}")
             values[key] = env[_PREFIX + key]
     for key in _FLAGS:
         if values[key] not in {"0", "1"}:

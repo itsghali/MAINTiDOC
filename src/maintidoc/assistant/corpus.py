@@ -449,7 +449,7 @@ def _page_banners_for(candidates, owners, context_reports=None, *, subject='asse
     return {k: ' | '.join(v) for k, v in by_page.items()}
 
 
-def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution, *, context_reports=None, subject='assessor', scoped_rows=False):
+def rank_candidate_corpus(app, index, folder, question, candidates, texts, retrieved, owners, execution, *, context_reports=None, subject='assessor', scoped_rows=False, page_dedupe=False):
     """Rank the already authorized pool. Generation and citation checks are unchanged."""
     by_id = {str(record.id): record for record in candidates}
     if getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True:
@@ -511,6 +511,13 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
         return [(by_id[cid], None) for cid in ids]
     channels = {source['job']['index_id']: [str(record.id) for record in found['candidates']]
                 for source, found in retrieved}
+    if page_dedupe:
+        # R2 (opt-in): one chunk per page leads each manual's list before the
+        # cross-manual fusion, so several chunks of one page cannot push
+        # another page of the same manual out of the rerank window.
+        from maintidoc.assistant.candidate_ranking import page_first_order
+        channels = {iid: page_first_order(ranking, by_id) for iid, ranking in channels.items()}
+        execution['r2_page_dedupe'] = 'per_manual'
     with span('retrieval.fusion') as fusion:
         ids = weighted_rrf(channels, dict.fromkeys(channels, 1))
         fusion.count(candidate_count=len(ids), index_count=len(channels))
@@ -677,7 +684,7 @@ def _capture_recovery_ranks(fn):
 
 
 _RANKING_KEYS = ('candidate_route', 'candidate_count', 'candidate_rerank_depth',
-                 'candidate_rerank_fallback', 'rerank_placement', 'scoped_row_count')
+                 'candidate_rerank_fallback', 'rerank_placement', 'scoped_row_count', 'r2_page_dedupe')
 
 
 def _ranking_summary(output):
@@ -861,7 +868,8 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                                            retrievals, owners, execution,
                                            context_reports=context_reports, subject=app.SUBJECT,
                                            scoped_rows=(not photo_sha and not visual_query and
-                                               os.environ.get('MAINTIDOC_RECOVERY_SCOPED_ROWS') == '1'))
+                                               os.environ.get('MAINTIDOC_RECOVERY_SCOPED_ROWS') == '1'),
+                                           page_dedupe=os.environ.get('MAINTIDOC_R2_PAGE_DEDUPE') == '1')
         else:
             from maintidoc.assistant.cpu_worker import GROUP_SIZE, MAX_GROUPS
             ranking_placement=placement

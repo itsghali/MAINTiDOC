@@ -153,3 +153,39 @@ CHG-0359 records 5/5 direct HTTP/Web parity for observed decisions, visible evid
 **Errors and fixes.** `test_recovery_rank_path::test_experiment_scores_deep_row_preserving_tail_and_global_leaders` failed on the pushed branch before any change. Cause: importing the worker module validates the default model root `D:/models`, which is not absolute on Linux (`Model root must be an absolute path`), and the ranking code reports this as `CONSISTENCY_FAILED`. This is a test-environment issue, not a ranking bug. It passes with `MAINTIDOC_MODEL_ROOT` set to an absolute local path. Missing container packages were installed in a throwaway venv (the pinned `langgraph==1.2.20`, `langchain-core==1.7.6` and `langgraph-checkpoint-sqlite==3.1.3`, plus the other imports the tests need). No project dependency was changed.
 
 **Live baseline: not run yet.** The cloud session cannot reach the host: the MAINTiDOC folder is not in the Remote Control list. The CHG-0359 run used the R1-B launcher, which already sets `MAINTIDOC_RECOVERY_RANK_TRACE=1`. Its `quality-r1b.jsonl` should therefore already contain the baseline ranks. Those older entries lack the new `ranking` summary (depth and reranker time appear as `—`). The gold-page manifest for the 5 questions (source SHA-256 and pages checked against the PDFs) still needs to be written on the host.
+
+### Step 1 result: baseline from the CHG-0359 trace (owner run on the host, 2026-12-20)
+
+Offline report on `r2-authenticated-parity-20261220T191801Z` with no server or model run. The cases file was identified by its SHA-256 in `same-corpus-parity.json` (`run-meta.json` was absent). All 5 questions matched both traces; all 4 PDF hashes matched the run. The gold manifest and `r2-rank-baseline.json` are saved on the host only.
+
+| case | own-manual rank (distinct pages ahead) | merged rank (distinct pages ahead) | rerank window | reached reranker | in prompt |
+|---|---|---|---|---|---|
+| voltage | 1 (0) | 3 (2) | — | yes, #3 → #1 | yes |
+| voltage-range | 1 (0) | 3 (2) | — | yes, #3 → #1 | yes |
+| install-failed | 1 (0) | 4 (3) | — | yes, #4 → #1 | yes |
+| raid | 3 (2) | 11 (10) | 10 | no | no |
+| orange | 7 (3) | 28 (21) | 20 | no | no |
+
+Both occurrences per case were identical. Gold page in prompt: 3/5 questions. This trace predates the ranking summary, so window size comes from RECOVERY_STATUS (130 and 128 candidates; 20 and 10 reranker inputs). Rerank time is not available.
+
+Reading:
+- **Orange:** 6 chunks from only 3 pages sit ahead of the gold page in its own manual. Per-manual page dedupe would make it rank 4 there, inside the 20 window → step 2.
+- **RAID:** no duplicate page ahead, neither in its manual nor after the merge. Dedupe cannot help. It misses by one place because it gets the 10 window (no bilingual channel). A window of 20 would cover #11; 40 is not needed → step 4.
+
+## R2 retrieval fix — step 2: per-manual page dedupe (2026-12-20, CHG-0361)
+
+**Changed (opt-in, off by default):**
+- `candidate_ranking.page_first_order`: within one manual's list, the first chunk of each page keeps its order and later chunks of the same page move behind all first chunks. Nothing is dropped; same-page chunks stay available for context fill.
+- `corpus.rank_candidate_corpus(page_dedupe=…)`: applied to each manual's list before the k=60 cross-manual merge when `MAINTIDOC_R2_PAGE_DEDUPE=1`; records `r2_page_dedupe` in execution and the rank trace summary.
+- `documentary_profile`: `MAINTIDOC_R2_PAGE_DEDUPE` is validated (0/1) and included in the profile fingerprint only when set. The Web and API runs therefore prove they use the same setting, and the default fingerprint, with existing sessions, is unchanged.
+- `r2_rank_report.py --simulate`: replays the merge from the traced per-manual lists, without and with dedupe. The real merge breaks score ties by point ID, which the trace doesn't hold, so the simulator gives a best–worst range within the tie group. The no-dedupe range must contain the real merged rank. The channel shortlist is not modeled.
+- New `tests/test_r2_page_dedupe.py` (5 tests): reorder drops nothing; a gold page at own rank 7 enters the 20 window only with dedupe; flag off = default output; profile fingerprint; simulator range contains the real merged rank.
+
+**Tests (cloud container):** 85 passed across `test_r2_page_dedupe`, `test_r2_rank_report`, `test_recovery_rank_path`, `test_corpus`, `test_reactive_rag`, `test_generic_ranking` and 7 of 11 in `test_r2_documentary_profile`.
+
+**Errors and fixes.**
+- The first simulator returned exact ranks (27 vs real 25): with 4 equal-weight manuals every rank is a 4-way tie broken by point ID, so the simulator now reports a range.
+- The new profile test raised `Model root must be an absolute path` on Linux; it now uses an absolute temp folder.
+- Four tests in `test_r2_documentary_profile.py` fail the same way on the pushed branch without these changes (Linux only, Windows default `D:/models`); expected to pass on the host.
+
+**Next (host):** run `--simulate` on the CHG-0359 trace to predict orange. Then, still before any live run, decide step 4 for RAID (10 → 20 window when there is no bilingual channel).

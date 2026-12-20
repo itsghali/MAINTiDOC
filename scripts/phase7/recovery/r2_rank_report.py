@@ -55,6 +55,40 @@ def _best(hits, is_gold):
     return dict(rank=None, chunks_ahead=None, distinct_pages_ahead=None)
 
 
+def _simulate_merge(per_index, is_gold, *, page_dedupe, constant=60):
+    """Replay the cross-manual RRF merge from traced per-manual lists.
+
+    Mirrors corpus.rank_candidate_corpus (equal weights, k=60) and
+    candidate_ranking.page_first_order. The real merge breaks score ties by
+    point ID, which the trace does not carry, so this returns the (best, worst)
+    rank the gold page can take within its tie group. The channel shortlist is
+    not modeled: treat it as a prediction, and check that merged_rank falls
+    inside sim_merged_rank_no_dedupe.
+    """
+    scores = {}
+    for stage in per_index:
+        hits = sorted(stage['hits'], key=lambda h: h['rank'])
+        if page_dedupe:
+            firsts, repeats, seen = [], [], set()
+            for hit in hits:
+                key = _page(hit) if hit.get('page') is not None else (hit.get('passage_ref'),)
+                (repeats if key in seen else firsts).append(hit)
+                seen.add(key)
+            hits = firsts + repeats
+        for rank, hit in enumerate(hits, 1):
+            ref = hit.get('passage_ref') or f"{_page(hit)}:{hit['rank']}"
+            if ref not in scores:
+                scores[ref] = [0.0, hit]
+            scores[ref][0] += 1 / (constant + rank)
+    gold = [score for score, hit in scores.values() if is_gold(hit)]
+    if not gold:
+        return None
+    best = max(gold)
+    higher = sum(1 for score, _ in scores.values() if score > best + 1e-12)
+    tied = sum(1 for score, _ in scores.values() if abs(score - best) <= 1e-12)
+    return [higher + 1, higher + tied]
+
+
 def analyze(entry, case):
     is_gold, is_gold_source = _gold_matcher(case['gold'])
     by_name = {}
@@ -100,6 +134,8 @@ def analyze(entry, case):
         rerank_pairs=rerank.get('pairs', rerank.get('pair_count')),
         dropped_stages=entry.get('dropped_stages', 0),
         truncated_stages=sorted(s['stage'] for s in entry.get('stages', []) if s.get('dropped')),
+        sim_merged_rank_no_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=False),
+        sim_merged_rank_page_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=True),
     )
 
 
@@ -128,17 +164,33 @@ def report(trace_lines, manifest):
 COLUMNS = ('case', 'occurrence', 'own_manual_rank', 'own_manual_distinct_pages_ahead', 'merged_rank',
            'merged_distinct_pages_ahead', 'shortlist_rank', 'rerank_depth', 'rerank_input_rank',
            'rerank_output_rank', 'in_prompt', 'rerank_seconds')
+SIMULATION_COLUMNS = ('case', 'occurrence', 'merged_rank', 'sim_merged_rank_no_dedupe',
+                      'sim_merged_rank_page_dedupe', 'rerank_depth')
 
 
-def markdown(result):
-    head = '| ' + ' | '.join(COLUMNS) + ' |\n|' + '---|' * len(COLUMNS) + '\n'
-    body = ''.join('| ' + ' | '.join('—' if r[c] is None else
-                                     (f'{r[c]:.2f}' if isinstance(r[c], float) else str(r[c]))
-                                     for c in COLUMNS) + ' |\n' for r in result['rows'])
+def _cell(value):
+    if value is None:
+        return '—'
+    if isinstance(value, float):
+        return f'{value:.2f}'
+    if isinstance(value, list):
+        return str(value[0]) if value[0] == value[1] else f'{value[0]}–{value[1]}'
+    return str(value)
+
+
+def _table(rows, columns):
+    head = '| ' + ' | '.join(columns) + ' |\n|' + '---|' * len(columns) + '\n'
+    return head + ''.join('| ' + ' | '.join(_cell(r[c]) for c in columns) + ' |\n' for r in rows)
+
+
+def markdown(result, *, simulation=False):
+    if simulation:
+        return _table(result['rows'], SIMULATION_COLUMNS)
+    body = _table(result['rows'], COLUMNS)
     tail = f"\nGold page in prompt: {result['gold_in_prompt']}/{result['traced']} traced"
     if result['missing_cases']:
         tail += f"; not traced: {', '.join(result['missing_cases'])}"
-    return head + body + tail + '\n'
+    return body + tail + '\n'
 
 
 def main(argv=None):
@@ -147,12 +199,17 @@ def main(argv=None):
     parser.add_argument('--manifest', required=True, type=Path)
     parser.add_argument('--out', type=Path)
     parser.add_argument('--markdown', action='store_true')
+    parser.add_argument('--simulate', action='store_true',
+                        help='print the offline page-dedupe merge prediction table')
     args = parser.parse_args(argv)
     result = report(args.trace.read_text(encoding='utf-8').splitlines(),
                     json.loads(args.manifest.read_text(encoding='utf-8')))
     if args.out:
         args.out.write_text(json.dumps(result, indent=2), encoding='utf-8')
-    print(markdown(result) if args.markdown else json.dumps(result, indent=2))
+    if args.simulate:
+        print(markdown(result, simulation=True))
+    else:
+        print(markdown(result) if args.markdown else json.dumps(result, indent=2))
     return 0
 
 
