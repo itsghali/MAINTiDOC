@@ -221,6 +221,13 @@ class ScopedApp:
         if self.governance:self.governance.guard.inspect(value)
         self.check();return value,metadata
 
+    def coverage_value(self,question,value,context):
+        self.check()
+        if self.governance:self.governance.guard.inspect([question,value])
+        result=self.base.coverage_value(question,value,context)
+        self.check()
+        return result
+
     def review_value(self,question,value,evidence,*args,**kwargs):
         self.check()
         if self.governance:self.governance.guard.inspect([value,evidence])
@@ -284,6 +291,15 @@ class Documentary:
         return data
 
     def ask(self,app,question,photo_id=None,*,conversation_context=None):
+        result, _ = self.execute(app,question,photo_id,conversation_context=conversation_context)
+        return public_result(result)
+
+    def execute(self,app,question,photo_id=None,*,conversation_context=None,text_only=False):
+        """Run governed documentary inference and return internal evidence and settings.
+
+        HTTP publishes only through ask. The direct qualification runner also
+        uses this method and can suppress visuals for its paired control.
+        """
         if self.governance:
             with self.governance.question(app.SUBJECT) as folder:
                 app.EXECUTION_ROOT=folder
@@ -292,13 +308,10 @@ class Documentary:
                 if conversation_context is not None:
                     conversation_context=self.governance.guard.minimize(conversation_context)
                     self.governance.guard.inspect(conversation_context)
-                    return self._ask(app,question,photo_id,conversation_context=conversation_context)
-                return self._ask(app,question,photo_id)
-        if conversation_context is not None:
-            return self._ask(app,question,photo_id,conversation_context=conversation_context)
-        return self._ask(app,question,photo_id)
+                return self._ask(app,question,photo_id,conversation_context=conversation_context,text_only=text_only)
+        return self._ask(app,question,photo_id,conversation_context=conversation_context,text_only=text_only)
 
-    def _ask(self,app,question,photo_id=None,*,conversation_context=None):
+    def _ask(self,app,question,photo_id=None,*,conversation_context=None,text_only=False):
         photo_sha=None
         if photo_id:
             photo=next((p for p in app.registered_images() if p['id']==photo_id),None)
@@ -307,11 +320,13 @@ class Documentary:
         from maintidoc.assistant.request_router import scoped_documentary_settings
 
         settings = scoped_documentary_settings(app, question, photo_sha)
+        if text_only:
+            settings = {**settings, 'visual': '', 'images': 0}
         kwargs = {'conversation_context': conversation_context} if conversation_context else {}
         result=ask_workflow(None,question,visual_query=settings['visual'],photo_sha=photo_sha,
                             pages=settings['pages'],images=settings['images'],context=settings['context'],
                             documentary_only=True,corpus_mode=True,app=app,**kwargs)
-        app.check();return public_result(result)
+        app.check();return result,settings
 
     def load(self,app,sid):
         # SessionStore.lock refuses any concurrent holder (timeout=0). Readers inside this

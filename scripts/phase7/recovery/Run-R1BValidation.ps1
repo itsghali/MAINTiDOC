@@ -7,6 +7,7 @@
   memory preflight (measured residency plan), launches serve_s2.py, samples
   system commit + per-process private bytes every 5 s, runs
   frontend/e2e/r1-recovery-live.spec.ts and evaluates with eval_protocol.py.
+  Use -PreserveQuota to keep the source runtime's quota policy and ledger.
   Nothing is pushed; the server started here is stopped at the end.
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\phase7\recovery\Run-R1BValidation.ps1 `
@@ -25,7 +26,8 @@ param(
     [string]$User = "demo-tech-a",
     [string]$RunId = "",
     [string[]]$Set = @(),
-    [int]$TurnTimeoutMs = 900000
+    [int]$TurnTimeoutMs = 900000,
+    [switch]$PreserveQuota
 )
 
 $ErrorActionPreference = "Stop"
@@ -42,6 +44,7 @@ $Support = "scripts\phase7\recovery\r1b_live_support.py"
 $env:PYTHONPATH = "src;scripts\phase1"
 $PrivateRuntime = Join-Path $OutDir "private\runtime-r1b.json"
 $setArgs = @(); foreach ($item in $Set) { $setArgs += @("--set", $item) }
+if ($PreserveQuota) { $setArgs += "--preserve-quota" }
 & $Py $Support runtime --source $RuntimeEnvFile --target $PrivateRuntime --run-dir $OutDir @setArgs
 if ($LASTEXITCODE -ne 0) { throw "runtime copy failed" }
 foreach ($item in $Set) {
@@ -54,13 +57,13 @@ $meta = [ordered]@{
     run_id = $RunId; captured_at_utc = (Get-Date).ToUniversalTime().ToString("o")
     branch = (git branch --show-current).Trim(); head = $gitHead
     dirty_entries = @((git status --porcelain)).Count; cases_file = $CasesFile; overrides = $Set
-    turn_timeout_ms = $TurnTimeoutMs
+    turn_timeout_ms = $TurnTimeoutMs; preserve_quota = $PreserveQuota.IsPresent
 }
 ($meta | ConvertTo-Json -Depth 4) | Out-File -FilePath (Join-Path $OutDir "run-meta.json") -Encoding ascii
 & $Py $Support preflight --output (Join-Path $OutDir "memory-preflight.json")
 
 $StopFile = Join-Path $OutDir "sampler.stop"
-$Sampler = Start-Process -FilePath $Py -ArgumentList @($Support, "sample", "--output", (Join-Path $OutDir "memory-timeline.jsonl"), "--stop-file", $StopFile, "--interval", "5") -WorkingDirectory $RepoRoot -PassThru -NoNewWindow
+$Sampler = Start-Process -FilePath $Py -ArgumentList @($Support, "sample", "--output", (Join-Path $OutDir "memory-timeline.jsonl"), "--stop-file", $StopFile, "--interval", "5") -WorkingDirectory $RepoRoot -PassThru -WindowStyle Hidden
 
 $ServerProc = $null
 try {
@@ -69,7 +72,7 @@ try {
     $startWait = Get-Date
     $ServerProc = Start-Process -FilePath $Py -ArgumentList @("scripts\phase5\serve_s2.py", "--runtime", $PrivateRuntime) `
         -WorkingDirectory $RepoRoot -RedirectStandardOutput (Join-Path $OutDir "server.stdout.log") `
-        -RedirectStandardError (Join-Path $OutDir "server.stderr.log") -PassThru -NoNewWindow
+        -RedirectStandardError (Join-Path $OutDir "server.stderr.log") -PassThru -WindowStyle Hidden
     $ready = $false
     while (((Get-Date) - $startWait).TotalSeconds -lt 120) {
         if ($ServerProc.HasExited) { throw "serve_s2.py exited early with code $($ServerProc.ExitCode)" }

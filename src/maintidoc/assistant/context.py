@@ -164,17 +164,27 @@ def split_table_context(anchor, elements, question):
 _CAPTION_LABEL = re.compile(r"^\s*(?:fig(?:ure)?|table(?:au)?|diagram|sch.ma|illustration)\s*[. #:–-]*\d+", re.I)
 
 
-def caption_companion_id(anchor, elements, question, selected_elements):
+def caption_companion_id(anchor, elements, question, selected_elements, *, include_headers=False):
     """One distinct, indexed prose candidate for a selected numeric caption."""
     from maintidoc.assistant.generic_ranking import terms
 
     caption = anchor.payload.get('text', '').strip()
-    if not _CAPTION_LABEL.match(caption) or len(caption) > 220:
+    header = include_headers and len(caption) <= 110 and (
+        len(caption.split()) <= 7 or caption.splitlines()[0].isupper())
+    if (not _CAPTION_LABEL.match(caption) and not header) or len(caption) > 220:
         return None
     scope = page_key(anchor)
     # Only text tied to at least two query attributes already present in the
     # caption. The title alone never becomes evidence for a body-text fact.
-    keywords = terms(question) & terms(caption)
+    caption_terms = terms(caption)
+    keywords = terms(question) & caption_terms
+    if include_headers:
+        # The repeated title mostly identifies the document; use the remaining
+        # question words to find the missing fact inside that same page.
+        requested = terms(question) - (caption_terms if not _CAPTION_LABEL.match(caption) else set())
+        requested -= terms('manual manuel document guide locate situe situes location where ou')
+        if len(requested) >= 2:
+            keywords = requested
     keywords -= terms('figure diagram table tableau schema illustration') | {k for k in keywords if k.isdigit()}
     if len(keywords) < 2:
         return None

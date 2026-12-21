@@ -71,7 +71,7 @@ function Measure-Qualification {
     if (!$run) {
         $run = Join-Path $out $Label
         Run-Python (@('scripts/phase6/run_p6s4_qualification.py', $RunnerLabel, '--directory', $folder,
-                     '--output', $run) + $preload + $Mode)
+                     '--output', $run, '--documentary-profile', 'generic-comparison') + $preload + $Mode)
     }
     $metrics = Join-Path $out "metrics-$Label.json"
     Run-Python @('scripts/phase6/score_p6s4_qualification.py', $run, '--manifest', "$folder/manifest-validated.json",

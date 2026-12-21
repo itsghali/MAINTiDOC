@@ -28,12 +28,20 @@ _PROFILES = {
     "interactive": _INTERACTIVE,
     "generic-comparison": _INTERACTIVE | {"GENERIC_PREVIEW": "1"},
 }
-_OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE")
+_OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE", "MEMORY_HEADROOM_GB", "MEMORY_COSTS_FILE")
+_OPTIONAL_ENUMS = {
+    "CPU_FIRST_PREWARM": {"0", "1"},
+    "MEMORY_ADMISSION": {"legacy", "measured"},
+    "CANDIDATE_CHANNEL_SHORTLIST": {"0", "1"},
+    "DECISION_RECOVERY": {"0", "1"},
+    "RECOVERY_SCOPED_ROWS": {"0", "1"},
+}
 # R2 retrieval experiments: fingerprinted only when set, so the default
 # fingerprint (and existing sessions) stay unchanged while they are off.
 _R2_EXPERIMENTS = {"R2_PAGE_DEDUPE": {"0", "1"}, "R2_RERANK_DEPTH": {"20", "40"},
                    "R2_PAGE_EVIDENCE": {"0", "1"}, "R2_EVIDENCE_DECISIONS": {"0", "1"},
-                   "R2_CLAIM_VERIFICATION": {"0", "1"}, "R2_CAPTION_COMPANION": {"0", "1"}}
+                   "R2_CLAIM_VERIFICATION": {"0", "1"}, "R2_CAPTION_COMPANION": {"0", "1"},
+                   "R2_EVIDENCE_CONTRACT": {"0", "1"}}
 
 
 @dataclass(frozen=True)
@@ -47,7 +55,12 @@ class DocumentaryProfile:
 
     def apply(self, environ=None):
         env = os.environ if environ is None else environ
-        env.update(dict(self.values))
+        effective = dict(self.values)
+        for key in (*_OPTIONAL, *_OPTIONAL_ENUMS, *_R2_EXPERIMENTS):
+            setting = _PREFIX + key
+            if setting not in effective:
+                env.pop(setting, None)
+        env.update(effective)
         env[PROFILE] = self.name
 
     def audit(self):
@@ -60,6 +73,11 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
     if name not in _PROFILES:
         raise ValueError("Invalid documentary profile")
     values = {key: env.get(_PREFIX + key, value) for key, value in _PROFILES[name].items()}
+    for key, allowed in _OPTIONAL_ENUMS.items():
+        if _PREFIX + key in env:
+            values[key] = env[_PREFIX + key]
+            if values[key] not in allowed:
+                raise ValueError(f"Invalid documentary setting: {_PREFIX}{key}")
     for key in _OPTIONAL:
         if env.get(_PREFIX + key):
             values[key] = env[_PREFIX + key]
@@ -84,8 +102,17 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
     if values["GENERIC_PREVIEW"] == "1":
         if values["CANDIDATE_RETRIEVAL"] != "1":
             raise ValueError("Generic documentary ranking requires candidate retrieval")
+        if (env.get(_PREFIX + "CANDIDATE_PARALLEL_SOURCE_READS") == "0"
+                or env.get(_PREFIX + "REQUEST_ADAPTER_REUSE") == "0"):
+            raise ValueError("Generic documentary ranking requires parallel source reads and adapter reuse")
         values["CANDIDATE_PARALLEL_SOURCE_READS"] = "1"
         values["REQUEST_ADAPTER_REUSE"] = "1"
+    if any(values.get(key) == "1" for key in _R2_EXPERIMENTS if key != "R2_RERANK_DEPTH") and (
+        values["CANDIDATE_RETRIEVAL"] != "1" or values["GENERIC_PREVIEW"] == "1"
+    ):
+        raise ValueError("R2 evidence experiments require non-generic candidate retrieval")
+    if values.get("R2_EVIDENCE_CONTRACT") == "1" and values.get("R2_CLAIM_VERIFICATION") != "1":
+        raise ValueError("R2 evidence contract requires strict claim verification")
     if "R2_RERANK_DEPTH" in values and (values["CANDIDATE_RETRIEVAL"] != "1"
                                       or values["GENERIC_PREVIEW"] == "1"):
         raise ValueError("R2 rerank depth requires non-generic candidate retrieval")

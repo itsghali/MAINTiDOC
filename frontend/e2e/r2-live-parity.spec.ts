@@ -10,11 +10,11 @@ test('compare authenticated synchronous and Web document turns', async ({page}) 
   const output = process.env.MAINTIDOC_R2_PARITY_REPORT;
   test.skip(!process.env.MAINTIDOC_R2_LIVE_PARITY, 'Explicit isolated live run only');
   if (!run || !manifest || !output || origin !== 'http://127.0.0.1:18506') throw new Error('Isolated loopback configuration required');
-  test.setTimeout(24 * 60_000);
   const user = 'demo-tech-a';
   const creds = JSON.parse(fs.readFileSync(path.join(run, 'private', 'credentials.json'), 'utf8'));
   const caseBytes = fs.readFileSync(manifest);
   const cases: {id:string; question:string}[] = JSON.parse(caseBytes.toString('utf8')).cases;
+  test.setTimeout((cases.length > 11 ? 36 : 24) * 60_000);
   const hash = (x: string | Buffer) => createHash('sha256').update(x).digest('hex');
   const report: any = {version:1, manifest_sha256:hash(caseBytes), started_at:new Date().toISOString(), cases:[]};
   const write = () => fs.writeFileSync(output, JSON.stringify(report,null,2), {encoding:'utf8'});
@@ -33,7 +33,9 @@ test('compare authenticated synchronous and Web document turns', async ({page}) 
     return {decision:value.answer?.decision ?? null, claim_count:(value.answer?.claims || []).length,
             evidence_pages:[...new Set((value.evidence || []).map((r:any) => r.source_sha256 + ':' + r.page))].sort(),
             outside_authorized_corpus:(value.evidence || []).some((r:any) => !allowed.has(r.source_sha256)),
-            budget:value.budget ?? null, citation_references:refs};
+            budget:value.budget ?? null, citation_references:refs,
+            published_claims:(value.answer?.claims || []).map((c:any) =>
+              ({statement:c.statement, source_id:c.source_id, quote:c.quote}))};
   };
   try {
     await page.goto(origin + '/');

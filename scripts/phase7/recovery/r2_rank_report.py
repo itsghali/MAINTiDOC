@@ -109,7 +109,9 @@ def analyze(entry, case):
         stage = by_name.get(name)
         return None if stage is None else _best(stage['hits'], is_gold)['rank']
 
-    merged = _best(by_name['fusion.corpus']['hits'], is_gold) if 'fusion.corpus' in by_name else None
+    merge_stage = by_name.get('fusion.corpus') or by_name.get('fusion.generic')
+    merged = _best(merge_stage['hits'], is_gold) if merge_stage else None
+    ordinary = 'fusion.corpus' in by_name
     shortlist = rank_in('fusion.channel_shortlist')
     rerank_input = rank_in('rerank.input')
     rerank = ranking.get('rerank', {})
@@ -121,7 +123,7 @@ def analyze(entry, case):
         own_manual_distinct_pages_ahead=own_best['distinct_pages_ahead'],
         merged_rank=merged and merged['rank'],
         merged_distinct_pages_ahead=merged and merged['distinct_pages_ahead'],
-        merged_size=len(by_name['fusion.corpus']['hits']) if 'fusion.corpus' in by_name else None,
+        merged_size=len(merge_stage['hits']) if merge_stage else None,
         shortlist_rank=shortlist if 'fusion.channel_shortlist' in by_name else (merged and merged['rank']),
         rerank_depth=depth,
         rerank_input_rank=rerank_input,
@@ -134,8 +136,8 @@ def analyze(entry, case):
         rerank_pairs=rerank.get('pairs', rerank.get('pair_count')),
         dropped_stages=entry.get('dropped_stages', 0),
         truncated_stages=sorted(s['stage'] for s in entry.get('stages', []) if s.get('dropped')),
-        sim_merged_rank_no_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=False),
-        sim_merged_rank_page_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=True),
+        sim_merged_rank_no_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=False) if ordinary else None,
+        sim_merged_rank_page_dedupe=_simulate_merge(per_index, is_gold, page_dedupe=True) if ordinary else None,
     )
 
 

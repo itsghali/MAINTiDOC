@@ -73,6 +73,17 @@ def test_report_counts_gold_in_prompt_and_untraced_cases(monkeypatch, tmp_path):
     assert result['gold_in_prompt'] == 1 and result['missing_cases'] == ['raid']
 
 
+def test_generic_report_uses_generic_fusion_without_simulating_ordinary_rrf(monkeypatch, tmp_path):
+    lines = traced(monkeypatch, tmp_path, packed_gold=False)
+    entry = json.loads(lines[0])
+    next(stage for stage in entry['stages'] if stage['stage'] == 'fusion.corpus')['stage'] = 'fusion.generic'
+    row, = r2_rank_report.report([json.dumps(entry)], MANIFEST)['rows']
+    assert row['merged_rank'] == 7
+    assert row['merged_size'] == 8
+    assert row['sim_merged_rank_no_dedupe'] is None
+    assert row['sim_merged_rank_page_dedupe'] is None
+
+
 def test_trace_and_report_carry_no_text(monkeypatch, tmp_path):
     lines = traced(monkeypatch, tmp_path, packed_gold=True)
     blob = '\n'.join(lines)

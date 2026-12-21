@@ -1,6 +1,7 @@
 """The elevated policy applies only to an isolated qualification runtime."""
 import json
 import sqlite3
+from pathlib import Path
 
 import pytest
 from cryptography.fernet import Fernet
@@ -47,3 +48,24 @@ def test_normal_quota_still_enforced(tmp_path):
     with pytest.raises(SecurityError) as error:
         governance.reserve('fictional-user', 'requests')
     assert error.value.code == 'USER_QUOTA_EXCEEDED'
+
+
+def test_preserve_quota_keeps_existing_ledger_and_normal_limits(tmp_path):
+    from maintidoc.security.governance import Governance
+
+    source = tmp_path / 'runtime.json'
+    session_db = tmp_path / 'web.sqlite3'
+    source.write_text(json.dumps({'MAINTIDOC_WEB_SESSION_DB': str(session_db)}))
+    run = tmp_path / 'run'
+    target = run / 'private' / 'runtime.json'
+    key = Fernet.generate_key().decode()
+    governor = Governance(tmp_path / 'governance-v3', key)
+    governor.reserve('reader', 'requests', Policy().requests)
+
+    runtime_copy(source, target, run, [], preserve_quota=True)
+
+    effective = json.loads(target.read_text())
+    assert 'MAINTIDOC_GOVERNANCE_POLICY' not in effective
+    runtime_ledger = Path(effective['MAINTIDOC_WEB_SESSION_DB']).parent / 'governance-v3'
+    with pytest.raises(SecurityError, match='USER_QUOTA_EXCEEDED'):
+        Governance(runtime_ledger, key).reserve('reader', 'requests')

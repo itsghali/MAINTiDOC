@@ -1,10 +1,10 @@
 # MAINTiDOC — Recovery Status (P7-S2)
 
-**Current Stage:** R2–R8 accelerated recovery, team diagnostics and provisional changes tested 2026-12-20.\
-**Status:** **`In Progress / NOT QUALIFIED`** — final semantic, latency and human gates remain open.\
-**Branch:** `feat/p7-s2-latency-quality`\
-**Base HEAD:** `16d6d6e`\
-**Scope:** R1/R1-B baseline plus owner-authorized R2–R8 work. No P7-S3, model swap, active-index rebuild, commit, push or sprint closure.
+**Current stage** — R2 pipeline parity accepted under CHG-0371, 2026-12-21. Earlier accelerated R2–R8 work is retained below.\
+**Status** — **R2 ACCEPTED WITH DOCUMENTED LIMITATIONS**. P7-S2 remains open. R3 awaits a separate start decision.\
+**Sprint branch** — `feat/p7-s2-latency-quality` (`1b0693e`).\
+**R2 working checkout** — descendant `claude/practical-brahmagupta-epqyft` (`09bf9d9`), with existing local changes.\
+**Evidence** — [R2 pipeline parity report](R2_PIPELINE_PARITY.md).
 
 ## Offline follow-up to CHG-0355 (2026-12-20)
 
@@ -219,3 +219,31 @@ The live manifest combines the five previous exact questions and three frozen un
 ## CHG-0366 verdict: R2 remains unqualified (22:53 UTC)
 
 Reconnected D: allowed `r2-both-fixes-20261220T223310Z` to complete. 11 matched API/Web pairs, unchanged authorized corpus, stable runtime, no outside evidence or model-budget overrun. Strict review: 7/11, including 2/3 fresh. Four failed cases: Installation Failed (alignment condition lost), RAID and warranty-exclusion (extra incomplete citations), switch location (answer-bearing paragraph missing in both prompts). See raw result, trace and frozen manifest. No further live pass or generalization claim from this run.
+
+
+## CHG-0367: 113 offline checks pass; replacement candidate in live testing
+
+The separate evidence contract proposes request-local IDs for complete citable source units, an answer-only coverage check after claim rejection, and one bounded same-page body paragraph fallback when a caption/header displaced the relevant text. The switch paragraph was proven present in the original PDF and in another query's indexed trace. The deployment default and previous 7/11 result are unchanged. Run `r2-evidence-contract-20261220T232019Z`; final verification pending for the 11 established cases and three new sealed cases.
+
+
+## CHG-0368: authenticated R2 replay complete, not qualified
+
+Run `r2-evidence-contract-20261220T232110Z` finished at 23:40 UTC: 14/14 API/Web transport, 11/14 expected answers. On the 11-case common set, expected-answer score moved from 7/11 to 9/11: three earlier issues fixed, one voltage-range regression, and one persistent coverage abstention. New sealed cases 2/3 by expected answer; transmitter-output is a separate retrieval miss, and the passing freight answer adds minor timing wording not stated in the cited clause. Do not claim independent acceptance, promote defaults, or repeat the full live run merely to tune wording.
+
+## CHG-0369 · R2 pipeline parity and selected-profile run · 2026-12-21
+
+**R2 PARTIALLY VERIFIED.** R1-B accepted with documented limitations. The authenticated app and native qualification now dispatch through one governed documentary executor with validated profile precedence and stable inference fingerprints. Production keeps `interactive`.
+
+- Authenticated run `r2-selected-web-20261221T001652Z` completed 12/12, reopened 12/12, and has 12/12 correlated traces. Original quota ledger, 12 requests, recorded five-second experimental IdP recheck, stable runtime, zero resource, encoding or consistency failures. Warm p50/p95 29.330/41.855 s. Reload 5.23 s and minimum free commit 11.56 GiB.
+- Strict Web correctness was 2 pass, 7 fail, 3 pending semantic review. The original RAID row fell outside the shortlist and the verifier accepted a 4–20 mA answer from another authorized manual. The hash join establishes exact indexed row losses for the RAID and orange fixture families. R1-B source review confirms the original historical RAID critic false negative. R6 owns the shortlist losses and R7 owns answer relevance and verifier completeness.
+- The same-manifest native P6 diagnostic completed 6/6 in each profile, with an A/B median of 14.386/11.798 s. The native corpus has seven documents and the Web corpus has four. Live native-versus-Web parity on identical source generations and strong semantic quality remain open. 468 targeted and security tests passed. See [R2 report](R2_PIPELINE_PARITY.md). P7-S2 remains open. R3 and P7-S3 have no start decision in this run.
+
+## CHG-0370 · matched live native/Web parity · 2026-12-21
+
+**R2 TECHNICALLY VERIFIED — READY FOR R3 VALIDATION.** Run `r2-native-web-20261221T004958Z` completed all five pairs on the exact same four authorized document generations and frozen `interactive` profile. A single normal Keycloak session and quota ledger covered both paths. IdP recheck was zero and the run consumed 10/12 requests in the next available quota window.
+
+Packed context, decisions, claims, citations and model budgets matched in 5/5 pairs. Candidate tails differed, including an order change within the orange rerank prefix with the same candidate set. The exact answer-bearing RAID and orange passages missed both rerank windows at fused ranks 18 and 43. Independent source assessment was 3 correct and 2 incorrect for each path. Native with authentication median 23.487 s, browser-visible median 25.747 s, median paired difference 3.035 s. The follow-up suite passed 116 tests. See [R2 pipeline parity](R2_PIPELINE_PARITY.md). P7-S2 remains open, and R3 waits for owner validation.
+
+## CHG-0371 · R2 owner acceptance · 2026-12-21
+
+**Owner decision** — « ACCEPT R2 WITH DOCUMENTED LIMITATIONS ». Acceptance covers the CHG-0370 live parity evidence. The three correct answers per path, RAID and orange shortlist misses, candidate-order variations, and outstanding P7-S2 latency and correctness objectives retain their documented limits. [Hash-bound acceptance record](../../../data/phase7/s2/recovery/r2-acceptance.json). P7-S2 remains open. R3 awaits separate authorization.

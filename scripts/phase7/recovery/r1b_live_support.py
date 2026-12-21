@@ -92,14 +92,18 @@ def sample(output, stop_file, interval):
         handle.write(json.dumps(dict(snapshot(), final=True)) + '\n')
 
 
-def runtime_copy(source, target, run_dir, overrides):
+def runtime_copy(source, target, run_dir, overrides, *, preserve_quota=False):
     config = json.loads(Path(source).read_text(encoding='utf-8-sig'))
     run_path = Path(run_dir).resolve()
     # Qualification state is separate from the source runtime's quota/history DB.
     # Never clear or rewrite its usage records.
     private = run_path / 'private'
     private.mkdir(parents=True, exist_ok=True)
-    config['MAINTIDOC_WEB_SESSION_DB'] = str(private / 'web.sqlite3')
+    if preserve_quota:
+        if not config.get('MAINTIDOC_WEB_SESSION_DB'):
+            raise ValueError('Preserving quotas requires the source runtime session database')
+    else:
+        config['MAINTIDOC_WEB_SESSION_DB'] = str(private / 'web.sqlite3')
     if 'MAINTIDOC_MCP_DATABASE' in config:
         import sqlite3
         source_db = Path(config['MAINTIDOC_MCP_DATABASE']).resolve()
@@ -108,11 +112,12 @@ def runtime_copy(source, target, run_dir, overrides):
             with sqlite3.connect(target_db) as dst:
                 src.backup(dst)
         config['MAINTIDOC_MCP_DATABASE'] = str(target_db)
-    policy = Policy().model_copy(update=dict(window_seconds=3600, requests=240,
-                                             models=1920, gpu=480, photos=120))
-    policy_file = private / 'qualification-policy.json'
-    policy_file.write_text(policy.model_dump_json(indent=2), encoding='utf-8')
-    config['MAINTIDOC_GOVERNANCE_POLICY'] = str(policy_file)
+    if not preserve_quota:
+        policy = Policy().model_copy(update=dict(window_seconds=3600, requests=240,
+                                                 models=1920, gpu=480, photos=120))
+        policy_file = private / 'qualification-policy.json'
+        policy_file.write_text(policy.model_dump_json(indent=2), encoding='utf-8')
+        config['MAINTIDOC_GOVERNANCE_POLICY'] = str(policy_file)
     config['MAINTIDOC_OBSERVABILITY_DIR'] = str(Path(run_dir) / 'traces')
     config['MAINTIDOC_OBSERVABILITY_MODE'] = 'local'
     config['MAINTIDOC_QUALITY_DIAGNOSTICS_FILE'] = str(Path(run_dir) / 'quality-r1b.jsonl')
@@ -140,7 +145,8 @@ def runtime_copy(source, target, run_dir, overrides):
     effective = {**os.environ, **config}
     effective.setdefault("MAINTIDOC_STARTUP_PREWARM", "1")  # serve_s2 launcher default
     profile = resolve_documentary_profile(effective, default="interactive")
-    public["documentary_profile"] = {"name": profile.name, "fingerprint": profile.fingerprint}
+    public["documentary_profile"] = profile.audit()
+    public["preserve_quota"] = preserve_quota
     (Path(run_dir) / 'runtime-config-public.json').write_text(json.dumps(public, indent=2), encoding='utf-8')
 
 
@@ -152,10 +158,11 @@ if __name__ == '__main__':
     p.add_argument('--interval', type=float, default=5.0)
     p = sub.add_parser('runtime'); p.add_argument('--source', required=True); p.add_argument('--target', required=True)
     p.add_argument('--run-dir', required=True); p.add_argument('--set', action='append', default=[])
+    p.add_argument('--preserve-quota', action='store_true')
     args = parser.parse_args()
     if args.command == 'preflight':
         preflight(args.output)
     elif args.command == 'sample':
         sample(args.output, args.stop_file, args.interval)
     else:
-        runtime_copy(args.source, args.target, args.run_dir, args.set)
+        runtime_copy(args.source, args.target, args.run_dir, args.set, preserve_quota=args.preserve_quota)

@@ -55,7 +55,7 @@ NAMES = frozenset({
     'retrieval.qdrant.normalized', 'retrieval.qdrant.bilingual', 'retrieval.qdrant.focus', 'retrieval.qdrant.verify',
     'retrieval.fusion', 'retrieval.context', 'retrieval.artifacts', 'retrieval.element_report',
     'ollama.version', 'ollama.tags', 'ollama.residency', 'ollama.model_check',
-    'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify',
+    'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify', 'ollama.verify_coverage',
     'ollama.unload', 'ollama.request', 'storage.request',
     'http.request', 'auth.session_resolve', 'auth.keycloak_introspect', 'auth.token_validate', 'auth.authorization',
     'job.reserve', 'job.queue_wait', 'job.execute', 'job.readiness_wait',

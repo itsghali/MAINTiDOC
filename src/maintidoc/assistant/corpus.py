@@ -1024,14 +1024,20 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             for record,score in expanded:
                 if str(record.id) not in seen and len(chosen)<5:
                     chosen.append((record,score));seen.add(str(record.id))
+            evidence_contract = (not photo_sha and not generic_mode
+                    and result.get('request', {}).get('documentary_only') is True
+                    and os.environ.get('MAINTIDOC_R2_EVIDENCE_CONTRACT') == '1')
             if (not photo_sha and not generic_mode and chosen
                     and result.get('request', {}).get('documentary_only') is True
                     and os.environ.get('MAINTIDOC_R2_CAPTION_COMPANION') == '1'):
                 from maintidoc.assistant.context import caption_companion_id
-                for i,(record,_) in enumerate(chosen[:2]):
+                # A caption may be a same-page fill late in the packet. Check
+                # all already selected anchors; still insert at most one unit.
+                for i,(record,_) in enumerate(chosen if evidence_contract else chosen[:2]):
                     src = owners[str(record.id)]
                     selected_ids = {r.payload['element_id'] for r,_ in chosen if page_key(r)==page_key(record)}
-                    eid = caption_companion_id(record, lambda: elements_for(src), question, selected_ids)
+                    eid = caption_companion_id(record, lambda: elements_for(src), question, selected_ids,
+                                               include_headers=evidence_contract)
                     if not eid:
                         continue
                     chunks = src['index'].read(app.SUBJECT, src['job']['index_id'], 'text', [eid])
@@ -1090,7 +1096,14 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             def pack(record,kind,score=None,text=''):
                 return evidence_entry(len(evidence)+1, record, owners[str(record.id)], kind, text, score, adaptive)
             for (record,score),text in zip(chosen,texts):
-                evidence.append(pack(record,'text',score,text))
+                item = pack(record,'text',score,text)
+                if evidence_contract and not images:
+                    from maintidoc.assistant.r2_evidence_contract import verified_units
+                    raw = record.payload['text']
+                    item['r2_quote_units'] = verified_units(
+                        raw,text,truncated_start=record.payload.get('source_char_start',0)>0,
+                        truncated_end=len(raw)>=2500)
+                evidence.append(item)
             # Visuals follow globally selected source/pages; never mix scalar modality scores.
             visual_by_page = {}
             if image_budget > 0:

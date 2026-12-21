@@ -58,7 +58,8 @@ def _runtime_identity_payload(app, code_hashes):
 class RuntimeIdentitySnapshot:
     """Immutable runtime identity frozen at server/qualification start."""
 
-    def __init__(self, *, runtime_stamp, code_hashes, versions, vlm, candidate_retrieval, qwen_first, captured_at_utc, extra_files=()):
+    def __init__(self, *, runtime_stamp, code_hashes, versions, vlm, candidate_retrieval, qwen_first, captured_at_utc,
+                 extra_files=(), inference_fingerprint=None):
         self.runtime_stamp = runtime_stamp
         self.code_hashes = dict(code_hashes)
         self.versions = dict(versions)
@@ -67,11 +68,13 @@ class RuntimeIdentitySnapshot:
         self.qwen_first = bool(qwen_first)
         self.captured_at_utc = captured_at_utc
         self.extra_files = tuple(Path(p).resolve() for p in extra_files)
+        self.inference_fingerprint = inference_fingerprint
 
     def public_summary(self, *, drift_detected=False, changed_files_count=0):
         return {
             'status': 'drift_detected' if drift_detected else 'stable',
             'runtime_stamp': self.runtime_stamp,
+            'inference_fingerprint': self.inference_fingerprint,
             'drift_detected': bool(drift_detected),
             'changed_files_count': int(changed_files_count),
             'captured_at_utc': self.captured_at_utc,
@@ -94,6 +97,7 @@ def compute_runtime_identity(app, *, extra_files=()):
         qwen_first=payload['qwen_first'],
         captured_at_utc=datetime.now(timezone.utc).isoformat(),
         extra_files=extra_files,
+        inference_fingerprint=payload['documentary_profile'],
     )
 
 
@@ -455,14 +459,35 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         if strict:
             from maintidoc.assistant.r2_claim_verification import complete_quotes, may_repair, supported_answer
             from maintidoc.assistant.grounding import CONFLICT
+            from maintidoc.assistant.r2_evidence_contract import reviewable_claims, clearly_incomplete
+            v3 = (os.environ.get('MAINTIDOC_R2_EVIDENCE_CONTRACT') == '1'
+                  and any('r2_quote_units' in e for e in evidence))
             with document_titles_context(_multi_doc_titles(evidence)):
                 def strict_review(candidate):
-                    candidate = complete_quotes(candidate, evidence)
+                    if v3:
+                        candidate = reviewable_claims(candidate,evidence)
+                        if not candidate['claims']:
+                            return None,'partial',dict(critique={},prompt_sha256=generation['prompt_sha256'])
+                    else:
+                        candidate = complete_quotes(candidate, evidence)
                     _, meta = app.review_value(question,candidate,evidence,attachments,context,False,folder,
                                                r2_strict=True,**review_options)
                     if meta['prompt_sha256'] != generation['prompt_sha256']:
                         raise IngestionError('CONSISTENCY_FAILED')
                     verified, outcome = supported_answer(candidate,meta['critique'])
+                    if v3 and verified is not None and verified['decision']=='answer':
+                        if clearly_incomplete(question,verified['claims']):
+                            verified,outcome = None,'partial'
+                        elif len(verified['claims']) != len(candidate['claims']):
+                            # Coverage assigned to a draft may not be copied
+                            # onto its surviving subset. Use a separate input.
+                            if budget.model < 6:
+                                coverage = app.coverage_value(question,verified,context)
+                                meta['r2_subset_coverage'] = coverage
+                                if coverage != 'complete':
+                                    verified,outcome = None,coverage
+                            else:
+                                verified,outcome = None,'coverage_unverified'
                     return verified, outcome, meta
 
                 verified, outcome, verification = strict_review(answer)
@@ -485,7 +510,7 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                     verification['r2_repair'] = dict(previous_outcome=previous_outcome,outcome=outcome)
                 if verified is None:
                     critique = verification['critique']
-                    reason = OUT_OF_ROLE if critique['outside_documentary_role'] else CONFLICT if critique['contradiction'] else NO_SUPPORT
+                    reason = OUT_OF_ROLE if critique.get('outside_documentary_role') else CONFLICT if critique.get('contradiction') else NO_SUPPORT
                     verified = safe_response(reason)
                 verification['r2_coverage_outcome'] = outcome
                 return StrictDocumentaryResult(verified)

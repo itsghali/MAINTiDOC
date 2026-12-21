@@ -302,11 +302,16 @@ def test_hostile_question_never_reaches_graph(governed):
 
 
 def test_recognizable_private_question_data_minimized_before_graph(governed,monkeypatch):
-    from maintidoc.security.documents import Documentary
+    from maintidoc.security import documents
     from types import SimpleNamespace
-    doc=Documentary(None,governed.root,None,governed);seen=[]
-    monkeypatch.setattr(doc,'_ask',lambda app,q,p:seen.append(q))
-    doc.ask(SimpleNamespace(SUBJECT='alice'),'Tension pour test@example.invalid et +33 6 12 34 56 78 ?')
+    doc=documents.Documentary(None,governed.root,None,governed);seen=[]
+    def graph(document,question,**settings):
+        seen.append(question)
+        return dict(orchestration={'session_id':'fixture'},answer={'decision':'clarify'},
+                    evidence=[],execution={'budget':{}})
+    monkeypatch.setattr(documents,'ask_workflow',graph)
+    doc.ask(SimpleNamespace(SUBJECT='alice',check=lambda:None),
+            'Tension pour test@example.invalid et +33 6 12 34 56 78 ?')
     assert len(seen)==1 and 'example' not in seen[0] and '6 12' not in seen[0]
 
 

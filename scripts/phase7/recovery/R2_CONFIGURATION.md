@@ -7,7 +7,7 @@
 | Authenticated Web: serve_s2 -> security.web -> Documentary | Shared resolver, interactive default, ScopedApp -> ask_workflow | Keycloak, authorization, quotas and source checks remain in place. |
 | React client | The Web server decides inference configuration | Polling and display are Web overhead, not a ranking setting. |
 | Local Streamlit demonstration | Explicit MAINTIDOC_DOCUMENTARY_PROFILE uses the shared adapter; ordinary unprofiled launch remains legacy | Local-owner document access must not be treated as equivalent to a governed Web principal. |
-| Direct P6 qualification runner | Shared resolver, ScopedApp and common evidence-budget helper; generic-comparison default for the historical runner | Uses an isolated fixed corpus and a synthetic reader, not the live Web principal or index. Its latency is not Web parity evidence. |
+| Direct P6 qualification runner | Shared resolver and governed `Documentary.execute`, current interactive defaults | Uses its isolated corpus and reader. The historical Phase 6 PowerShell orchestrator explicitly selects generic-comparison. |
 | Windows Desktop / Tauri | No shipped Tauri integration in this checkout | Do not claim desktop parity or implement a new desktop client under R2. |
 
 ## Policy and rollback

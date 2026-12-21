@@ -100,6 +100,7 @@ class Evidence(StrictModel):
     generation_id:str|None=None
     index_id:str|None=None
     text_sha256:Hex|None=None
+    r2_quote_units:Annotated[list[str],Field(max_length=12)]|None=None
 
 
 class Review(StrictModel):
@@ -423,6 +424,13 @@ def authorize_packet(index,subject,index_id,policy_revision,generation_id,source
                     or any(record.payload[k]!=e[k] for k in ['page','document_id','version'])
                     or (e['text'] and normalized(e['text']) not in normalized(record.payload['text']))):
                 raise IngestionError('CONSISTENCY_FAILED')
+            if 'r2_quote_units' in e:
+                from maintidoc.assistant.r2_evidence_contract import verified_units
+                raw = record.payload['text']
+                start = record.payload.get('source_char_start',0)
+                expected = verified_units(raw,e['text'],truncated_start=start>0,truncated_end=len(raw)>=2500)
+                if e['kind'] != 'text' or e['r2_quote_units'] != expected:
+                    raise IngestionError('CONSISTENCY_FAILED')
             if 'section_anchor' in e:
                 from maintidoc.assistant.context_packing import section_metadata
                 if e['section_anchor'] != section_metadata(record.payload):
