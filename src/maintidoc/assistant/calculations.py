@@ -11,7 +11,7 @@ from maintidoc.ingestion.model import IngestionError
 class Operand(BaseModel):
     model_config = ConfigDict(strict=True, extra='forbid')
 
-    claim: Annotated[int, Field(ge=0, le=2)]
+    claim: Annotated[int, Field(ge=0, le=11)]
     literal: Annotated[str, Field(min_length=1, max_length=32)]
 
 

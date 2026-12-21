@@ -13,7 +13,7 @@ from importlib.metadata import version
 
 from maintidoc.assistant import worker
 from maintidoc.assistant.cpu_scheduling import configure_worker, measure_stage
-from maintidoc.config import get_cpu_settings, get_rerank_batch_size, RERANK_BATCH_SIZES
+from maintidoc.config import get_cpu_settings, get_rerank_batch_size, get_rerank_device, RERANK_BATCH_SIZES
 
 MODULE_IMPORTED = perf_counter()
 
@@ -87,32 +87,50 @@ def validate_payload(payload):
         rerank_texts(payload)
 
 
-def check_model(model, torch):
+def check_model(model, torch, kind="bge"):
+    """Encoders: CPU FP32 only. Reranker: CPU FP32, or CUDA FP16 when configured.
 
+    Every parameter of one model must share a single placement.
+    """
     network = getattr(model, "model", model)
+    allowed = {("cpu", getattr(torch, "float32", "float32"))}
+    if kind == "reranker" and get_rerank_device() == "cuda_fp16":
+        allowed.add(("cuda", getattr(torch, "float16", "float16")))
+    seen = set()
 
     for parameter in network.parameters():
 
-        if parameter.device.type != "cpu":
+        if parameter.device.type not in {device for device, _ in allowed}:
             raise ValueError("MODEL_UNAVAILABLE")
 
-        if (
-            parameter.is_floating_point()
-            and parameter.dtype != torch.float32
-        ):
-            raise ValueError("MODEL_UNAVAILABLE")
+        if parameter.is_floating_point():
+            if (parameter.device.type, parameter.dtype) not in allowed:
+                raise ValueError("MODEL_UNAVAILABLE")
+            seen.add((parameter.device.type, parameter.dtype))
+
+    if len(seen) > 1:
+        raise ValueError("MODEL_UNAVAILABLE")
 
 
 def admitted_asset(kind, paths, measurements):
     """R1-B: measured commit admission immediately before a cache-miss load."""
     if kind not in worker.CACHE:
-        worker.require_admission(kind, 'load', 'asset_load')
+        planned = worker.reranker_cuda_device() if kind == 'reranker' else 'cpu'
+        if kind == 'reranker':
+            # GPU placement was admitted against the reranker_cuda commit cost.
+            worker.PLANNED_RERANK_DEVICE = planned
+        if planned != 'cuda':
+            worker.require_admission(kind, 'load', 'asset_load')
     return worker.asset(kind, paths, measurements)
 
 
 def evict(kind, measurements):
+    gpu = kind == 'reranker' and worker.reranker_placement(worker.CACHE[kind]) == 'cuda_fp16'
     del worker.CACHE[kind]
     gc.collect()
+    if gpu:
+        import torch
+        torch.cuda.empty_cache()
     # Measured: freed tensors return commit on gc; _heapmin is a no-op safeguard.
     worker.release_heap()
 
@@ -201,7 +219,7 @@ def run(payload, *, load_only=False, measurements=None):
 
     import torch
 
-    if torch.cuda.is_available():
+    if get_rerank_device() == "cpu_fp32" and torch.cuda.is_available():
         raise ValueError("MODEL_UNAVAILABLE")
 
     if measurements is None:
@@ -225,6 +243,13 @@ def run(payload, *, load_only=False, measurements=None):
         else "reranker"
     )
 
+    if (kind == "reranker" and kind in worker.CACHE and get_rerank_device() == "cuda_fp16"
+            and worker.reranker_placement(worker.CACHE[kind]) == "cpu_fp32"
+            and worker.reranker_cuda_device() == "cuda"):
+        # A CPU fallback copy was loaded while VRAM was short; return to the GPU.
+        evict(kind, measurements)
+        measurements["rerank_returned_to_cuda"] = True
+
     if kind in worker.CACHE:
         model = admitted_asset(kind, payload["paths"], measurements)
     else:
@@ -234,7 +259,13 @@ def run(payload, *, load_only=False, measurements=None):
     with worker.operation(
         "runtime_configuration", "MODEL_UNAVAILABLE"
     ):
-        check_model(model, torch)
+        check_model(model, torch, kind)
+
+    if kind == "reranker":
+        measurements["rerank_device"] = worker.reranker_placement(model)
+        measurements["rerank_fallback_cpu"] = (
+            get_rerank_device() == "cuda_fp16" and measurements["rerank_device"] == "cpu_fp32"
+        )
 
     if load_only:
         return {"execution": dict(measurements, placement=PLACEMENT, device="cpu",
@@ -272,7 +303,7 @@ def run(payload, *, load_only=False, measurements=None):
             if payload.get("visual_text_cpu"):
                 visual_model = load_visual_encoder(payload["paths"], measurements)
                 with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
-                    check_model(visual_model, torch)
+                    check_model(visual_model, torch, "clip_text")
                 worker.require_admission('clip_text', 'infer', 'clip_text_encode')
                 with worker.operation("clip_text_encode"):
                     visual_vector = visual_model.encode(payload["visual_query"], normalize_embeddings=True).tolist()
@@ -342,7 +373,13 @@ def main(*, asset_probe=False):
     from maintidoc.security.outbound import helper_offline
 
     os.environ.update(worker_environment(os.environ))
-    os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
+    worker.TEXT_WORKER = True
+    try:
+        gpu_reranker = get_rerank_device() == "cuda_fp16"
+    except ValueError:
+        gpu_reranker = False
+    if not gpu_reranker:
+        os.environ["CUDA_VISIBLE_DEVICES"] = "-1"
 
     helper_offline()
 
@@ -357,7 +394,7 @@ def main(*, asset_probe=False):
         with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
             torch.set_num_threads(settings.threads)
             torch.set_num_interop_threads(settings.interop_threads)
-            if torch.cuda.is_available():
+            if get_rerank_device() == "cpu_fp32" and torch.cuda.is_available():
                 raise ValueError("MODEL_UNAVAILABLE")
     except worker.WorkerFailure as failure:
         worker.guarded = lambda payload, detail=failure.detail: {

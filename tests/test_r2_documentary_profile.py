@@ -66,8 +66,11 @@ def test_shared_router_respects_selected_evidence_budget(name, pages, monkeypatc
 def test_switching_to_generic_changes_only_the_rank_and_answer_bundle():
     interactive = dict(resolve_documentary_profile(default="interactive").values)
     generic = dict(resolve_documentary_profile(default="generic-comparison").values)
-    assert {name for name in interactive if interactive[name] != generic[name]} == {
-        "MAINTIDOC_GENERIC_PREVIEW",
+    # R10: the interactive candidate route widens with R2 depth 40; the generic
+    # route widens its own deep prefix instead.
+    assert {name for name in interactive.keys() | generic.keys()
+            if interactive.get(name) != generic.get(name)} == {
+        "MAINTIDOC_GENERIC_PREVIEW", "MAINTIDOC_R2_RERANK_DEPTH", "MAINTIDOC_GENERIC_RERANK_DEPTH",
     }
 
 

@@ -163,9 +163,9 @@ def dense_indexes(bindings, questions, path):
     return encoded["text"]
 
 
-def evaluate(bindings, vectors, fixtures):
+def evaluate(bindings, vectors, fixtures, cases=CASES):
     results = []
-    for (case, cohort, key, question, requirements), vector in zip(CASES, vectors, strict=True):
+    for (case, cohort, key, question, requirements), vector in zip(cases, vectors, strict=True):
         record = {"case": case, "cohort": cohort, "question": question, "requirements": requirements}
         for arm in ("A", "B"):
             fused = []
@@ -279,6 +279,30 @@ def ocr_metrics(found):
     return rows
 
 
+def fixture_tables(found):
+    expected = {
+        "mx": [(2, ["Connector", "REF-4107", "MX-41"]), (2, ["Seal", "REF-4108", "MX-41"]),
+               (2, ["Cover", "REF-4109", "MX-41"])],
+        "hx": [(1, ["Goupille", "HX-813", "12"]), (1, ["Douille", "HX-814", "16"]),
+               (2, ["Bride", "HX-815", "24"]), (2, ["Capot", "HX-816", "30"])],
+    }
+    table_checks = {}
+    for (arm, key), (_, _, _, report) in found.items():
+        if key not in expected:
+            continue
+        checks = []
+        for page, values in expected[key]:
+            table_rows = [e for e in report["elements"] if e["page"] == page
+                          and e.get("chunk_kind") == "table_row" and e["cells"] == values]
+            full_tables = [e for e in report["elements"] if e["page"] == page
+                           and e["element_type"] == "table" and values in e.get("cells", [])]
+            checks.append({"page": page, "expected_cells": values,
+                           "table_representation": [e["element_id"] for e in full_tables],
+                           "independent_rows": [e["element_id"] for e in table_rows]})
+        table_checks[f"{arm}-{key}"] = checks
+    return table_checks
+
+
 def stored_audit(run_id, path):
     found = stored_reports(run_id)
     verified, metadata = {}, {}
@@ -286,9 +310,17 @@ def stored_audit(run_id, path):
         if status == "ACTIVE":
             verified[(arm, key)] = [point.payload for point in index.read(active.SUBJECT, index_id, "text")]
         kinds = Counter(e.get("chunk_kind", e["element_type"]) for e in report["elements"])
+        extraction = report["manifest"]["extraction"]
         metadata[f"{arm}-{key}"] = {
             "index_status": status, "index_id": index_id, "generation": report["generation_id"],
-            "extraction_seconds": report["manifest"]["extraction"]["seconds"], "kinds": kinds,
+            "extraction_seconds": extraction["seconds"], "kinds": kinds,
+            "implementation_sha256": report["manifest"]["implementation_sha256"],
+            "source_sha256": report["manifest"]["source_sha256"],
+            "ocr_peak_allocated_bytes": max((r.get("peak_allocated_bytes", 0)
+                                             for r in extraction["ocr"]), default=0),
+            "ocr_calls": len(extraction["ocr"]),
+            "ocr_reused": sum(bool(r.get("model_reused")) for r in extraction["ocr"]),
+            "ocr_weight_receipts": [r.get("weights") for r in extraction["ocr"][:1]],
         }
     results = []
     for case, cohort, key, question, requirements in CASES:
@@ -323,7 +355,8 @@ def stored_audit(run_id, path):
                 if (arm, key) in verified else None,
             }
         results.append(row)
-    save(path, {"corpus_bindings": metadata, "ocr": ocr_metrics(found), "cases": results})
+    save(path, {"corpus_bindings": metadata, "ocr": ocr_metrics(found),
+                "fixture_tables": fixture_tables(found), "cases": results})
 
 
 def answer_inputs(run_id, output):
@@ -347,11 +380,34 @@ def answer_inputs(run_id, output):
     save(output / "answer-input.json", comparison)
 
 
+def retry_ranking(run_id, output):
+    found = stored_reports(run_id)
+    common_keys = {key for arm, key in found
+                   if all(found.get((side, key), (None, None, None))[2] == "ACTIVE"
+                          for side in ("A", "B"))}
+    bindings = {}
+    for (arm, key), (index, index_id, _, report) in found.items():
+        if key not in common_keys:
+            continue
+        index.read(active.SUBJECT, index_id, "text")
+        manifest = index._active(active.SUBJECT, index_id)[0]["manifest"]
+        bindings[(arm, key)] = (index, manifest, report, {})
+    cases = [case for case in CASES if case[2] in common_keys]
+    if not cases:
+        raise RuntimeError("No paired active indexes")
+    vectors = dense_indexes(bindings, [case[3] for case in cases], output / "embedding-resume.json")
+    save(output / "comparison-resume.json", {
+        "paired_documents": sorted(common_keys), "excluded_cases": [c[0] for c in CASES if c not in cases],
+        "cases": evaluate(bindings, vectors, {"mx", "hx", "scan"}, cases),
+    })
+
+
 def main():
     parser = argparse.ArgumentParser()
     parser.add_argument("--run", required=True)
     parser.add_argument("--audit-stored", action="store_true")
     parser.add_argument("--answer-input", action="store_true")
+    parser.add_argument("--resume-ranking", action="store_true")
     args = parser.parse_args()
     if not args.run.isascii() or not args.run.replace("-", "").isalnum():
         parser.error("Use an ASCII alphanumeric run name with optional hyphens")
@@ -359,6 +415,9 @@ def main():
     output = ROOT / "data/phase7/s2/recovery" / ("r5-" + args.run)
     if args.answer_input:
         answer_inputs(args.run, output)
+        return
+    if args.resume_ranking:
+        retry_ranking(args.run, output)
         return
     if args.audit_stored:
         stored_audit(args.run, output / "stored-audit.json")

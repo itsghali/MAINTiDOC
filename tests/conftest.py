@@ -17,7 +17,10 @@ def _assets_root() -> Path:
 
 def _models_root() -> Path:
     override = os.environ.get("MAINTIDOC_MODELS_DIR", "").strip()
-    return Path(override) if override else Path("D:/models")
+    if override:
+        return Path(override)
+    # Models moved to C:/models (owner, 2026-12-21); follow MAINTIDOC_MODEL_ROOT.
+    return Path(os.environ.get("MAINTIDOC_MODEL_ROOT", "").strip() or "C:/models")
 
 
 def _check_local_assets(kind: str) -> tuple[bool, str]:

@@ -173,7 +173,7 @@ def channel_preserving_order(ids, bilingual_channels, *, limit=20, preferred=())
     return head + [cid for cid in ordered if cid not in head]
 
 
-def rerank_prefix(ids, texts, score, *, limit=10):
+def rerank_prefix(ids, texts, score, *, limit=10, score_by_id=None):
     """Score distinct input texts once and preserve every candidate and its ID."""
     if type(limit) is not int or not 0 < limit <= 40:
         raise ValueError("Invalid reranking limit")
@@ -183,9 +183,13 @@ def rerank_prefix(ids, texts, score, *, limit=10):
         return ordered
     representations = list(dict.fromkeys(texts[cid] for cid in head))
     scores = score(representations)
-    if len(scores) != len(representations) or not all(map(isfinite, scores)):
+    if len(scores) != len(representations) or not all(
+        type(value) in (int, float) and isfinite(value) for value in scores
+    ):
         raise ValueError("Invalid reranker output")
     by_text = dict(zip(representations, scores))
+    if score_by_id is not None:
+        score_by_id.update((cid, by_text[texts[cid]]) for cid in head)
     return sorted(head, key=lambda cid: -by_text[texts[cid]]) + ordered[limit:]
 
 
@@ -224,13 +228,33 @@ EXTENDED_TERMS = (
     ("nomenclature", "parts list"),
 )
 
+GENERIC_TERMS = (
+    ("soupape", "valve"),
+    ("pression", "pressure"),
+    ("tension nominale", "nominal voltage"),
+    ("micrologiciel", "firmware"),
+    ("controle", "check"),
+    ("controles", "checks"),
+    ("journal", "log"),
+    ("chemin", "path"),
+    ("perte", "loss"),
+    ("inspection", "investigation"),
+    ("non intrusif", "non-intrusive"),
+    ("consigne", "setpoint"),
+    ("jeu", "clearance"),
+    ("courant", "current"),
+    ("couple de serrage", "tightening torque"),
+)
 
-def bilingual_expansions(question, *, limit=4, expanded=True):
+
+def bilingual_expansions(question, *, limit=4, expanded=True, generic=False):
     """Return a bounded secondary retrieval query, preserving the original query."""
     if type(limit) is not int or not 0 <= limit <= 8 or type(expanded) is not bool:
         raise ValueError("Invalid expansion limit")
     tokens = lexical_tokens(question)
     terms = TERMS + EXTENDED_TERMS if expanded else TERMS
+    if generic:
+        terms += GENERIC_TERMS
     aliases = sorted(
         ((lexical_tokens(left), lexical_tokens(right))
          for pair in terms for left, right in (pair, pair[::-1])),

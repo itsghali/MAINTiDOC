@@ -53,6 +53,7 @@ NAMES = frozenset({
     'runtime.cpu_worker', 'runtime.cuda_worker', 'runtime.worker_reply', 'runtime.worker_configuration',
     'retrieval.qdrant.hybrid', 'retrieval.qdrant.dense', 'retrieval.qdrant.raw',
     'retrieval.qdrant.normalized', 'retrieval.qdrant.bilingual', 'retrieval.qdrant.focus', 'retrieval.qdrant.verify',
+    'retrieval.qdrant.identifiers',
     'retrieval.fusion', 'retrieval.context', 'retrieval.artifacts', 'retrieval.element_report',
     'ollama.version', 'ollama.tags', 'ollama.residency', 'ollama.model_check',
     'ollama.ensure', 'ollama.admission', 'ollama.prepare', 'ollama.preload', 'ollama.generate', 'ollama.verify', 'ollama.verify_coverage',
@@ -78,7 +79,7 @@ COUNTS = frozenset({'candidate_count', 'result_count', 'index_count', 'page_coun
                     'memory_admitted', 'memory_refused', 'memory_measured'})
 MEASUREMENTS = frozenset({
     'load_duration_ns', 'prompt_eval_duration_ns', 'eval_duration_ns', 'total_duration_ns',
-    'prompt_eval_count', 'eval_count', 'model_loading_seconds', 'inference_api_seconds',
+    'prompt_eval_count', 'eval_count', 'eval_tokens_per_second', 'model_loading_seconds', 'inference_api_seconds',
     'worker_seconds', 'worker_startup_seconds', 'total_seconds', 'peak_allocated_bytes', 'idle_allocated_bytes',
     'idle_reserved_bytes', 'h2d_seconds', 'd2h_seconds', 'gpu_lock_wait_seconds',
     'resident_vram_bytes', 'resident_total_bytes', 'context_length',

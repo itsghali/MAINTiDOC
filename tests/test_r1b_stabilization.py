@@ -402,6 +402,18 @@ def test_readiness_summary_has_no_paths_or_content():
     assert ':\\\\' not in text and 'D:/' not in text and '/models' not in text
 
 
+def test_prewarm_failure_detail_preserves_closed_reasons():
+    from maintidoc.security.web import prewarm_failure_detail
+    assert prewarm_failure_detail(IngestionError('MODEL_UNAVAILABLE')) == (
+        'degraded', {'reason': 'MODEL_UNAVAILABLE'})
+    assert prewarm_failure_detail(IngestionError('STORAGE_UNAVAILABLE')) == (
+        'degraded', {'reason': 'STORAGE_UNAVAILABLE'})
+    assert prewarm_failure_detail(IngestionError('RESOURCE_LIMIT', reason='MEMORY_ADMISSION_REFUSED')) == (
+        'unavailable', {'reason': 'MEMORY_ADMISSION_REFUSED'})
+    assert prewarm_failure_detail(RuntimeError('D:/models/secret/path')) == (
+        'degraded', {'reason': 'PREWARM_FAILED'})
+
+
 def test_qwen_cold_load_releases_cpu_worker_then_refuses(monkeypatch):
     import assistant_service as app_mod
     state = {'available': 6.0, 'released': 0}

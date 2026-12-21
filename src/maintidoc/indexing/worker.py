@@ -37,7 +37,8 @@ def run(payload):
     from sentence_transformers import SentenceTransformer
     from transformers import CLIPModel,CLIPProcessor
     from PIL import Image
-    config=payload['config'];lock=Path('D:/models/locks/maintidoc-gpu.lock');lock.parent.mkdir(exist_ok=True)
+    from maintidoc.config import get_runtime_settings
+    config=payload['config'];lock=get_runtime_settings().gpu_lock;lock.parent.mkdir(parents=True,exist_ok=True)
     with FileLock(str(lock),timeout=30):
         for attempt in range(2):
             bge=clip=processor=None

@@ -82,6 +82,82 @@ def test_generic_neural_call_uses_original_passage_not_filename(tmp_path):
     assert set(r.id for r,_ in result)==set(owners)
     assert execution['candidate_route']=='generic'
     assert execution['candidate_rerank_depth']==2
+    assert [(r.id, score) for r, score in result] == [('0-1', 1.0), ('0-0', 0.0)]
+
+
+def test_unscored_tail_needs_exact_support_and_competing_scored_source_survives():
+    from maintidoc.assistant.context import choose_generic_text
+    from maintidoc.assistant.query_intent import understand
+
+    def record(eid, document, page, text):
+        return SimpleNamespace(id=eid, payload=dict(element_id=eid, document_id=document, version="v",
+            generation_id=document, page=page, element_type="paragraph", text=text))
+
+    first = record("a", "doc-a", 1, "The normal operating pressure is 5 bar.")
+    other = record("b", "doc-b", 3, "The operating pressure is limited to 6 bar.")
+    unrelated = record("c", "doc-c", 1, "This is a lubrication schedule.")
+    exact = record("d", "doc-c", 2, "RX-27 operating pressure limit is 8 bar.")
+    query = "Compare operating pressure for RX-27"
+    ranked = [(first, .91), (other, .87), (unrelated, None), (exact, None)]
+    assert choose_generic_text(ranked, query, understand(query), 5) == [
+        (first, .91), (exact, None), (other, .87)]
+    assert choose_generic_text([(first, None), (unrelated, None)],
+                                "What pressure?", understand("What pressure?"), 3) == [(first, None)]
+
+
+def test_structured_table_matches_rows_and_keeps_only_its_own_header():
+    from maintidoc.assistant.context import matching_table_group
+
+    def row(eid, number, cells, parent="table"):
+        return dict(element_id=eid, document_id="doc", version="v", generation_id="g", page=2,
+                    element_type="paragraph", table_series_id="series", table_parent_id=parent,
+                    table_row=number, text=" | ".join(cells), cells=cells,
+                    table_header=["Part", "Condition", "Limit"])
+    head = row("header", 1, ["Part", "Condition", "Limit"])
+    anchor = row("a", 2, ["GX-42", "Standby", "3 bar"])
+    rows = [head, anchor, row("b", 3, ["GX-42", "Active", "7 bar"]),
+            row("c", 4, ["GX-56", "Standby", "6 bar"]),
+            row("foreign", 5, ["GX-42", "Standby", "9 bar"], "other-panel")]
+    assert matching_table_group(SimpleNamespace(payload=anchor), lambda: rows, "GX-42 limits") == ["header", "a", "b"]
+
+
+def test_linked_steps_keep_broken_continuation_and_cross_page_order():
+    from maintidoc.assistant.context import linked_procedure_ids
+
+    rows = [
+        ("warning", 1, "Warning: disconnect the test fixture first."),
+        ("step-a", 1, "1. Check the support. 2."),
+        ("step-b", 1, "Measure the clearance in mm."),
+        ("step-c", 2, "3. Record the result."),
+        ("heading", 2, "Reference values"),
+    ]
+    records = [dict(element_id=eid, document_id="doc", version="v", generation_id="g",
+                    page=page, reading_order=i, element_type="paragraph", text=text,
+                    previous_element_id=rows[i-1][0] if i else None,
+                    next_element_id=rows[i+1][0] if i+1 < len(rows) else None,
+                    chunk_kind="heading" if eid == "heading" else "body")
+               for i, (eid, page, text) in enumerate(rows)]
+    assert linked_procedure_ids(SimpleNamespace(payload=records[3]), lambda: records) == [
+        "warning", "step-a", "step-b", "step-c"]
+
+
+def test_procedure_title_can_disambiguate_nearly_tied_ranked_heads():
+    from maintidoc.assistant.context import procedure_anchor_order
+
+    general = SimpleNamespace(payload={"text": "General workflow", "section_anchor": {"text": "General workflow"}})
+    specific = SimpleNamespace(payload={"text": "Check the connector", "section_anchor": {"text": "Perte de pression"}})
+    assert procedure_anchor_order([(general, .014), (specific, .013)], "Procedure for pressure loss", ()) == [
+        (specific, .013), (general, .014)]
+
+
+def test_query_preserves_reference_spelling_separately_from_quantities():
+    from maintidoc.assistant.query_intent import identifier_matches, understand
+
+    parsed = understand("Compare les modèles GX-42 et Hx-27/B pour une pression de 6 bar.")
+    assert parsed.kind == "comparison"
+    assert parsed.identifiers == ("GX-42", "Hx-27/B")
+    assert parsed.quantities == ("6 bar",)
+    assert identifier_matches("Table GX-421 et HX-27/B", parsed.identifiers) == {"Hx-27/B"}
 
 
 @pytest.mark.parametrize('memory_limit', [True, False])

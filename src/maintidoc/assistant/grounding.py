@@ -51,8 +51,12 @@ def _with_clarification_detail(base,detail):
         clipped=cleaned[:219].rsplit(' ',1)[0].rstrip(' ,;:')
         cleaned=(clipped+'…') if clipped else cleaned[:220]
     return f'{base} — {cleaned}'
+MAX_CLAIMS=12
+MAX_STATEMENT_LEN=280
+MAX_QUOTE_LEN=1000
+MAX_QUOTE_SCHEMA_LEN=600
 PhotoStatus=Literal['not_provided','readable_identified','readable_unknown','unreadable']
-ShortText=Annotated[str,Field(min_length=1,max_length=250)]
+ShortText=Annotated[str,Field(min_length=1,max_length=MAX_STATEMENT_LEN)]
 Hex=Annotated[str,Field(pattern=r'^[0-9a-f]{64}$')]
 
 
@@ -63,16 +67,63 @@ class StrictModel(BaseModel):
 class Claim(StrictModel):
     statement:ShortText
     source_id:str
-    quote:Annotated[str,Field(min_length=12,max_length=1000)] | Literal['']
+    quote:Annotated[str,Field(min_length=12,max_length=MAX_QUOTE_LEN)] | Literal['']
 
 
 class Answer(StrictModel):
     decision:Literal['answer','clarify','abstain']
-    claims:Annotated[list[Claim],Field(max_length=3)]
+    claims:Annotated[list[Claim],Field(max_length=MAX_CLAIMS)]
     observations:Annotated[list[ShortText],Field(max_length=3)]
     hypotheses:Annotated[list[ShortText],Field(max_length=3)]
     clarification:str
     photo_status:PhotoStatus
+
+
+DECISION_CATEGORIES=(
+    'direct_answer',
+    'documented_absence',
+    'documented_alternatives',
+    'ambiguous_request',
+    'partial_evidence',
+    'insufficient_evidence',
+    'conflicting_evidence',
+    'unsafe_out_of_scope',
+)
+
+
+def decision_category(answer,critique=None):
+    """Classify an answer into the documented A-H decision policy."""
+    from maintidoc.assistant.semantic_grounding import _ABSENCE_STATEMENT_RE, fold
+
+    critique=critique or {}
+    decision=answer.get('decision')
+    clarification=answer.get('clarification','') or ''
+    claims=answer.get('claims') or []
+    coverage=critique.get('answer_coverage')
+    if clarification==OUT_OF_ROLE or critique.get('outside_documentary_role'):
+        return 'unsafe_out_of_scope'
+    if (critique.get('contradiction') or clarification==CONFLICT
+            or clarification.startswith(f'{CONFLICT} — ')):
+        return 'conflicting_evidence'
+    if decision=='abstain':
+        return 'insufficient_evidence'
+    if decision=='clarify':
+        if (claims and (clarification==MORE_CONTEXT_REQUIRED
+                        or clarification.startswith(f'{MORE_CONTEXT_REQUIRED} — '))):
+            return 'documented_alternatives'
+        return 'ambiguous_request'
+    if decision=='answer':
+        if coverage=='partial':
+            return 'partial_evidence'
+        if claims and any(_ABSENCE_STATEMENT_RE.search(fold(c.get('statement',''))) for c in claims):
+            return 'documented_absence'
+        if coverage=='ambiguous' or (claims and any(
+            re.search(r'\b(?:possibilite|possible|soit\s+.+\s+soit|either\s+.+\s+or)\b',fold(c.get('statement','')))
+            for c in claims
+        )):
+            return 'documented_alternatives'
+        return 'direct_answer'
+    return 'insufficient_evidence'
 
 
 class DocumentaryAnswer(Answer):

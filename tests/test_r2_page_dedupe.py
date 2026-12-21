@@ -170,7 +170,8 @@ def test_r2_depth_preserves_default_and_admits_rank_eleven(monkeypatch, tmp_path
     base = {'MAINTIDOC_DOCUMENTARY_PROFILE': 'interactive', 'MAINTIDOC_MODEL_ROOT': str(tmp_path)}
     normal = resolve_documentary_profile(base)
     widened = resolve_documentary_profile(dict(base, MAINTIDOC_R2_RERANK_DEPTH='20'))
-    assert 'MAINTIDOC_R2_RERANK_DEPTH' not in dict(normal.values)
+    # R10 (owner decision): the interactive profile now defaults to depth 40.
+    assert dict(normal.values)['MAINTIDOC_R2_RERANK_DEPTH'] == '40'
     assert dict(widened.values)['MAINTIDOC_R2_RERANK_DEPTH'] == '20'
     assert widened.fingerprint != normal.fingerprint
     with pytest.raises(ValueError):

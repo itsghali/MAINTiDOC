@@ -64,6 +64,7 @@ class VerifiedAnswer(ContractModel):
     budget: dict[str, Any]
     calculation: dict[str, Any] | None = None
     partial_answer: bool | None = None
+    decision_category: Annotated[str, Field(min_length=1, max_length=64)] | None = None
     retrieval_degraded: bool | None = None
 
     @field_validator('budget')

@@ -145,6 +145,36 @@ def service_at(document, ports, bucket, initialize=False):
         raise IngestionError("STORAGE_UNAVAILABLE") from None
 
 
+STRUCTURAL_VARIABLE = "MAINTIDOC_STRUCTURAL_EXTRACTION"
+
+
+def structural_extraction(environ=None):
+    """R10 (owner decision 2026-12-21): new builds use the R5 structural extraction (corpus B).
+
+    Set MAINTIDOC_STRUCTURAL_EXTRACTION=0 to build with the original extraction (corpus A).
+    Reads of existing generations never depend on this setting.
+    """
+    env = os.environ if environ is None else environ
+    value = env.get(STRUCTURAL_VARIABLE, "1")
+    if value not in {"0", "1"}:
+        raise IngestionError("INVALID_CONFIG")
+    return value == "1"
+
+
+def structural_service(index):
+    """Return a build service with the exact R5 arm-B configuration (r5_compare.build)."""
+    from dataclasses import replace
+    from maintidoc.chunk_representation import STRUCTURE_POLICY
+    from maintidoc.context_index import ContextIndexConfig, ContextIndexService, STRUCTURE_SCHEMA
+    from maintidoc.ingestion.structure import SCHEMA
+    if not isinstance(index, IndexService) or not isinstance(index.ingestion.config, Config):
+        return index
+    index.ingestion.config = replace(index.ingestion.config, schema_revision=SCHEMA,
+                                     enhanced_layout=True, structural_catalogue_rows=True)
+    return ContextIndexService(index.ingestion, index.vectors, ContextIndexConfig(
+        schema_revision=STRUCTURE_SCHEMA, representation_policy=STRUCTURE_POLICY))
+
+
 def ready_service(document):
     start_services()
     for attempt in range(20):
@@ -207,6 +237,11 @@ def process_active(document, with_index, root, connect):
         publish_state(directory, record)
         try:
             index = connect(document)
+            if structural_extraction():
+                index = structural_service(index)
+                if isinstance(index, IndexService):
+                    index.ingestion.initialize()
+                    index.initialize()
             request = Request(document_id="ui-" + document["sha256"], version="local-source-1",
                               equipment_type=FAMILY, authorized_groups=(GROUP,),
                               usage_authorization=document.get("usage_authorization", "Owner-authorized local maintenance demonstration"))

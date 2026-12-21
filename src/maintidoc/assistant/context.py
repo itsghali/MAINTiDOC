@@ -15,6 +15,248 @@ def page_key(record):
         raise IngestionError('CONSISTENCY_FAILED') from None
 
 
+def choose_generic_text(ranked, question, intent, pages, *, visual_pages=()):
+    """Select scored seeds and bounded alternatives before authorized expansion."""
+    from maintidoc.assistant.corpus import _is_header_banner
+    from maintidoc.assistant.generic_ranking import terms
+    from maintidoc.assistant.query_intent import identifier_matches
+    from maintidoc.observability import track_passages
+
+    relevant_visual = set(visual_pages)
+    query = terms(question)
+    refs = tuple(ref for ref in intent.identifiers if any(char.isdigit() for char in ref))
+    direct_support = set()
+    seen = set()
+    eligible = []
+    alternative = []
+    headings = []
+    duplicates = []
+    best = max((score for _, score in ranked if score is not None), default=None)
+    scored_pool = []
+    for record, score in ranked:
+        key = page_key(record)
+        text = record.payload['text']
+        identity = (*key[:3], ' '.join(text.casefold().split()))
+        if identity in seen:
+            duplicates.append(record.payload)
+            continue
+        seen.add(identity)
+        if _is_header_banner(record.payload):
+            headings.append(record.payload)
+            continue
+        match = identifier_matches(text, refs)
+        visual = key in relevant_visual and (record.payload['element_type'] == 'ocr_text'
+                  or bool(_CAPTION_LABEL.match(text)))
+        pair = record, score
+        if score is not None:
+            scored_pool.append(pair)
+        if visual or (match and len(query & terms(text)) > 1):
+            alternative.append(pair)
+            direct_support.add(str(record.id))
+        if score is not None and (score == best or (
+                best - score < 0.35 and (best <= 0.15 or score >= 0.25 * best))):
+            eligible.append(pair)
+
+    # Preserve complementary scored evidence that covers a query attribute
+    # absent from the top scored passage (e.g. equipment in #1, attribute in #k).
+    complementary_ids = set()
+    if scored_pool and query:
+        lead_terms = terms(scored_pool[0][0].payload['text'])
+        missing_terms = query - lead_terms
+        if missing_terms:
+            eligible_ids = {str(r.id) for r, _ in eligible}
+            complementary = [
+                pair for pair in scored_pool[1:]
+                if (terms(pair[0].payload['text']) & missing_terms)
+                and '?' not in pair[0].payload['text']
+            ]
+            if complementary:
+                complementary.sort(
+                    key=lambda p: (-len(terms(p[0].payload['text']) & missing_terms), -(p[1] or 0.0))
+                )
+                top_comp = complementary[0]
+                complementary_ids.add(str(top_comp[0].id))
+                if str(top_comp[0].id) not in eligible_ids:
+                    eligible.append(top_comp)
+
+    # With no neural result, keep a small verified fusion head for the generator
+    # and critic. A candidate in the neural tail needs a positive reason to enter.
+    if not eligible:
+        excluded = {id(p) for p in [*headings, *duplicates]}
+        eligible = [pair for pair in ranked if id(pair[0].payload) not in excluded][:1]
+    # Prefer factual rows over question-list/FAQ rows (e.g. "Q06 | ...?"), and for
+    # explicit component lookups prefer passages containing a reference code over bare labels.
+    factual_eligible = [p for p in eligible if not ('|' in p[0].payload['text'] and '?' in p[0].payload['text'])]
+    if factual_eligible:
+        qrow_eligible = [p for p in eligible if '|' in p[0].payload['text'] and '?' in p[0].payload['text']]
+        eligible = [*factual_eligible, *qrow_eligible]
+    if intent.kind == 'component' and eligible and not any(c.isdigit() for c in eligible[0][0].payload['text']):
+        with_ref = [p for p in scored_pool if re.search(r'\d{4,}', p[0].payload['text'])]
+        if with_ref:
+            top_ref = with_ref[0]
+            if not any(r is top_ref[0] for r, _ in eligible):
+                eligible = [top_ref, *eligible]
+            else:
+                eligible = [top_ref, *(p for p in eligible if p[0] is not top_ref[0])]
+    section_limit = 2 if intent.extended or intent.visual or relevant_visual else 1
+    cap = 5 if intent.extended or relevant_visual else 3
+    chosen = []
+    if eligible:
+        chosen.append(eligible[0])
+    # Allow one directly matching identifier/caption outside the scored prefix.
+    if alternative and not any(str(record.id) in direct_support for record, _ in chosen) and (
+            not chosen or page_key(alternative[0][0]) == page_key(chosen[0][0]) or pages > 1):
+        chosen.append(alternative[0])
+    if intent.kind == 'comparison' and chosen:
+        primary = page_key(chosen[0][0])[:3]
+        competing = next((pair for pair in eligible if page_key(pair[0])[:3] != primary), None)
+        if competing and competing not in chosen:
+            chosen.append(competing)
+    # Prioritize a complementary scored passage that supplies a missing query attribute,
+    # even when it lives on the same page as the intro/equipment paragraph.
+    for pair in eligible:
+        if len(chosen) >= cap:
+            break
+        if str(pair[0].id) in complementary_ids and not any(record is pair[0] for record, _ in chosen):
+            chosen.append(pair)
+    for pair in eligible:
+        if len(chosen) >= cap:
+            break
+        key = page_key(pair[0])
+        keys = [page_key(record) for record, _ in chosen]
+        if (any(record is pair[0] for record, _ in chosen) or keys.count(key) >= section_limit
+                or (key not in keys and len(set(keys)) >= pages)):
+            continue
+        chosen.append(pair)
+    selected = {str(record.id) for record, _ in chosen}
+    track_passages('context.excluded_heading', headings)
+    track_passages('context.excluded_duplicate', duplicates)
+    track_passages('context.excluded_budget', (record.payload for record, _ in eligible
+                                              if str(record.id) not in selected))
+    return chosen
+
+
+def matching_table_group(anchor, elements, question):
+    """A bounded subset of one indexed table, distinguished by exact query terms."""
+    from collections import Counter
+    from maintidoc.assistant.generic_ranking import terms
+
+    payload = anchor.payload
+    series = payload.get('table_series_id')
+    if not series:
+        return []
+    scope = page_key(anchor)
+    rows = [
+        row for row in elements()
+        if row.get('table_series_id') == series
+        and tuple(row.get(key) for key in ('document_id', 'version', 'generation_id', 'page')) == scope
+        and row.get('element_type') == 'paragraph' and type(row.get('table_row')) is int
+    ]
+    parent = payload.get('table_parent_id') or payload['element_id']
+    rows = [row for row in rows if row.get('table_parent_id') == parent]
+    headers = [row for row in rows if row.get('table_header') and row.get('cells') == row['table_header']]
+    if not headers and rows:
+        headers = [min(rows, key=lambda row: row['table_row'])]
+    body = [row for row in rows if row not in headers]
+    if len(headers) != 1 or not body:
+        return []
+    # Skip FAQ / sample-question tables whose body rows are questions rather than data.
+    if sum('?' in row.get('text', '') for row in body) * 2 >= len(body):
+        return []
+    query_terms = terms(question) - terms(headers[0]['text'])
+    matches = [terms(row['text']) & query_terms for row in body]
+    counts = Counter(term for hit in matches for term in hit)
+    distinguishing = {term for term, count in counts.items() if count < len(body)}
+    keep = [row for row, hit in zip(body, matches, strict=True) if hit & distinguishing]
+    if not 1 <= len(keep) <= 4:
+        return []
+    if payload['element_id'] not in {row['element_id'] for row in keep} | {series, headers[0]['element_id']}:
+        return []
+    return [row['element_id'] for row in [headers[0], *sorted(keep, key=lambda row: row['table_row'])]]
+
+
+_STEP = re.compile(r"(?:^|\s)(\d{1,2})[.)]\s+\S")
+_PREREQUISITE = re.compile(r"\b(?:before|warning|prerequisite|caution|avant|avertissement|pr.requis)\b", re.I)
+
+
+def procedure_anchor_order(chosen, question, identifiers):
+    """Prefer the queried procedure title over a similarly worded neighboring list."""
+    from maintidoc.assistant.candidate_ranking import bilingual_expansions
+    from maintidoc.assistant.generic_ranking import terms
+    from maintidoc.assistant.query_intent import identifier_matches
+
+    query = terms(question + " " + " ".join(bilingual_expansions(question, generic=True)))
+    refs = tuple(ref for ref in identifiers if any(char.isdigit() for char in ref))
+
+    def priority(pair):
+        payload = pair[0].payload
+        section = payload.get("section_anchor") or {}
+        title = section.get("text", "")
+        return (
+            -len(identifier_matches(title + " " + payload["text"], refs)),
+            -len(query & terms(title)),
+        )
+
+    return sorted(chosen, key=priority)
+
+
+def linked_procedure_ids(anchor, elements):
+    """Recover a single verified list and its adjacent prerequisite, bounded to five passages."""
+    payload = anchor.payload
+    if 'reading_order' not in payload or payload.get('element_type') != 'paragraph':
+        return []
+    binding = page_key(anchor)[:3]
+    available = {element['element_id']: element for element in elements()
+                 if element.get('element_type') == 'paragraph'
+                 and tuple(element.get(key) for key in ('document_id', 'version', 'generation_id')) == binding}
+    start = available.get(payload['element_id'])
+    if not start:
+        return []
+
+    def neighbor(item, side):
+        return available.get(item.get(side + '_element_id'))
+
+    def first_step(item):
+        match = _STEP.match(item['text'].lstrip()) if item else None
+        return int(match[1]) if match else None
+
+    if first_step(start) is None and not _STEP.search(start['text']):
+        start = neighbor(start, 'next')
+    for _ in range(4):
+        if not start or first_step(start) == 1:
+            break
+        start = neighbor(start, 'previous')
+    if first_step(start) != 1:
+        return []
+    group = [start]
+    distinct_steps = {1}
+    for _ in range(4):
+        previous = group[-1]
+        item = neighbor(previous, 'next')
+        if not item or item in group or item.get('chunk_kind') in {'heading', 'banner', 'caption'}:
+            break
+        numbers = {int(n) for n in _STEP.findall(item['text'])}
+        number_only = re.search(r'(?:^|\s)(\d{1,2})[.)]\s*$', previous['text'])
+        prior = max(distinct_steps)
+        if number_only and int(number_only[1]) == prior + 1:
+            prior += 1
+        if numbers and min(numbers) > prior + 1:
+            break
+        if not numbers and not (item['text'].lstrip()[:1].islower()
+                                or has_dangling_step(previous['text'])):
+            break
+        group.append(item)
+        distinct_steps.update(numbers)
+        # A step number may end a segment while its body starts the next one.
+        distinct_steps.add(prior)
+    if len(distinct_steps) < 2:
+        return []
+    before = neighbor(start, 'previous')
+    if before and len(group) < 5 and _PREREQUISITE.search(before['text']):
+        group.insert(0, before)
+    return [item['element_id'] for item in group]
+
+
 def select_context(ranked,visual_ranks,visual_records,pages=3,images=1,policy='page_linked'):
     if (type(pages) is not int or not 1<=pages<=5 or type(images) is not int or not 0<=images<=2
             or not isinstance(policy,str) or policy not in {'independent','page_linked'}):

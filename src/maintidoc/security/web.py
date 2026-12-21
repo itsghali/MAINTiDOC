@@ -15,6 +15,22 @@ from .governance import Governance,Policy
 
 PREWARM_RETRY_SECONDS=120
 PLAN_STATUS={'full':'ready','unmeasured':'ready','staged':'degraded','unavailable':'unavailable'}
+PREWARM_FAILURE_REASONS=frozenset({
+    'MODEL_UNAVAILABLE','STORAGE_UNAVAILABLE','INVALID_CONFIG',
+    'RESOURCE_LIMIT','EXECUTION_CANCELLED','MEMORY_ADMISSION_REFUSED',
+})
+
+
+def prewarm_failure_detail(error):
+    """Map a prewarm exception to a closed (status, detail) pair without paths or secrets."""
+    from maintidoc.ingestion.model import IngestionError
+    if isinstance(error, IngestionError):
+        if error.reason=='MEMORY_ADMISSION_REFUSED':
+            return 'unavailable',{'reason':'MEMORY_ADMISSION_REFUSED'}
+        for candidate in (error.reason,error.code):
+            if candidate in PREWARM_FAILURE_REASONS:
+                return 'degraded',{'reason':candidate}
+    return 'degraded',{'reason':'PREWARM_FAILED'}
 
 
 def prewarm_min_commit_bytes():
@@ -47,11 +63,14 @@ def from_environment():
     profile=os.getenv('MAINTIDOC_NETWORK_PROFILE','local-v1')
     if profile not in {'local-v1','production-v1'}:raise ValueError('Invalid network profile')
     os.environ['MAINTIDOC_NETWORK_PROFILE']=profile
+    obs_mode=os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off')
     if profile=='production-v1':
         if os.getenv('MAINTIDOC_WEB_LOOPBACK_HTTP')=='1':raise ValueError('Loopback HTTP forbidden in production-v1')
-        if os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off') not in {'off','local'}:raise ValueError('Remote export not enabled')
-    elif os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off') not in {'off','local'}:
-        raise ValueError('Remote export outside local network profile')
+        if obs_mode not in {'off','local'}:raise ValueError('Remote export not enabled')
+    elif obs_mode not in {'off','local'}:
+        eu_endpoint=os.getenv('LANGSMITH_ENDPOINT','').rstrip('/')=='https://eu.api.smith.langchain.com'
+        if not (obs_mode=='langsmith' and eu_endpoint):
+            raise ValueError('Remote export outside local network profile')
     from maintidoc.assistant.documentary_profile import resolve_documentary_profile, require_documentary_profile
     inference = resolve_documentary_profile(default="interactive")
     inference.apply()
@@ -116,14 +135,11 @@ def from_environment():
                     base.prewarm_local(verify_corpus=True, full_cpu=True, text_only=True)
                     status,detail='ready',{}
         except IngestionError as error:
-            log.warning('startup_prewarm_failed')
-            if error.reason=='MEMORY_ADMISSION_REFUSED':
-                status,detail='unavailable',{'reason':'MEMORY_ADMISSION_REFUSED'}
-            else:
-                status,detail='degraded',{'reason':'PREWARM_FAILED'}
-        except Exception:
-            log.warning('startup_prewarm_failed')
-            status,detail='degraded',{'reason':'PREWARM_FAILED'}
+            status,detail=prewarm_failure_detail(error)
+            log.warning('startup_prewarm_failed code=%s reason=%s',error.code,detail.get('reason'))
+        except Exception as error:
+            status,detail=prewarm_failure_detail(error)
+            log.warning('startup_prewarm_failed type=%s',type(error).__name__)
         finally:
             readiness.end_prewarm(status,**detail)
     def retry_prewarm():

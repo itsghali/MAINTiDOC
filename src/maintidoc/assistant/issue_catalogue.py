@@ -6,7 +6,7 @@ It never turns cause-column fragments into independent equipment problems.
 import re
 import unicodedata
 from maintidoc.ingestion.model import IngestionError, digest
-from maintidoc.assistant.grounding import normalized, validate_packet, safe_response, LIST_SCOPE, LIST_NO_TABLE
+from maintidoc.assistant.grounding import MAX_CLAIMS, normalized, validate_packet, safe_response, LIST_SCOPE, LIST_NO_TABLE
 
 SCOPE = LIST_SCOPE
 NO_TABLE = LIST_NO_TABLE
@@ -144,5 +144,5 @@ def answer(value):
     result = safe_response('', False)
     result.update(decision='answer', clarification='', claims=[dict(
         statement='Entrée documentée : '+i['label'], source_id=i['source_id'],
-        quote=value['evidence'][n]['text']) for n, i in enumerate(value['items'][:3])])
+        quote=value['evidence'][n]['text']) for n, i in enumerate(value['items'][:MAX_CLAIMS])])
     return result

@@ -63,6 +63,21 @@ def test_original_default(runtime):
     )
 
 
+def test_local_mode_uses_model_root_runtime(runtime, tmp_path, monkeypatch):
+    config, _, _ = runtime
+    model_root = tmp_path / "models"
+    site = model_root / "runtimes" / "maintidoc-ml-py312" / "site-packages"
+    site.mkdir(parents=True)
+    monkeypatch.setenv("MAINTIDOC_MODEL_ROOT", str(model_root))
+    assert select_runtime(config, mode="local") == (config.worker_python, str(site.resolve()))
+
+    outside = tmp_path / "outside"
+    outside.mkdir()
+    monkeypatch.setenv("MAINTIDOC_LOCAL_RUNTIME_PATH", str(outside))
+    with pytest.raises(IngestionError):
+        select_runtime(config, mode="local")
+
+
 def test_optimized(runtime):
 
     config, audit, path = runtime

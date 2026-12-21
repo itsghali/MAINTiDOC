@@ -6,6 +6,7 @@ import type {
   EquipmentHistory,
   EquipmentTickets,
   HealthStatus,
+  RuntimeStatus,
   SavedSessionEntry,
   SessionInfo,
   TurnSubmissionResponse,
@@ -132,6 +133,10 @@ export class MaintidocApiClient {
 
   getHealth(): Promise<HealthStatus> {
     return this.request<HealthStatus>('/api/v1/health');
+  }
+
+  getRuntimeStatus(): Promise<RuntimeStatus> {
+    return this.request<RuntimeStatus>('/api/v1/runtime/status');
   }
 
   async logout(): Promise<void> {

@@ -23,10 +23,14 @@ _INTERACTIVE = _DEFAULT | dict.fromkeys((
     "CANDIDATE_RETRIEVAL", "TEXT_FIRST", "REQUEST_SERVICE_REUSE", "REQUEST_ADAPTER_REUSE",
     "CANDIDATE_PARALLEL_SOURCE_READS",
 ), "1") | {"ASSISTANT_RUNTIME": "optimized", "CPU_IDLE_SECONDS": "1800", "OLLAMA_KEEP_ALIVE": "30m"}
+# R10 (owner decision 2026-12-21): CUDA fp16 reranker beside the resident VLM
+# and a 40-slot rerank window, affordable once reranking leaves the CPU.
+_R10 = {"RERANK_DEVICE": "cuda_fp16", "R2_RERANK_DEPTH": "40"}
 _PROFILES = {
     "legacy": _DEFAULT,
-    "interactive": _INTERACTIVE,
-    "generic-comparison": _INTERACTIVE | {"GENERIC_PREVIEW": "1"},
+    "interactive": _INTERACTIVE | _R10,
+    "generic-comparison": _INTERACTIVE | {"GENERIC_PREVIEW": "1", "RERANK_DEVICE": "cuda_fp16",
+                                          "GENERIC_RERANK_DEPTH": "40"},
 }
 _OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE", "MEMORY_HEADROOM_GB", "MEMORY_COSTS_FILE")
 _OPTIONAL_ENUMS = {
@@ -57,7 +61,7 @@ class DocumentaryProfile:
     def apply(self, environ=None):
         env = os.environ if environ is None else environ
         effective = dict(self.values)
-        for key in (*_OPTIONAL, *_OPTIONAL_ENUMS, *_R2_EXPERIMENTS):
+        for key in (*_OPTIONAL, *_OPTIONAL_ENUMS, *_R2_EXPERIMENTS, "RERANK_DEVICE", "GENERIC_RERANK_DEPTH"):
             setting = _PREFIX + key
             if setting not in effective:
                 env.pop(setting, None)
@@ -90,10 +94,16 @@ def resolve_documentary_profile(environ=None, *, default="legacy"):
     for key in _FLAGS:
         if values[key] not in {"0", "1"}:
             raise ValueError(f"Invalid documentary setting: {_PREFIX}{key}")
-    if values["ASSISTANT_RUNTIME"] not in {"original", "optimized"}:
+    if values["ASSISTANT_RUNTIME"] not in {"original", "optimized", "local"}:
         raise ValueError("Invalid assistant runtime")
     if values["OLLAMA_KEEP_ALIVE"] not in {"5m", "12m", "15m", "30m"}:
         raise ValueError("Invalid Ollama residency")
+    if "RERANK_DEVICE" in values and values["RERANK_DEVICE"] not in {"cpu_fp32", "cuda_fp16"}:
+        raise ValueError("Invalid reranker device")
+    if values.get("GENERIC_RERANK_DEPTH") not in {None, "12", "24", "40"}:
+        raise ValueError(f"Invalid documentary setting: {_PREFIX}GENERIC_RERANK_DEPTH")
+    if values.get("R2_RERANK_DEPTH") not in {None, "20", "40"}:
+        raise ValueError(f"Invalid documentary setting: {_PREFIX}R2_RERANK_DEPTH")
     if values["RERANK_BATCH_SIZE"] not in {"2", "4", "8"}:
         raise ValueError("Invalid CPU reranker batch size")
     values["CPU_IDLE_SECONDS"] = str(cpu_idle_seconds(values["CPU_IDLE_SECONDS"]))

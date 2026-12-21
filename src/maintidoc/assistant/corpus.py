@@ -16,7 +16,8 @@ from maintidoc.security.artifacts import PRIVATE,write_text,write_bytes
 from maintidoc.ingestion.model import IngestionError, canonical, digest
 from maintidoc.assistant.context import (
     page_key, aligned_text_neighbors, split_table_context,
-    continuation_text_neighbors, has_dangling_step,
+    continuation_text_neighbors, has_dangling_step, linked_procedure_ids, matching_table_group,
+    procedure_anchor_order,
 )
 from maintidoc.assistant.a3_quality import photo_page_seeds, photo_page_text_ids, prefer_photo_pages
 from maintidoc.assistant import diagram_reading
@@ -478,6 +479,7 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                          candidate_generic_route='fast' if depth == 0 else 'deep',
                          candidate_generic_reason=reason, candidate_rerank_depth=depth)
         track_passages('fusion.generic', (by_id[cid].payload for cid in ids))
+        scores = {}
         query_execution = execution.get('query', {})
         if depth and (query_execution.get('reranker_evicted_for_visual_allocation')
                       or query_execution.get('reranker_evicted_for_memory')):
@@ -485,43 +487,30 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
                              candidate_rerank_fallback='reranker_memory_limit')
         elif depth:
-            from maintidoc.assistant.context_packing import evidence_excerpt
-            from maintidoc.assistant.generic_ranking import terms as ranking_terms
-            q_terms = ranking_terms(question)
-            representations = {}
-            for cid in ids[:depth]:
-                payload = by_id[cid].payload
-                raw_text = payload['text']
-                banner = banners.get((payload.get('index_id'), payload.get('page')))
-                prefix = f'[{banner}]\n' if banner and banner not in raw_text else ''
-                body_limit = max(120, 280 - len(prefix))
-                excerpt = (
-                    raw_text
-                    if len(raw_text) <= body_limit
-                    else evidence_excerpt(
-                        raw_text,
-                        body_limit,
-                        q_terms,
-                        table=payload.get('element_type') == 'table',
-                    )
-                )
-                representations[cid] = prefix + excerpt
+            from maintidoc.assistant.rerank_representation import generic_reranker_text
+            representations = {cid: generic_reranker_text(by_id[cid].payload, question, banners)
+                               for cid in ids[:depth]}
             def score(batch):
                 reply = app.worker(index, folder, 'rerank', question=question, texts=batch,
                                    worker_placement='cpu_fp32')
-                execution['rerank_placement'] = 'cpu_fp32'
+                execution['rerank_placement'] = reply['execution'].get('rerank_device', 'cpu_fp32')
                 execution['rerank'] = reply['execution']
                 return reply['scores']
-            track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
+            track_passages('candidate.shortlist', (by_id[cid].payload for cid in ids[:depth]))
+            track_passages('rerank.input', (dict(by_id[cid].payload, text=representations[cid])
+                                            for cid in ids[:depth]))
             try:
-                ids = rerank_prefix(ids, representations, score, limit=depth)
+                ids = rerank_prefix(ids, representations, score, limit=depth, score_by_id=scores)
             except RerankerMemoryLimit:
                 execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
                                  candidate_rerank_fallback='reranker_memory_limit')
             except (ValueError, TypeError, KeyError):
                 raise IngestionError('CONSISTENCY_FAILED') from None
-        track_passages('rerank.output', (by_id[cid].payload for cid in ids))
-        return [(by_id[cid], None) for cid in ids]
+        track_passages('rerank.output', (by_id[cid].payload for cid in ids if cid in scores),
+                       scores=[scores[cid] for cid in ids if cid in scores])
+        trace_label = 'ranking.unscored_tail' if scores else 'ranking.fallback'
+        track_passages(trace_label, (by_id[cid].payload for cid in ids if cid not in scores))
+        return [(by_id[cid], scores.get(cid)) for cid in ids]
     channels = {source['job']['index_id']: [str(record.id) for record in found['candidates']]
                 for source, found in retrieved}
     if page_dedupe:
@@ -672,11 +661,36 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             for rank, cid in enumerate(ids)]
 
 
+def _hash_passage_identities(stages):
+    for stage in stages:
+        for hit in stage['hits']:
+            key = [hit.pop(k, None) for k in ('document_id', 'version', 'generation_id',
+                                              'index_id', 'element_id')]
+            hit['passage_ref'] = digest(canonical(key).encode())
+
+
+def diagnostic_evidence_stage(app, question, stage, payloads):
+    """Join prompt or verified quote to the opt-in retrieval trace by digest."""
+    from maintidoc.observability import CAPTURE, RequestDiagnostics, correlation_id
+
+    track_passages(stage, payloads)
+    writer = getattr(app, '_quality_diagnostic', None)
+    if (CAPTURE.get() is None and callable(writer) and
+            os.environ.get('MAINTIDOC_QUALITY_DIAGNOSTICS_FILE') and
+            os.environ.get('MAINTIDOC_RECOVERY_RANK_TRACE') == '1'):
+        capture = RequestDiagnostics(all_passages=True)
+        capture.track(stage, payloads)
+        stages = capture.snapshot()['tracked_passages']
+        _hash_passage_identities(stages)
+        writer('evidence_stage', question_sha256=digest(question.encode()),
+               correlation_id=correlation_id(), stages=stages)
+
+
 def _capture_recovery_ranks(fn):
     """Record local, opt-in rank transitions without exporting passage text."""
     @wraps(fn)
     def wrapped(app, sources, result, question, *args, **kwargs):
-        from maintidoc.observability import CAPTURE, capture_request_diagnostics
+        from maintidoc.observability import CAPTURE, capture_request_diagnostics, correlation_id
         writer = getattr(app, '_quality_diagnostic', None) if os.environ.get(
             'MAINTIDOC_QUALITY_DIAGNOSTICS_FILE') else None
         if (not callable(writer) or CAPTURE.get() is not None
@@ -686,12 +700,10 @@ def _capture_recovery_ranks(fn):
             output = fn(app, sources, result, question, *args, **kwargs)
             snap = capture.snapshot()
         stages = snap['tracked_passages']
-        for stage in stages:
-            for hit in stage['hits']:
-                key = [hit.pop(k, None) for k in ('document_id', 'version', 'generation_id',
-                                                  'index_id', 'element_id')]
-                hit['passage_ref'] = digest(canonical(key).encode())
-        writer('retrieval_ranks', question_sha256=digest(question.encode()),
+        _hash_passage_identities(stages)
+        submitted = result.get('question', question)
+        writer('retrieval_ranks', question_sha256=digest(submitted.encode()),
+               effective_query_sha256=digest(question.encode()), correlation_id=correlation_id(),
                stages=stages, dropped_stages=snap['dropped_passage_stages'],
                ranking=_ranking_summary(output))
         return output
@@ -923,20 +935,54 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
         with span('retrieval.context') as context_span:
             # Unlike a user photo, a search image alone must not displace the ranked text.
             context_ranked = prefer_photo_pages(ranked, visual_seeds, pages) if photo_sha and visual_seeds else ranked
-            if candidate_mode:
+            if candidate_mode and not generic_mode:
                 from maintidoc.assistant.context_packing import prioritize_informative
                 context_ranked = prioritize_informative(context_ranked, question)
-            chosen=choose_text(context_ranked,pages,generic=generic_mode)
+            if generic_mode:
+                from maintidoc.assistant.context import choose_generic_text
+                from maintidoc.assistant.query_intent import understand
+                intent = understand(question)
+                chosen = choose_generic_text(context_ranked, question, intent, pages,
+                                             visual_pages={page_key(record) for _, record in visual_seeds})
+            else:
+                chosen = choose_text(context_ranked, pages)
+            seed_ids = {str(record.id) for record, _ in chosen}
+            procedure_restored = False
+            if generic_mode and intent.kind == 'procedure':
+                for anchor_record, _ in procedure_anchor_order(chosen[:3], question, intent.identifiers):
+                    source = owners[str(anchor_record.id)]
+                    ids = linked_procedure_ids(anchor_record, lambda: elements_for(source))
+                    if not ids:
+                        continue
+                    iid = source['job']['index_id']
+                    nearby = source['index'].read(app.SUBJECT, iid, 'text', ids)
+                    lookup = {record.payload['element_id']: record for record in nearby}
+                    if (len(lookup) != len(nearby) or not set(lookup) <= set(ids)
+                            or any(record.payload['index_id'] != iid
+                                   or page_key(record)[:3] != page_key(anchor_record)[:3]
+                                   for record in nearby)):
+                        raise IngestionError('CONSISTENCY_FAILED')
+                    if set(lookup) != set(ids):
+                        continue
+                    scores = {str(record.id): score for record, score in chosen}
+                    for record in nearby:
+                        owners[str(record.id)] = source
+                    chosen = [(lookup[eid], scores.get(str(lookup[eid].id))) for eid in ids]
+                    procedure_restored = True
+                    break
             if not generic_mode:
                 track_passages('context.selected', (record.payload for record, _ in chosen))
 
-            if generic_mode or candidate_mode or result.get('request', {}).get('documentary_only') is True:
+            if not procedure_restored and (generic_mode or candidate_mode
+                                           or result.get('request', {}).get('documentary_only') is True):
                 # Restore a bounded header/row group before unrelated pages fill
                 # the five available text slots. Keep separate citable records.
                 # Try only already-selected anchors; at most one group per request.
                 for record, score in chosen:
                     source = owners[str(record.id)]
-                    ids = split_table_context(record, lambda: elements_for(source), question)
+                    ids = (matching_table_group(record, lambda: elements_for(source), question)
+                           if generic_mode and (intent.extended or intent.kind in {'component', 'numeric'}) else [])
+                    ids = ids or split_table_context(record, lambda: elements_for(source), question)
                     if not ids:
                         continue
                     nearby = source['index'].read(app.SUBJECT, source['job']['index_id'], 'text', ids)
@@ -950,10 +996,11 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                         # Do not fabricate it or weaken the original evidence path.
                         continue
                     bundle = []
+                    previously_scored = {str(r.id): sc for r, sc in context_ranked if sc is not None}
                     for eid in ids:
                         neighbor = lookup[eid]
                         owners[str(neighbor.id)] = source
-                        bundle.append((neighbor, None))
+                        bundle.append((neighbor, previously_scored.get(str(neighbor.id))))
                     # Preserve source context first, then ranked alternatives.
                     # Existing caps and downstream authorization remain unchanged.
                     local = [pair for pair in chosen if page_key(pair[0]) == page_key(record)]
@@ -1013,6 +1060,8 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             expanded = list(chosen) if keep_chosen else []
             seen = set()
             for record,score in chosen:
+                if procedure_restored:
+                    break
                 if keep_chosen and len(chosen) >= 5:
                     break
                 if not keep_chosen:
@@ -1033,7 +1082,12 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             # point through the same serving ACL and generation as its seed.
             from maintidoc.ingestion.structure import expand_context
             for record, _ in chosen[:2]:
+                if procedure_restored:
+                    break
                 if "reading_order" not in record.payload:
+                    continue
+                if generic_mode and not (intent.extended or intent.kind == 'component'
+                                         or record.payload.get('row_identity')):
                     continue
                 source = owners[str(record.id)]
                 present = {
@@ -1056,7 +1110,14 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                     raise IngestionError("CONSISTENCY_FAILED")
                 for eid in ids:
                     owners[str(lookup[eid].id)] = source
-                chosen = chosen[:3] + [(lookup[eid], None) for eid in ids] + chosen[3:]
+                neighbors = [(lookup[eid], None) for eid in ids]
+                if generic_mode and intent.kind == 'procedure':
+                    group = [(r, s) for r, s in [*chosen, *neighbors]
+                             if page_key(r)[:3] == page_key(record)[:3]]
+                    group.sort(key=lambda pair: (pair[0].payload['page'], pair[0].payload.get('reading_order', 0)))
+                    chosen = group + [pair for pair in chosen if pair not in group]
+                else:
+                    chosen = chosen[:3] + neighbors + chosen[3:]
                 chosen = chosen[:5]
                 seen.update(str(r.id) for r, _ in chosen)
                 break
@@ -1123,11 +1184,17 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                             chosen.insert(1 if chosen else 0, (heading_rec, None))
                             seen.add(str(heading_rec.id))
             if generic_mode:
+                track_passages('context.structural_neighbors', (r.payload for r, _ in chosen
+                                                                 if str(r.id) not in seed_ids))
                 track_passages('context.selected', (record.payload for record, _ in chosen))
             evidence=[]
             adaptive=all(contextual_manifest(s['row']['manifest']['models']) for s in sources)
             budget = max(1800,(context-2500-images*300)*2)
+            if generic_mode and intent.kind == 'comparison':
+                document_order = list(dict.fromkeys(page_key(r)[:3] for r, _ in chosen))
+                chosen.sort(key=lambda pair: document_order.index(page_key(pair[0])[:3]))
             chosen,texts=pack_texts(chosen,budget,adaptive or candidate_mode,
+                                    preserve_order=generic_mode and intent.kind in {'comparison', 'procedure'},
                                     question=question if (generic_mode or candidate_mode) else None)
             def pack(record,kind,score=None,text=''):
                 return evidence_entry(len(evidence)+1, record, owners[str(record.id)], kind, text, score, adaptive)

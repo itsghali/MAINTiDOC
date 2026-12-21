@@ -34,6 +34,27 @@ def select_runtime(
             config.worker_pythonpath,
         )
 
+    if mode == "local":
+        try:
+            settings = get_runtime_settings()
+            raw_path = os.environ.get("MAINTIDOC_LOCAL_RUNTIME_PATH")
+            site_packages = (
+                Path(raw_path).resolve()
+                if raw_path
+                else settings.model_path("runtimes", "maintidoc-ml-py312", "site-packages")
+            )
+            if (
+                not site_packages.is_absolute()
+                or not site_packages.is_dir()
+                or not site_packages.is_relative_to(settings.model_root)
+                or not Path(config.worker_python).is_file()
+            ):
+                raise ValueError("Invalid local runtime path")
+            return (config.worker_python, str(site_packages))
+        except (OSError, ValueError, TypeError) as error:
+            ACTIVE.get().inner_failure(error)
+            raise IngestionError("INVALID_CONFIG") from None
+
     if mode != "optimized":
         raise IngestionError("INVALID_CONFIG")
 

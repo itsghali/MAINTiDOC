@@ -282,6 +282,10 @@ def public_result(result):
     if (outcome['answer'].get('decision')=='answer'
             and (execution.get('review') or {}).get('critique',{}).get('answer_coverage')=='partial'):
         outcome['partial_answer'] = True
+    if outcome['answer'].get('decision'):
+        from maintidoc.assistant.grounding import decision_category
+        outcome['decision_category'] = decision_category(
+            outcome['answer'], (execution.get('review') or {}).get('critique'))
     if (execution.get('retrieval') or {}).get('candidate_generic_route') == 'degraded':
         outcome['retrieval_degraded'] = True
     return outcome

@@ -172,6 +172,11 @@ MEASURED_COSTS_MIB = {
     "bge": (3392, 64, 64),
     "reranker": (2496, 64, 256),
     "clip_text": (640, 512, 64),
+    # R10: fp16 reranker on CUDA inside the text worker. WDDM charges device
+    # allocations to system commit (R9-B: lean loader 4.6 GB host private for a
+    # whole process incl. ~1.5 GB torch runtime). Increment over torch_runtime,
+    # including the CUDA context, rounded up. Recalibrate with the costs file.
+    "reranker_cuda": (3200, 256, 256),
     # External Ollama llama-server runner (Qwen): WDDM backs device
     # allocations with system commit although the weights live in VRAM.
     # Live R1-B run: 7751 MiB idle-resident, 8351 MiB peak during generation.

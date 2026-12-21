@@ -167,11 +167,14 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
         review = ports.review(request, state['answer'], state['evidence'])
         candidate = state['answer']
         if isinstance(review, StrictDocumentaryResult):
-            if (not documentary_only or generic_documentary or request.has_photo
-                    or 'calculation' in review.answer or review.answer['observations']
+            if (not documentary_only or request.has_photo
+                    or ('calculation' in review.answer and not generic_documentary)
+                    or review.answer['observations']
                     or review.answer['hypotheses']):
                 raise IngestionError('INVALID_RESPONSE')
-            answer = validate_answer(review.answer, state['evidence'])
+            answer = validate_answer(review.answer, state['evidence'],
+                                     allow_visual=allow_visual and documentary_only,
+                                     generic_documentary=generic_documentary and documentary_only)
             return dict(answer=answer, model_calls=state['model_calls'] + 1,
                         status='ready' if answer['decision'] == 'answer' else answer['decision'])
         subset_used = isinstance(review, ReviewedSubset)

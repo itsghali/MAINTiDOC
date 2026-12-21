@@ -304,7 +304,7 @@ def test_default_route_runs_split_table_and_continuation_neighbors(tmp_path, mon
 
 
 def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
-    """Multi-turn summary is bounded <=600 chars, omits revoked turns, and never acts as evidence."""
+    """A reauthorized follow-up carries only the previous model label."""
     key = Fernet.generate_key().decode()
     gov = Governance(tmp_path / 'gov', key, Policy(), hmac_keys=Fernet.generate_key().decode())
     store = ConversationStore(gov.root / 'conv', codec=gov.codec, retention=3600)
@@ -356,7 +356,7 @@ def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
     )
     store.append_turn(
         'alice', summary.conversation_id, request_id='req-turn-0002', channel='web',
-        question='Que signifie Installation Failed sur Searchline ?', transient_image_refs=[], state='complete', session_id=sid_ok,
+        question='Que signifie Installation Failed sur le modèle GX-42 à 250 V ?', transient_image_refs=[], state='complete', session_id=sid_ok,
     )
 
     facade.submit_turn(
@@ -367,9 +367,7 @@ def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
     assert len(submitted_contexts) == 1
     q, ctx = submitted_contexts[0]
     assert q == 'Et comment le corriger ?'
-    assert ctx is not None and len(ctx) <= 600
-    assert 'Installation Failed' in ctx
-    assert 'Message secret révoqué' not in ctx
+    assert ctx == 'GX-42'
 
     # Self-contained follow-up question does NOT get polluted with prior turn's context.
     submitted_contexts.clear()
@@ -552,25 +550,33 @@ def test_lot6_answer_rules_prefer_documented_possibilities():
     assert 'pas une raison de taire' in rules
 
 
-def test_lot6_topic_hint_gating():
-    from maintidoc.security.conversations import _needs_multiturn_context, _needs_topic_hint
-    assert _needs_topic_hint('causes possible voyant orange ?')
-    assert not _needs_topic_hint('niveau de raid san 2000 ?')
-    assert not _needs_topic_hint('quelle est la plage de tension d alimentation du detecteur searchline excel ?')
-    assert not _needs_multiturn_context('causes possible voyant orange ?')
-
-
-def test_lot6_topic_hint_carries_previous_question_only(tmp_path):
+@pytest.mark.parametrize('question,previous_state,previous_decision,other,expected', [
+    ('Quelle est sa tension ?', 'complete', 'answer', None, 'GX-42'),
+    ('What is its voltage?', 'complete', 'answer', None, 'GX-42'),
+    ('Et le modèle RX-99 ?', 'complete', 'answer', None, None),
+    ('Quelle tension ?', 'complete', 'answer', None, None),
+    ('What is its voltage?', 'complete', 'answer', 'Use model RX-99', None),
+    ('What is its voltage?', 'complete', 'abstain', None, None),
+    ('What is its voltage?', 'failed', 'answer', None, None),
+    ('Et quelles causes possibles ?', 'complete', 'answer', None, None),
+])
+def test_followup_topic_is_model_only(tmp_path, question, previous_state, previous_decision, other, expected):
     store = ConversationStore(tmp_path / 'conv')
-    facade = ConversationFacade(store, documentary=None, jobs=None, governance=None)
+    class Documentary:
+        def load(self, app, sid):
+            return dict(session_id=sid, evidence=[], budget={'model': 4, 'mcp': 0},
+                        answer=dict(decision=previous_decision, claims=[{'statement': '999 volts'}]))
+    facade = ConversationFacade(store, Documentary())
     app = SimpleNamespace(SUBJECT='alice', check=lambda: None)
     summary = facade.create_conversation(app)
-    assert facade._build_topic_hint(store.get('alice', summary.conversation_id)) is None
+    if other:
+        store.append_turn('alice', summary.conversation_id, request_id='req-topic-0000', channel='web',
+                          question=other, transient_image_refs=[], state='complete', session_id='2' * 32)
     store.append_turn('alice', summary.conversation_id, request_id='req-topic-0001', channel='web',
-                      question='niveau de raid san 2000 ?', transient_image_refs=[], state='complete',
-                      session_id='1' * 32)
-    hint = facade._build_topic_hint(store.get('alice', summary.conversation_id))
-    assert hint == 'Q: niveau de raid san 2000 ?'
+                      question='What is the nominal setting of model GX-42 at 250 V?',
+                      transient_image_refs=[], state=previous_state,
+                      session_id='1' * 32 if previous_state == 'complete' else None)
+    assert facade._build_multiturn_context(app, store.get('alice', summary.conversation_id), question) == expected
 
 
 def test_lot6_idp_recheck_window_is_opt_in(tmp_path, monkeypatch):

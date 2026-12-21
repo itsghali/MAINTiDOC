@@ -140,7 +140,9 @@ def search(index, subject, index_id, question, encoded, query, settings=None):
             raw_toks = [t for t in lexical_tokens(question) if t not in _STOP]
             if raw_toks:
                 normalized = ' '.join(dict.fromkeys(raw_toks))
-        expansion = [] if settings.generic_channels else bilingual_expansions(question, expanded=settings.expanded_bilingual)
+        expansion = (bilingual_expansions(question, expanded=settings.expanded_bilingual,
+                                          generic=settings.generic_channels)
+                     if settings.expanded_bilingual or not settings.generic_channels else [])
         focus = documentary_focus(question) if settings.expanded_bilingual and not settings.generic_channels else ()
         variants = [('hybrid', text_query, 1),
                     ('dense', text_query['prefetch'][0], 1),
@@ -152,8 +154,33 @@ def search(index, subject, index_id, question, encoded, query, settings=None):
             variants.append(('focus', dict(text_query['prefetch'][1],
                 query={'text': {'query': ' '.join(focus)}}), 2))
         elif expansion:
+            if settings.generic_channels:
+                # Keep bilingual targets + shared identifiers/cognates without diluting
+                # BM25 with untranslated French/English query scaffolding.
+                from maintidoc.assistant.candidate_ranking import TERMS, EXTENDED_TERMS, GENERIC_TERMS
+                translated_src = set()
+                exp_set = {t for phrase in expansion for t in lexical_tokens(phrase)}
+                for left, right in (TERMS + EXTENDED_TERMS + GENERIC_TERMS):
+                    l_toks, r_toks = lexical_tokens(left), lexical_tokens(right)
+                    if set(r_toks) <= exp_set:
+                        translated_src.update(l_toks)
+                    if set(l_toks) <= exp_set:
+                        translated_src.update(r_toks)
+                shared = [t for t in lexical_tokens(normalized)
+                          if t not in translated_src and len(t) >= 2
+                          and t not in {'reference', 'references', 'numero', 'piece', 'pieces', 'part', 'number'}]
+                bi_query = ' '.join(dict.fromkeys([*expansion, *shared])) or ' '.join([normalized, *expansion])
+            else:
+                bi_query = ' '.join([normalized, *expansion])
             variants.append(('bilingual', dict(text_query['prefetch'][1],
-                query={'text': {'query': ' '.join([normalized, *expansion])}}), 2))
+                query={'text': {'query': bi_query}}), 2))
+        if settings.generic_channels:
+            from maintidoc.assistant.query_intent import understand
+            intent = understand(question)
+            anchors = (*intent.identifiers, *intent.quantities)
+            if anchors:
+                variants.append(('identifiers', dict(text_query['prefetch'][1],
+                    query={'text': {'query': ' '.join(anchors[:8])}}), 2))
         for name, body, weight in variants:
             branch_started = time.monotonic()
             with span('retrieval.qdrant.' + name) as query_span:

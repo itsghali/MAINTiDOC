@@ -29,7 +29,9 @@ RECONSIDER = (
     "Si la question précise déjà l’équipement ou l’objet mais que les sources ne donnent pas le fait demandé "
     "(ou renvoient vers un registre externe absent), utilise decision=abstain avec "
     f"« {NO_DOCUMENTED_FACT} », jamais clarify ni decision=answer. "
-    "N’affirme jamais en decision=answer qu’une valeur demandée est absente ou non spécifiée. "
+    "En revanche, si une source indique EXPLICITEMENT qu’une valeur ou configuration n’est pas spécifiée "
+    "ni prescrite pour le même objet et contexte, utilise decision=answer avec la citation littérale de "
+    "cette absence documentée (ne confonds jamais silence et absence explicite). "
     "Abstiens-toi si la question demande une commande physique, une intervention autonome ou un diagnostic garanti. "
     "Utilise les formulations autorisées. Retourne le JSON complet."
 )

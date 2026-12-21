@@ -231,7 +231,8 @@ def ocr_lines(result, bbox):
 def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
     import pymupdf
     from . import structure
-    structural = config.schema_revision == structure.SCHEMA
+    # Read lazily: an unreadable/repaired PDF is refused before any config use.
+    structural = getattr(config, 'schema_revision', None) == structure.SCHEMA
     started=time.monotonic()
     try:
         doc=pymupdf.open(path)

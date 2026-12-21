@@ -9,8 +9,8 @@ from typing import Mapping
 
 MODEL_ROOT_VARIABLE = "MAINTIDOC_MODEL_ROOT"
 
-# Backward-compatible deployment default.
-DEFAULT_MODEL_ROOT = Path("D:/models")
+# Local model root default (C:/models). Override with MAINTIDOC_MODEL_ROOT.
+DEFAULT_MODEL_ROOT = Path("C:/models")
 
 
 @dataclass(frozen=True)
@@ -132,6 +132,24 @@ def get_rerank_batch_size(environ=None):
         raise ValueError("Invalid CPU reranker batch size.")
     return int(value)
 
+RERANK_DEVICE_VARIABLE = "MAINTIDOC_RERANK_DEVICE"
+RERANK_DEVICES = ("cpu_fp32", "cuda_fp16")
+# Minimum free VRAM before the fp16 reranker is placed beside the resident VLM.
+RERANK_CUDA_MIN_FREE_BYTES = 1536 * 1024 * 1024
+
+
+def get_rerank_device(environ=None):
+    """Reranker placement inside the persistent text worker; default CPU FP32.
+
+    ``cuda_fp16`` keeps the query encoder on CPU FP32 and only places the
+    cross-encoder on the GPU in half precision (R9: identical ranking, x21-35).
+    """
+    env = os.environ if environ is None else environ
+    value = env.get(RERANK_DEVICE_VARIABLE, "cpu_fp32")
+    if not isinstance(value, str) or value not in RERANK_DEVICES:
+        raise ValueError("Invalid reranker device.")
+    return value
+
 DEFAULT_CPU_THREAD_CAP = 8
 DEFAULT_CPU_INTEROP_THREADS = 1
 
@@ -198,8 +216,11 @@ def subprocess_configuration(environ=None):
     if scheduling not in ("default", "performance"):
         raise ValueError("Invalid CPU scheduling policy.")
 
+    rerank_device = get_rerank_device(env)
+
     return {
         **({"MAINTIDOC_CPU_SCHEDULING": scheduling} if scheduling != "default" else {}),
+        **({RERANK_DEVICE_VARIABLE: rerank_device} if rerank_device != "cpu_fp32" else {}),
         MODEL_ROOT_VARIABLE: runtime.model_root.as_posix(),
         CPU_THREADS_VARIABLE: str(cpu.threads),
         CPU_INTEROP_THREADS_VARIABLE: str(cpu.interop_threads),

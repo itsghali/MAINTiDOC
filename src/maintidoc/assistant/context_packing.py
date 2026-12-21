@@ -145,7 +145,7 @@ def evidence_excerpt(text, limit, query_terms, *, table=False):
     return text[best_start:best_end].rstrip()
 
 
-def pack_texts(chosen, budget, adaptive=False, cap=1200, *, question=None):
+def pack_texts(chosen, budget, adaptive=False, cap=1200, *, question=None, preserve_order=False):
     chosen = list(chosen)
 
     if not chosen:
@@ -159,7 +159,7 @@ def pack_texts(chosen, budget, adaptive=False, cap=1200, *, question=None):
         raise IngestionError("INVALID_REQUEST")
 
     # Preserve structural neighbor order when expansion occurred.
-    if adaptive and all(score is not None for _, score in chosen):
+    if adaptive and not preserve_order and all(score is not None for _, score in chosen):
         chosen.sort(key=lambda pair: -pair[1])
 
     raw = [record.payload["text"] for record, _ in chosen]

@@ -46,7 +46,8 @@ def main():
         server = subprocess.Popen(
             ["ollama", "serve"], stdout=log, stderr=log,
             env=dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{port}",
-                     OLLAMA_MODELS="D:/models/ollama", OLLAMA_NO_CLOUD="1"),
+                     OLLAMA_MODELS="D:/models/vlm_ollama", OLLAMA_NO_CLOUD="1",
+                     OLLAMA_NUM_PARALLEL="1", OLLAMA_MAX_LOADED_MODELS="1"),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )
         try:
@@ -69,7 +70,7 @@ def main():
                         case[arm]["answer_context"], start=1
                     )}
                     started = time.monotonic()
-                    result = call("chat", {
+                    payload = {
                         "model": MODEL, "stream": False, "format": "json", "think": False,
                         "keep_alive": "3m", "options": {"temperature": 0, "seed": 71,
                                                          "num_ctx": 4096, "num_predict": 850},
@@ -78,7 +79,13 @@ def main():
                                          "question": case["question"],
                                          "sources": {label: row["text"] for label, row in sources.items()},
                                      }, ensure_ascii=False)}],
-                    })
+                    }
+                    try:
+                        result = call("chat", payload)
+                    except (URLError, TimeoutError) as failure:
+                        results.append({"case": case["case"], "arm": arm,
+                                        "error": type(failure).__name__, "seconds": time.monotonic()-started})
+                        continue
                     content = result["message"]["content"]
                     try:
                         answer = json.loads(content)
@@ -103,6 +110,10 @@ def main():
                         indent=2, ensure_ascii=False,
                     ) + "\n", encoding="utf-8")
                     print(case["case"], arm, flush=True)
+            (root / "answers.json").write_text(json.dumps(
+                {"input_sha256": sha256(raw).hexdigest(), "model_digest": DIGEST, "results": results},
+                indent=2, ensure_ascii=False,
+            ) + "\n", encoding="utf-8")
         finally:
             if server.poll() is None:
                 try:

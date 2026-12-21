@@ -84,6 +84,44 @@ function stateBadgeClass(state: TurnState): string {
   return 'badge';
 }
 
+function formatHealthBadge(status: HealthStatus['status'], reason: string | null): string {
+  if (status === 'starting') return 'Démarrage…';
+  if (status === 'warming') return 'Chargement des modèles… (les questions attendent la fin)';
+  if (status === 'ready') return 'Modèles prêts';
+  if (status === 'degraded') {
+    switch (reason) {
+      case 'MEMORY_HEADROOM_STAGED':
+      case 'LOW_COMMIT_LEGACY_GUARD':
+        return 'Mode dégradé (mémoire insuffisante pour la configuration normale)';
+      case 'MODEL_UNAVAILABLE':
+        return 'Mode dégradé (modèles ou runtime ML indisponibles)';
+      case 'STORAGE_UNAVAILABLE':
+        return 'Mode dégradé (stockage ou index indisponible)';
+      case 'INVALID_CONFIG':
+        return 'Mode dégradé (configuration runtime invalide)';
+      case 'RESIDENCY_LOST':
+        return 'Mode dégradé (modèles déchargés — rechargement à la demande)';
+      case 'RESOURCE_LIMIT':
+        return 'Mode dégradé (limite de ressources atteinte)';
+      case 'PREWARM_FAILED':
+        return 'Mode dégradé (échec du préchargement des modèles)';
+      default:
+        return reason ? `Mode dégradé (${reason})` : 'Mode dégradé';
+    }
+  }
+  switch (reason) {
+    case 'MEMORY_HEADROOM_UNAVAILABLE':
+    case 'MEMORY_ADMISSION_REFUSED':
+      return 'Service temporairement indisponible (mémoire insuffisante)';
+    case 'RUNTIME_CLOSED':
+      return 'Service arrêté';
+    default:
+      return reason
+        ? `Service temporairement indisponible (${reason})`
+        : 'Service temporairement indisponible';
+  }
+}
+
 export function App() {
   const platform = useMemo(() => detectPlatform(), []);
   const [session, setSession] = useState<SessionInfo | null>(null);
@@ -102,6 +140,7 @@ export function App() {
   const [equipmentId, setEquipmentId] = useState('');
   const [equipmentResult, setEquipmentResult] = useState('');
   const [healthStatus, setHealthStatus] = useState<HealthStatus['status'] | null>(null);
+  const [healthReason, setHealthReason] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
   const readRef = useRef<{ id: string; controller: AbortController; promise: Promise<Conversation> } | null>(null);
@@ -122,6 +161,7 @@ export function App() {
     setSelectedEvidence(null);
     setEquipmentResult('');
     setHealthStatus(null);
+    setHealthReason(null);
   }, []);
 
   const api = useMemo(
@@ -226,6 +266,20 @@ export function App() {
         const res = await api.getHealth();
         if (cancelled) return;
         setHealthStatus(res.status);
+        if (res.status === 'degraded' || res.status === 'unavailable') {
+          try {
+            const runtime = await api.getRuntimeStatus();
+            if (!cancelled) {
+              setHealthReason(runtime.readiness?.reason ?? null);
+            }
+          } catch {
+            if (!cancelled) {
+              setHealthReason(null);
+            }
+          }
+        } else {
+          setHealthReason(null);
+        }
         // R1-B: poll quickly while the runtime prepares; slowly while degraded or
         // unavailable so a server-side bounded retry and recovery become visible.
         if (res.status === 'starting' || res.status === 'warming') {
@@ -500,16 +554,9 @@ export function App() {
                     ? 'badge badge-error'
                     : 'badge'
               }
+              title={healthReason ?? undefined}
             >
-              {healthStatus === 'starting'
-                ? 'Démarrage…'
-                : healthStatus === 'warming'
-                  ? 'Chargement des modèles… (les questions attendent la fin)'
-                  : healthStatus === 'degraded'
-                    ? 'Mode dégradé (mémoire insuffisante pour la configuration normale)'
-                    : healthStatus === 'unavailable'
-                      ? 'Service temporairement indisponible (mémoire)'
-                      : 'Modèles prêts'}
+              {formatHealthBadge(healthStatus, healthReason)}
             </span>
           )}
           {session && (
@@ -708,6 +755,12 @@ export function App() {
                           <p className="claim-item">
                             {turn.verified_answer.calculation.statement} [
                             {turn.verified_answer.calculation.source_ids.join(', ')}]
+                          </p>
+                        )}
+
+                        {turn.verified_answer.decision_category === 'documented_absence' && (
+                          <p role="status">
+                            Absence documentée : le manuel indique explicitement que cette valeur n’est pas spécifiée.
                           </p>
                         )}
 

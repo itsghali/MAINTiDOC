@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 import json,sqlite3,time
+from maintidoc.config import get_runtime_settings
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -75,7 +76,7 @@ def test_worker_environment_is_explicit_and_contains_no_credentials():
             'GITHUB_TOKEN':'CANARY','HTTP_PROXY':'CANARY','CUSTOM_UNDECLARED':'CANARY'}
     result=worker_environment(values)
     assert result['PATH']=='runtime' and result['SystemRoot']=='C:/Windows'
-    assert 'CANARY' not in repr(result) and result['HF_HUB_CACHE'].startswith('D:/models')
+    assert 'CANARY' not in repr(result) and result['HF_HUB_CACHE'].startswith(get_runtime_settings().model_root.as_posix())
 
 
 @pytest.fixture
