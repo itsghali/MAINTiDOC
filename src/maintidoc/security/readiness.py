@@ -28,6 +28,7 @@ WAIT_VARIABLE = 'MAINTIDOC_READINESS_WAIT_SECONDS'
 DEFAULT_WAIT_SECONDS = 900
 WAIT_BOUNDS = (30, 1800)
 RETRY_SECONDS = 120
+MAX_PREWARM_ATTEMPTS = 3
 
 
 def readiness_wait_seconds(environ=None):
@@ -41,10 +42,11 @@ def readiness_wait_seconds(environ=None):
 
 
 class RuntimeReadiness:
-    def __init__(self, *, prewarm_enabled, clock=time.monotonic, wait_seconds=None):
+    def __init__(self, *, prewarm_enabled, clock=time.monotonic, wait_seconds=None, resident_probe=None):
         self._condition = threading.Condition()
         self._clock = clock
-        self._status = 'starting' if prewarm_enabled else 'ready'
+        self._status = 'starting' if prewarm_enabled else ('degraded' if resident_probe else 'ready')
+        self._resident_probe = resident_probe
         self._detail = {}
         self._active = 0
         self._closed = False
@@ -54,14 +56,40 @@ class RuntimeReadiness:
         self.prewarm_enabled = prewarm_enabled
         self.prewarm_attempts = 0
 
+    def _refresh_residency(self):
+        # The caller holds the condition. Do not compete with startup or
+        # reinterpret an admission refusal as a warm runtime. The probe is
+        # bounded and read-only (process poll plus local Ollama /ps).
+        if (self._resident_probe is None or self._closed or
+                self._status in {'starting', 'warming', 'unavailable'}):
+            return
+        try:
+            result = self._resident_probe()
+        except Exception:
+            result = {'ready': False, 'resident': [], 'qwen_resident': False}
+        residency = dict(self._detail.get('residency') or {})
+        residency.update(resident=result['resident'], qwen_resident=result['qwen_resident'])
+        if result['ready']:
+            self._status = 'ready'
+            residency['mode'] = 'full'
+            self._detail.pop('reason', None)
+        else:
+            if self._status == 'ready' or not self._detail.get('reason'):
+                self._detail['reason'] = 'RESIDENCY_LOST'
+            self._status = 'degraded'
+            residency['mode'] = 'staged'
+        self._detail['residency'] = residency
+
     # -- observation ---------------------------------------------------
     @property
     def status(self):
         with self._condition:
+            self._refresh_residency()
             return self._status
 
     def snapshot(self):
         with self._condition:
+            self._refresh_residency()
             return dict(status=self._status, active_requests=self._active,
                         prewarm_running=self._prewarm_running,
                         prewarm_attempts=self.prewarm_attempts, **self._detail)
@@ -81,7 +109,8 @@ class RuntimeReadiness:
             if self._closed or self._prewarm_running or self._active:
                 return False
             now = self._clock()
-            if retry and self._last_attempt is not None and now - self._last_attempt < RETRY_SECONDS:
+            if retry and (self.prewarm_attempts >= MAX_PREWARM_ATTEMPTS or
+                          (self._last_attempt is not None and now - self._last_attempt < RETRY_SECONDS)):
                 return False
             self._prewarm_running = True
             self._last_attempt = now
@@ -94,6 +123,8 @@ class RuntimeReadiness:
     def end_prewarm(self, status, **detail):
         with self._condition:
             self._prewarm_running = False
+            if self._closed:
+                return
             self._status = status if status in STATES else 'degraded'
             self._detail = {k: v for k, v in detail.items() if v is not None}
             self._condition.notify_all()
@@ -102,6 +133,8 @@ class RuntimeReadiness:
         with self._condition:
             return (not self._closed and not self._prewarm_running and not self._active
                     and self._status in {'degraded', 'unavailable'}
+                    and self.prewarm_attempts < MAX_PREWARM_ATTEMPTS
+                    and self._detail.get('reason') != 'RESIDENCY_LOST'
                     and (self._last_attempt is None or self._clock() - self._last_attempt >= RETRY_SECONDS))
 
     # -- request admission ------------------------------------------------
@@ -127,6 +160,7 @@ class RuntimeReadiness:
                         raise IngestionError('RESOURCE_LIMIT', reason='READINESS_WAIT_EXCEEDED')
                     self._condition.wait(timeout=min(poll, remaining))
                     continue
+                self._refresh_residency()
                 if self._status == 'unavailable':
                     raise IngestionError('RESOURCE_LIMIT', reason='RUNTIME_UNAVAILABLE')
                 # Reserve before releasing the condition: a retry prewarm can
@@ -152,4 +186,6 @@ class RuntimeReadiness:
     def close(self):
         with self._condition:
             self._closed = True
+            self._status = 'unavailable'
+            self._detail = {'reason': 'RUNTIME_CLOSED'}
             self._condition.notify_all()

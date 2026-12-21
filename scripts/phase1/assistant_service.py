@@ -42,7 +42,7 @@ from maintidoc.assistant.context_packing import (
     contextual_manifest, pack_texts, section_fields, prompt_source
 )
 from maintidoc.assistant.context import select_context, aligned_text_neighbors
-from maintidoc.assistant.worker import ERROR_CODES, RerankerMemoryLimit, diagnostic, asset_memory_limit, reranker_memory_limit
+from maintidoc.assistant.worker import ERROR_CODES, RerankerMemoryLimit, diagnostic, asset_memory_limit, reranker_memory_limit, recoverable_cpu_allocation
 from maintidoc.assistant.runtime_manifest import request_models, verified_runtime_models
 from maintidoc.assistant.a3_quality import (
     distance_quote_choices, distance_range_question, exact_quote_choices, frequency_question,
@@ -286,8 +286,12 @@ class WorkerClient:
             except subprocess.TimeoutExpired:
                 self.process.kill();self.process.wait(timeout=5)
         if self.sender is not None:
-            self.sender.join()
-        self.reader.join()
+            self.sender.join(timeout=5)
+            if self.sender.is_alive():
+                raise IngestionError('MODEL_UNAVAILABLE')
+        self.reader.join(timeout=5)
+        if self.reader.is_alive():
+            raise IngestionError('MODEL_UNAVAILABLE')
         try:
             self.process.stdin.close()
         except OSError:
@@ -373,12 +377,12 @@ class WorkerClient:
         return result
 
 
-from maintidoc.assistant.worker_manager import WorkerManager, cpu_idle_seconds
+from maintidoc.assistant.worker_manager import WorkerManager, cpu_idle_seconds, worker_profile, residency_event
 
 
 CPU_IDLE_SECONDS = cpu_idle_seconds(os.environ.get("MAINTIDOC_CPU_IDLE_SECONDS"))
-CPU_MANAGER = WorkerManager(lambda profile: WorkerClient(profile), idle_seconds=CPU_IDLE_SECONDS)
-CUDA_MANAGER = WorkerManager(lambda profile: WorkerClient(profile))
+CPU_MANAGER = WorkerManager(lambda profile: WorkerClient(profile), idle_seconds=CPU_IDLE_SECONDS, name="cpu")
+CUDA_MANAGER = WorkerManager(lambda profile: WorkerClient(profile), name="cuda")
 
 
 @contextmanager
@@ -414,6 +418,7 @@ def retire_failed_qwen():
 
 def cuda_handoff():
     """Free VRAM for unqualified CUDA coexistence. DB lock held by caller."""
+    residency_event("cuda_handoff")
     from filelock import FileLock
     ensure_ollama()
     with ExitStack() as stack:
@@ -438,7 +443,7 @@ def shutdown_runtime():
                 with FileLock(GPU_LOCK, timeout=0):
                     api(OLLAMA, '/api/generate', dict(model=MODEL, keep_alive=0), timeout=5)
             except (IngestionError, OSError, Timeout):
-                pass  # Ollama also enforces the native 5-minute expiry.
+                pass  # Ollama also enforces the configured bounded native expiry.
     finally:
         release_worker()
 
@@ -530,6 +535,7 @@ def api(base, path, body=None, timeout=240):
                 QWEN_RETAINED.set()
             elif body.get('keep_alive') == 0:
                 QWEN_RETAINED.clear()
+                residency_event('ollama_unloaded')
         return value
     except Exception:
         raise IngestionError('MODEL_UNAVAILABLE' if base == OLLAMA else 'STORAGE_UNAVAILABLE') from None
@@ -627,12 +633,6 @@ def _observed_worker(index, folder, phase, *, worker_placement='cuda', startup_p
 
     python, pythonpath = select_runtime(config)
 
-    profile = (
-        python,
-        pythonpath,
-        tuple(index.config.runtime_versions),
-        PRIVATE.get(),
-    )
     from maintidoc.config import subprocess_configuration_stamp
 
     try:
@@ -640,7 +640,7 @@ def _observed_worker(index, folder, phase, *, worker_placement='cuda', startup_p
     except (ValueError, TypeError, OSError, RuntimeError):
         raise IngestionError('INVALID_CONFIG') from None
 
-    profile += (worker_placement, stamp)
+    profile = worker_profile(python, pythonpath, index.config.runtime_versions, PRIVATE.get(), worker_placement, stamp)
     started = time.perf_counter()
     manager = CPU_MANAGER if worker_placement == 'cpu_fp32' else CUDA_MANAGER
     with ExitStack() as session:
@@ -654,6 +654,12 @@ def _observed_worker(index, folder, phase, *, worker_placement='cuda', startup_p
             if 'execution' in result:
                 measured = result['execution']
                 reply.measure(**measured)
+                if measured.get('cache_invalidated'):
+                    manager._event('model_cache_invalidated')
+                if measured.get('cache_misses'):
+                    manager._event('model_loaded', count=len(measured['cache_misses']),
+                                   seconds=round(measured.get('model_loading_seconds', 0), 6),
+                                   assets=sorted(set(measured['cache_misses']) & {'bge','reranker','clip','clip_text','ocr'}))
                 for field in ('cache_hits', 'cache_misses'):
                     values = measured.get(field)
                     if isinstance(values, list):
@@ -670,12 +676,15 @@ def _observed_worker(index, folder, phase, *, worker_placement='cuda', startup_p
                                           'winerror_source')},
                                       # R1-B: keep an admission refusal distinguishable from a native failure.
                                       admission=True if detail.get('category') == 'commit_admission' else None)
-            recoverable = worker_placement == 'cpu_fp32' and (
-                (phase == 'rerank' and reranker_memory_limit(detail))
-                or (phase == 'query' and asset_memory_limit(detail,'clip_text')))
+            recoverable = worker_placement == 'cpu_fp32' and recoverable_cpu_allocation(detail)
             admission_refused = isinstance(detail, dict) and detail.get('category') == 'commit_admission'
             if admission_refused:
                 observe_admission_refusal(detail)
+                manager._event('memory_admission_refused')
+            if recoverable:
+                # An optional load may have evicted another model. Never keep a stale receipt.
+                client.resident = tuple(name for name in result.get('resident', ())
+                                        if name in {'bge', 'reranker', 'clip_text'})
             if not recoverable:
                 raise IngestionError(code, reason='MEMORY_ADMISSION_REFUSED' if admission_refused else None)
         elif worker_placement == 'cpu_fp32':
@@ -697,7 +706,7 @@ def _observed_worker(index, folder, phase, *, worker_placement='cuda', startup_p
     if 'error' in result:
         # A failed optional model load leaves the healthy query encoder resident.
         if phase == 'query':
-            raise IngestionError('RESOURCE_LIMIT')
+            raise IngestionError('RESOURCE_LIMIT', reason='MEMORY_ADMISSION_REFUSED' if admission_refused else None)
         raise RerankerMemoryLimit()
     write_text(output,json.dumps(result),encoding='utf-8')
     return result
@@ -818,7 +827,9 @@ def gpu_residency():
 def qwen_ready(context, *, timeout=None):
     options = {} if timeout is None else {'timeout': timeout}
     matches = [m for m in api(OLLAMA, '/api/ps', **options)['models'] if m['name'] == MODEL]
-    return (len(matches) == 1 and matches[0].get('context_length') == context
+    expected = os.getenv('MAINTIDOC_VLM_DIGEST', '').strip()
+    return (len(matches) == 1 and (not expected or matches[0].get('digest') == expected)
+            and matches[0].get('context_length') == context
             and matches[0]['size_vram'] >= matches[0]['size'] > 0)
 
 
@@ -835,6 +846,7 @@ def admit_qwen_load():
     if decision.admitted:
         return decision
     if cpu_worker_residents():
+        residency_event('memory_admission_eviction', worker='cpu')
         CPU_MANAGER.release()
         decision = admit('qwen_runner', 'load', read_system_memory())
         if decision.admitted:
@@ -857,6 +869,8 @@ def prepare_qwen(context, *, keep_alive=None, renew=False):
         preload = api(OLLAMA, '/api/generate', dict(
             model=MODEL, keep_alive=keep_alive, options=dict(num_ctx=context, num_gpu=99)))
         gpu_residency()
+        residency_event('ollama_renewed' if reused else 'ollama_loaded',
+                        seconds=round(time.perf_counter()-start, 6), context_length=context)
     ACTIVE.get().count(worker_reused=reused)
     ACTIVE.get().measure(load_duration_ns=preload.get('load_duration'), context_length=context)
     return dict(reused=reused, seconds=time.perf_counter()-start,
@@ -929,13 +943,36 @@ def observe_admission_refusal(detail):
 
 def cpu_worker_residents():
     """Components resident in the live CPU worker, as last reported by it."""
-    client = CPU_MANAGER._client
-    if client is None or client.process.poll() is not None:
+    state = CPU_MANAGER.snapshot()
+    if not state['alive'] or not state['resident']:
         return ()
-    return ('torch_runtime', *getattr(client, 'resident', ()))
+    return ('torch_runtime', *state['resident'])
 
 
 CPU_COMPONENTS = ('torch_runtime', 'bge', 'reranker', 'clip_text')
+
+
+def text_cpu_components():
+    # Interactive visual retrieval uses the separate CUDA worker; only the
+    # generic comparison profile needs multilingual CLIP on CPU.
+    return CPU_COMPONENTS if globals().get('CANDIDATE_GENERIC_RANKING') else CPU_COMPONENTS[:-1]
+
+
+def current_text_residency():
+    """Cheap liveness/receipt and Ollama /ps probe, never model inference."""
+    try:
+        qwen = qwen_ready(4096, timeout=2)
+    except (IngestionError, KeyError, TypeError, ValueError):
+        qwen = False
+    from maintidoc.config import subprocess_configuration_stamp
+    from maintidoc.assistant.memory_admission import admit, read_system_memory
+    from maintidoc.assistant.runtime_manifest import CACHE
+    state = CPU_MANAGER.snapshot(stamp=subprocess_configuration_stamp(), private=True)
+    resident = ('torch_runtime', *state['resident']) if state['alive'] and state['resident'] else ()
+    memory = read_system_memory()
+    fits = all(admit(name, 'infer', memory).admitted for name in ('bge', 'reranker', 'qwen_runner'))
+    ready = set(text_cpu_components()).issubset(resident) and qwen and state['compatible'] and fits and not CACHE.invalidated
+    return dict(ready=ready, resident=list(resident), qwen_resident=qwen)
 
 
 def memory_planned_phases(plan):
@@ -959,7 +996,7 @@ def cpu_prewarm_phases(*, generic, full_cpu=False):
     return phases
 
 
-def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False):
+def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, text_only=False):
     """Opt-in startup; no authorization or evidence cache across turns."""
     from tempfile import TemporaryDirectory
     from manual_processing import documents
@@ -989,6 +1026,7 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False):
                 flush=True,
             )
 
+    residency_event('startup_prewarm', cpu_idle_seconds=CPU_IDLE_SECONDS, keep_alive_minutes=int(_ollama_keep_alive()[:-1]), private=PRIVATE.get())
     observe_commit('before_prewarm')
     started = time.perf_counter()
     if verify_corpus:
@@ -1038,6 +1076,8 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False):
                 generic=globals().get('CANDIDATE_GENERIC_RANKING') is True,
                 full_cpu=full_cpu,
             )
+            if text_only and 'clip_text' not in text_cpu_components():
+                phases = [('query', {}), ('rerank', {'texts': ['Prewarm']})]
             observe_commit('before_cpu_models')
             plan = None
             if memory_plan:
@@ -1045,7 +1085,7 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False):
                 # commit is already accounted for. The worker rechecks each load.
                 import sys, json
                 from maintidoc.assistant.memory_admission import plan_residency, read_system_memory
-                plan = plan_residency(read_system_memory(), CPU_COMPONENTS, residents=cpu_worker_residents())
+                plan = plan_residency(read_system_memory(), text_cpu_components() if text_only else CPU_COMPONENTS, residents=cpu_worker_residents())
                 print('MAINTIDOC_PREWARM_PLAN ' + json.dumps(plan.public()), file=sys.stderr, flush=True)
                 phases = memory_planned_phases(plan)
             refused = []
@@ -1070,11 +1110,13 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False):
             CPU_MANAGER.release()
             raise
     seconds = time.perf_counter() - started
+    residency_event('startup_prewarm_completed', seconds=round(seconds, 6))
     if not memory_plan:
         return seconds
     resident = cpu_worker_residents()
     mode = plan.mode
-    if refused and mode == 'full':
+    required = text_cpu_components() if text_only else CPU_COMPONENTS
+    if mode in {'full', 'unmeasured'} and (refused or not set(required).issubset(resident)):
         mode = 'staged'
     return dict(seconds=seconds, mode=mode, plan=plan.public(), refused=refused, resident=list(resident))
 

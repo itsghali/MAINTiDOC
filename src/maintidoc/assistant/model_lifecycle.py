@@ -1,6 +1,7 @@
 """Serialized model lifecycle with bounded idle retention."""
 
 import threading
+import time
 
 from contextlib import contextmanager
 
@@ -19,7 +20,9 @@ class ModelLifecycle:
         exclusive,
         *,
         idle_seconds=IDLE_SECONDS,
-        timer_factory=threading.Timer
+        timer_factory=threading.Timer,
+        on_event=lambda event: None,
+        clock=time.monotonic,
     ):
 
         if idle_seconds <= 0:
@@ -30,6 +33,9 @@ class ModelLifecycle:
         self._exclusive = exclusive
         self._idle_seconds = idle_seconds
         self._timer_factory = timer_factory
+        self._on_event = on_event
+        self._clock = clock
+        self._idle_deadline = None
 
         self._lock = threading.RLock()
         self._timer = None
@@ -43,8 +49,17 @@ class ModelLifecycle:
         with self._lock:
             return self._state
 
+    def expired(self):
+        deadline = self._idle_deadline
+        return self._state == "STOPPING" or (deadline is not None and self._clock() >= deadline)
+
+    def resident_candidate(self):
+        # Lock-free observation for health polling; never wait behind inference.
+        return not self._closed and self._state in {"IDLE", "BUSY"} and not self.expired()
+
     def _cancel_timer(self):
 
+        self._idle_deadline = None
         self._generation += 1
 
         if self._timer is not None:
@@ -58,6 +73,7 @@ class ModelLifecycle:
             return
 
         generation = self._generation
+        self._idle_deadline = self._clock() + self._idle_seconds
 
         self._timer = self._timer_factory(
             self._idle_seconds,
@@ -71,6 +87,8 @@ class ModelLifecycle:
     def request(self):
         """Suspend expiry between graph stages, even across worker threads."""
         with self._lock:
+            if self.expired():
+                self._expire(self._generation)
             self._requests += 1
             self._cancel_timer()
         try:
@@ -92,7 +110,9 @@ class ModelLifecycle:
             ):
                 return
 
+            self._state = "STOPPING"
             self._cancel_timer()
+            self._on_event("idle_eviction")
 
             try:
 
@@ -110,6 +130,8 @@ class ModelLifecycle:
     def session(self, *prepare_args):
 
         with self._lock:
+            if self.expired():
+                self._expire(self._generation)
 
             if (
                 self._closed
@@ -144,6 +166,7 @@ class ModelLifecycle:
 
                         self._state = "FAULTED"
 
+                        self._on_event("session_failure")
                         try:
                             self._release()
                         except Exception:
@@ -197,6 +220,7 @@ class ModelLifecycle:
             self._cancel_timer()
 
             if self._state != "STOPPED":
+                self._on_event("shutdown")
 
                 try:
 

@@ -6,6 +6,7 @@ from .model import IngestionError
 from .table_geometry import detect_borderless_tables
 from .table_quality import assess_table
 from .vector_geometry import detect_vector_region
+from .structure import SCHEMA
 
 
 def prepare_page(doc, page, config, deadline):
@@ -15,6 +16,7 @@ def prepare_page(doc, page, config, deadline):
         raise IngestionError("RESOURCE_LIMIT")
 
     number = page.number + 1
+    structural = config.schema_revision == SCHEMA
     scale = config.render_dpi / 72
 
     if (
@@ -39,6 +41,8 @@ def prepare_page(doc, page, config, deadline):
     native = sum(
         c.isalnum() for c in raw
     ) >= config.native_min_chars
+    if structural and raw and not page.get_image_info():
+        native = any(c.isalnum() for c in raw)
 
     item = {
         "number": number,
@@ -61,6 +65,8 @@ def prepare_page(doc, page, config, deadline):
         return item
 
     item["blocks"] = page.get_text("dict", textpage=text_page)["blocks"]
+    if structural:
+        item["native_bbox"] = list(page.rect * page.derotation_matrix)
 
     if config.structural_catalogue_rows or config.enhanced_layout or config.optimized_extraction:
         item["words"] = page.get_text("words", textpage=text_page)
@@ -75,7 +81,14 @@ def prepare_page(doc, page, config, deadline):
             drawings = [{"bbox": list(path["rect"]), "operations": len(path["items"])}
                         for path in paths]
         # A line-based table cannot exist on a page without vector paths.
-        tables = page.find_tables(use_layout=False, paths=paths).tables if paths != [] else []
+        rotation = page.rotation
+        if structural and rotation:
+            page.set_rotation(0)
+        try:
+            tables = page.find_tables(use_layout=False, paths=paths).tables if paths != [] else []
+        finally:
+            if structural and rotation:
+                page.set_rotation(rotation)
         for table in tables:
 
             cells = [
@@ -92,13 +105,20 @@ def prepare_page(doc, page, config, deadline):
                 "cells": cells,
                 "bbox": list(table.bbox)
             })
+            if structural:
+                item["tables"][-1].update(
+                    cell_bboxes=[[list(cell) if cell else None for cell in row.cells]
+                                 for row in table.rows],
+                    header_names=list(table.header.names) if not table.header.external else [],
+                    table_detection="ruled_geometry",
+                )
 
     except Exception:
         item["table_error"] = True
 
     # Complement native extraction with conservative geometry.
     # Preserve legacy behavior unless enhanced layout is enabled.
-    if config.enhanced_layout and not page.rotation:
+    if config.enhanced_layout and (not page.rotation or structural):
         if time.monotonic() > deadline:
             raise IngestionError("RESOURCE_LIMIT")
 
@@ -118,7 +138,7 @@ def prepare_page(doc, page, config, deadline):
             if rect.is_empty or rect.is_infinite:
                 continue
 
-            if not page.rect.contains(rect):
+            if not pymupdf.Rect(item.get("native_bbox", list(page.rect))).contains(rect):
                 continue
 
             duplicate = False
@@ -140,6 +160,7 @@ def prepare_page(doc, page, config, deadline):
                 "bbox": candidate["bbox"],
                 "cell_bboxes": candidate["cell_bboxes"],
                 "table_detection": "borderless_geometry",
+                **({"header_names": candidate["cells"][0]} if structural else {}),
             })
 
     item["timings"]["table_seconds"] = time.monotonic() - started
@@ -217,7 +238,7 @@ def prepare_page(doc, page, config, deadline):
                 "image": original["image"]
             })
 
-    if config.optimized_extraction and not page.rotation:
+    if (config.optimized_extraction or structural) and not page.rotation:
         from .regional_ocr import prepare_regions
 
         item["ocr_regions"] = prepare_regions(page, image_info, item["words"], config, deadline)

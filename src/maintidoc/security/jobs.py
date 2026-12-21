@@ -68,7 +68,7 @@ class Jobs:
         return dict(job_id=jid,status='QUEUED')
 
     def check(self,jid,subject):
-        with self.gov.db() as conn:row=self.record(conn,jid,subject)
+        with self.gov.db(write=False) as conn:row=self.record(conn,jid,subject)
         if row['cancelled'] or row['status']!='RUNNING':raise IngestionError('EXECUTION_CANCELLED')
 
     def finish(self,jid,subject,status,*,session_id=None,error=None):
@@ -123,7 +123,7 @@ class Jobs:
                         result=ask_fn(app,payload['question'],payload['photo_id'],conversation_context=ctx)
                     else:
                         result=ask_fn(app,payload['question'],payload['photo_id'])
-                    app.check()
+                    getattr(app,'check_publication',app.check)()
                     sid=result['session_id']
                     if not isinstance(sid,str) or len(sid)!=32:raise IngestionError('CONSISTENCY_FAILED', reason='JOB_BINDING_MISMATCH')
                     self.finish(jid,subject,'COMPLETE',session_id=sid)
@@ -143,12 +143,12 @@ class Jobs:
             return True
         return bool(row['cancelled']) or row['status']!='QUEUED'
 
-    def view(self,app,jid):
+    def view(self,app,jid,*,include_result=True):
         app.check()
-        with self.gov.db() as conn:row=self.record(conn,jid,app.SUBJECT)
+        with self.gov.db(write=False) as conn:row=self.record(conn,jid,app.SUBJECT)
         result=dict(job_id=jid,status=row['status'])
         if row['error']:result['error']=row['error']
-        if row['status']=='COMPLETE':result['result']=self.documentary.load(app,row['session_id'])
+        if include_result and row['status']=='COMPLETE':result['result']=self.documentary.load(app,row['session_id'])
         app.check();return result
 
     def listing(self,app):

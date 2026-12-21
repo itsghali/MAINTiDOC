@@ -179,3 +179,31 @@ class IngestionService:
             return data
         except IngestionError:raise
         except Exception:raise IngestionError('STORAGE_UNAVAILABLE') from None
+
+    def verify_source(self, subject, generation, expected_sha, policy_revision, versions, binding):
+        """Validate the current object, with reuse only for an immutable version."""
+        from .storage import Objects
+        principal=self.principal(subject)
+        try:
+            row=self.database.authorized(generation,principal.groups)
+            key,sha=row['source_key'],row['source_sha256']
+            if sha!=expected_sha or row['policy_revision']!=policy_revision:
+                raise IngestionError('ACCESS_DENIED')
+            if isinstance(self.objects,Objects):
+                receipt=(binding,frozenset(principal.groups),self.objects.endpoint,self.objects.bucket,key)
+                version=versions.get(receipt) if versions is not None else None
+                data,current_version=self.objects.verify_object(key,sha,version=version)
+            else:
+                data=self.objects.get(key,sha)
+                if digest(data)!=sha:
+                    raise IngestionError('CONSISTENCY_FAILED',reason='PAYLOAD_CHECKSUM_MISMATCH')
+                current_version=None
+            current=self.database.authorized(generation,principal.groups)
+            if (current['policy_revision']!=policy_revision or current['source_key']!=key
+                    or current['source_sha256']!=sha or current['authorized_groups']!=row['authorized_groups']):
+                raise IngestionError('ACCESS_DENIED')
+            if versions is not None and current_version is not None and data is not None:
+                versions.add(receipt,current_version)
+            return data
+        except IngestionError:raise
+        except Exception:raise IngestionError('STORAGE_UNAVAILABLE') from None

@@ -1,5 +1,6 @@
 from psycopg.types.json import Jsonb
 from maintidoc.ingestion.model import IngestionError
+from maintidoc.observability import observed
 
 DDL="""
 CREATE TABLE IF NOT EXISTS s2_index_runs (
@@ -49,6 +50,7 @@ class IndexDatabase:
         with self.database.connection() as c:
             c.execute("UPDATE s2_index_runs SET status='FAILED' WHERE index_id=%s AND status!='ACTIVE'",(index_id,))
 
+    @observed('storage.index_permission')
     def authorized(self,index_id,groups):
         # Reuse the READ COMMITTED read-only connection when the caller has
         # opened a verification scope. Each SQL statement still reads current

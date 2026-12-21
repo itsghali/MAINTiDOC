@@ -79,6 +79,12 @@ def profile(document, elements):
 
 @observed('request.sources')
 def open_sources(app, *, start_stores=True):
+    from maintidoc.security.documents import authorization_phase
+    with authorization_phase(app):
+        return _open_sources(app,start_stores=start_stores)
+
+
+def _open_sources(app, *, start_stores):
     from manual_processing import documents
     sources=[];pending=0;denied=0
     entries=[]
@@ -103,16 +109,9 @@ def open_sources(app, *, start_stores=True):
                 with span('request.integrity_profile'):
                     elements=index.ingestion.profile_elements(app.SUBJECT,job['generation_id'],
                                                               policy_revision=row['policy_revision'])
-                with span('request.integrity_pdf'):
-                    # P7-S2 Lot 6: the ACL/revision checks before and after still run;
-                    # only the full-object re-read of an immutable, recently verified
-                    # generation is skipped (bounded TTL, see grounding._ProcessPdfHashes).
-                    from maintidoc.assistant.grounding import process_pdf_hashes
-                    pdf_key=(app.SUBJECT,job['index_id'],row['policy_revision'],
-                             job['generation_id'],document['sha256'])
-                    if not process_pdf_hashes().hit(pdf_key):
-                        index.ingestion.source(app.SUBJECT,job['generation_id'])
-                        process_pdf_hashes().add(pdf_key)
+                from maintidoc.assistant.grounding import verify_pdf
+                verify_pdf(index,app.SUBJECT,job['index_id'],row['policy_revision'],
+                           job['generation_id'],document['sha256'],allow_reuse=True)
                 current, current_principal=index._active(app.SUBJECT,job['index_id'])
                 if (current != row or frozenset(current_principal.groups) != groups):
                     raise IngestionError('ACCESS_DENIED')
@@ -146,6 +145,12 @@ def manifest(sources):
 @observed('request.corpus_reauthorization')
 def authorize(app,result):
     """Revalidate every searched source, and each selected passage, on every display."""
+    from maintidoc.security.documents import authorization_phase
+    with authorization_phase(app):
+        return _authorize(app,result)
+
+
+def _authorize(app,result):
     from manual_processing import documents
     catalog={d['sha256']:d for d in (app.documents() if hasattr(app,'documents') else documents())}
     snapshots=result.get('corpus_sources')
@@ -1024,6 +1029,37 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
             for record,score in expanded:
                 if str(record.id) not in seen and len(chosen)<5:
                     chosen.append((record,score));seen.add(str(record.id))
+            # The R5 graph is an extraction relationship. Re-read each linked
+            # point through the same serving ACL and generation as its seed.
+            from maintidoc.ingestion.structure import expand_context
+            for record, _ in chosen[:2]:
+                if "reading_order" not in record.payload:
+                    continue
+                source = owners[str(record.id)]
+                present = {
+                    r.payload["element_id"] for r, _ in chosen
+                    if r.payload["index_id"] == record.payload["index_id"]
+                }
+                from maintidoc.indexing.model import modality
+                ids = [
+                    e["element_id"]
+                    for e in expand_context(record.payload, elements_for(source),
+                                            max_items=5, max_chars=3600)
+                    if e["element_id"] not in present and modality(e) == "text"
+                ][:2]
+                if not ids:
+                    continue
+                nearby = source["index"].read(app.SUBJECT, source["job"]["index_id"], "text", ids)
+                lookup = {r.payload["element_id"]: r for r in nearby}
+                if (set(lookup) != set(ids) or len(lookup) != len(nearby)
+                        or any(r.payload["index_id"] != record.payload["index_id"] for r in nearby)):
+                    raise IngestionError("CONSISTENCY_FAILED")
+                for eid in ids:
+                    owners[str(lookup[eid].id)] = source
+                chosen = chosen[:3] + [(lookup[eid], None) for eid in ids] + chosen[3:]
+                chosen = chosen[:5]
+                seen.update(str(r.id) for r, _ in chosen)
+                break
             evidence_contract = (not photo_sha and not generic_mode
                     and result.get('request', {}).get('documentary_only') is True
                     and os.environ.get('MAINTIDOC_R2_EVIDENCE_CONTRACT') == '1')

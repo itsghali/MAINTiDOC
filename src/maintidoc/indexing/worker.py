@@ -46,6 +46,11 @@ def run(payload):
                 bge=SentenceTransformer(config['bge_path'],device='cuda',local_files_only=True,
                                         model_kwargs={'use_safetensors':True})
                 bge.max_seq_length=config['max_text_tokens']
+                if config.get('representation_policy') == 'structure-context-v1':
+                    for text_input in payload['texts']:
+                        ids = bge.tokenizer(text_input, truncation=False, verbose=False)['input_ids']
+                        if len(ids) > bge.max_seq_length:
+                            raise IngestionError('RESOURCE_LIMIT')
                 clip=CLIPModel.from_pretrained(config['clip_path'],local_files_only=True).cuda().eval()
                 processor=CLIPProcessor.from_pretrained(config['clip_path'],local_files_only=True)
                 text=bge.encode(payload['texts'],batch_size=config['text_batch'],normalize_embeddings=True,show_progress_bar=False).tolist()

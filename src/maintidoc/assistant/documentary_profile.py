@@ -30,6 +30,7 @@ _PROFILES = {
 }
 _OPTIONAL = ("VLM_DIGEST", "OLLAMA_STORE", "MEMORY_HEADROOM_GB", "MEMORY_COSTS_FILE")
 _OPTIONAL_ENUMS = {
+    "CPU_SCHEDULING": {"default", "performance"},
     "CPU_FIRST_PREWARM": {"0", "1"},
     "MEMORY_ADMISSION": {"legacy", "measured"},
     "CANDIDATE_CHANNEL_SHORTLIST": {"0", "1"},

@@ -141,6 +141,11 @@ class RuntimeManifestCache:
         self._handles = []
         self._invalid = False
 
+    @property
+    def invalidated(self):
+        # The fail-closed flag is monotonic over the lifetime of this cache.
+        return self._invalid
+
     def get(self, config, expected_models):
         with self._lock:
 
@@ -169,6 +174,8 @@ class RuntimeManifestCache:
                     if (current_span := ACTIVE.get()) is not None:
                         current_span.inner_failure(error)
                     self._invalid = True
+                    from maintidoc.assistant.worker_manager import residency_event
+                    residency_event("manifest_invalidated")
                     raise IngestionError(
                         "CONSISTENCY_FAILED"
                     ) from None

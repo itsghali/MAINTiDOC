@@ -48,11 +48,11 @@ class Governance:
         self.store=SessionStore(self.root/'documentary-v3',codec=self.codec)
 
     @contextmanager
-    def db(self):
+    def db(self,*,write=True):
         try:
             conn=sqlite3.connect(self.path,timeout=5);conn.execute('PRAGMA secure_delete=ON');conn.execute('PRAGMA max_page_count=16384')
             try:
-                conn.execute('BEGIN IMMEDIATE');yield conn;conn.commit()
+                conn.execute('BEGIN IMMEDIATE' if write else 'BEGIN');yield conn;conn.commit()
             finally:conn.close()
         except sqlite3.Error:raise SecurityError('GOVERNANCE_UNAVAILABLE',503) from None
     def actor(self,subject):return hmac_digest(self.hmac_key,'quota:',subject)
@@ -62,7 +62,7 @@ class Governance:
         placeholders=','.join('?' for _ in candidates)
         return conn.execute(f'SELECT 1 FROM erased_subjects WHERE actor IN ({placeholders})',candidates).fetchone() is not None
     def assert_not_erased(self,subject):
-        with self.db() as conn:
+        with self.db(write=False) as conn:
             if self._is_erased(conn,subject):
                 raise SecurityError('ACCESS_DENIED',403)
     def reserve(self,subject,kind,count=1,*,reservation=None):

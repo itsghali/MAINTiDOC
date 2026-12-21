@@ -27,7 +27,7 @@ def processes():
               "SilentlyContinue; if ($p) { [pscustomobject]@{pid=$_.ProcessId; ppid=$_.ParentProcessId; "
               "name=$_.Name; private=$p.PrivateMemorySize64; ws=$p.WorkingSet64; "
               "worker=([string]$_.CommandLine -match 'maintidoc\\.assistant\\.(cpu_)?worker'); "
-              "server=([string]$_.CommandLine -match 'serve_s2\\.py')} } } | ConvertTo-Json -Compress")
+              "server=([string]$_.CommandLine -match '(serve_s2|r4_serve)\\.py')} } } | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True,
                              text=True, timeout=60).stdout.strip()
@@ -57,11 +57,19 @@ def snapshot():
                       physical_available_mib=round(snap.physical_available_bytes / MIB, 1))
     procs = processes()
     if procs is not None:
-        record['processes'] = [dict(pid=p['pid'], ppid=p['ppid'], name=p['name'],
-                                    role='server' if p.get('server') else 'model_worker' if p.get('worker')
-                                    else 'qwen_runner' if p['name'] == 'llama-server.exe' else 'other',
-                                    private_mib=round(p['private'] / MIB, 1), working_set_mib=round(p['ws'] / MIB, 1))
-                               for p in procs if p.get('server') or p.get('worker') or p['name'] != 'python.exe']
+        record['processes'] = []
+        for p in procs:
+            # A process can exit between the CIM inventory and reading its counters.
+            if not isinstance(p, dict) or not (p.get('server') or p.get('worker')
+                                               or p.get('name') in ('ollama.exe', 'llama-server.exe')):
+                continue
+            if not all(isinstance(p.get(k), int) for k in ('pid', 'ppid', 'private', 'ws')):
+                record['partial_process_sample'] = True
+                continue
+            record['processes'].append(dict(pid=p['pid'], ppid=p['ppid'], name=p.get('name'),
+                role='server' if p.get('server') else 'model_worker' if p.get('worker')
+                else 'qwen_runner' if p.get('name') == 'llama-server.exe' else 'other',
+                private_mib=round(p['private'] / MIB, 1), working_set_mib=round(p['ws'] / MIB, 1)))
     record['gpu'] = gpu()
     return record
 
@@ -85,11 +93,19 @@ def preflight(output):
 
 def sample(output, stop_file, interval):
     with open(output, 'a', encoding='utf-8') as handle:
-        while not Path(stop_file).exists():
-            handle.write(json.dumps(snapshot()) + '\n')
+        while True:
+            final = Path(stop_file).exists()
+            try:
+                row = snapshot()
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                row = dict(t=time.time(), sample_error=type(exc).__name__)
+            if final:
+                row['final'] = True
+            handle.write(json.dumps(row) + '\n')
             handle.flush()
+            if final:
+                return
             time.sleep(interval)
-        handle.write(json.dumps(dict(snapshot(), final=True)) + '\n')
 
 
 def runtime_copy(source, target, run_dir, overrides, *, preserve_quota=False):

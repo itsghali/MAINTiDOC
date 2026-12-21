@@ -88,6 +88,9 @@ class Config:
     job_memory_bytes: int = 8 * 1024**3
 
     def validate(self):
+        from .structure import SCHEMA
+        if self.schema_revision == SCHEMA and not self.enhanced_layout:
+            raise IngestionError("INVALID_CONFIG")
         if type(self.enhanced_layout) is not bool:
             raise IngestionError("INVALID_CONFIG")
         if type(self.optimized_extraction) is not bool:

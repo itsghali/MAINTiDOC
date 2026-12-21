@@ -203,6 +203,18 @@ def test_completed_job_after_restart_loads_without_effect(jobs):
     fresh=Jobs(s.gov,b,executor=Deferred());assert fresh.view(a,v['job_id'])['result']['session_id']=='a'*32
     assert b.effects==before
 
+
+def test_status_only_completed_job_does_not_reconstruct_answer(jobs, monkeypatch):
+    service,queue,backend,app=jobs
+    jid=service.submit(app,'Question de test')['job_id']
+    queue.run()
+
+    def unexpected(*args):
+        pytest.fail('Status poll opened a saved answer')
+
+    monkeypatch.setattr(backend,'load',unexpected)
+    assert service.view(app,jid,include_result=False)==dict(job_id=jid,status='COMPLETE')
+
 def test_expired_job_refused_and_purged_with_governance(jobs):
     s,q,b,a=jobs;v=s.submit(a,'Q')
     with s.gov.db() as c:c.execute('UPDATE jobs SET expires=0')

@@ -79,7 +79,8 @@ export class MaintidocApiClient {
         cache: 'no-store',
         ...options,
       });
-    } catch {
+    } catch (error) {
+      if (options.signal?.aborted) throw error;
       throw new ApiClientError('Connexion indisponible. Réessayez.', 0, 'NETWORK_ERROR');
     }
     if (startedEpoch !== this.epoch) {
@@ -107,7 +108,11 @@ export class MaintidocApiClient {
             : 'Traitement indisponible. Réessayez.';
       throw new ApiClientError(ERROR_MESSAGES[code] ?? fallback, response.status, code);
     }
-    return (await response.json()) as T;
+    const result = (await response.json()) as T;
+    if (startedEpoch !== this.epoch || options.signal?.aborted) {
+      throw new DOMException('Requête annulée.', 'AbortError');
+    }
+    return result;
   }
 
   private jsonPost<T>(url: string, body: unknown): Promise<T> {
@@ -165,13 +170,26 @@ export class MaintidocApiClient {
 
   getConversation(
     conversationId: string,
-    options?: { includeCompletedAnswers?: boolean }
+    options?: { includeCompletedAnswers?: boolean; answerLimit?: number; signal?: AbortSignal }
   ): Promise<Conversation> {
-    const query =
-      options?.includeCompletedAnswers === false ? '?include_completed_answers=false' : '';
+    const params = new URLSearchParams();
+    if (options?.includeCompletedAnswers === false) params.set('include_completed_answers', 'false');
+    if (options?.answerLimit) params.set('answer_limit', String(options.answerLimit));
     return this.request<Conversation>(
-      '/api/v1/conversations/' + encodeURIComponent(conversationId) + query
+      '/api/v1/conversations/' + encodeURIComponent(conversationId) + (params.size ? '?' + params : ''),
+      { signal: options?.signal }
     );
+  }
+
+  getTurn(conversationId: string, turnId: string, signal?: AbortSignal): Promise<TurnSubmissionResponse> {
+    return this.request<TurnSubmissionResponse>(
+      '/api/v1/conversations/' + encodeURIComponent(conversationId) + '/turns/' + encodeURIComponent(turnId),
+      { signal }
+    );
+  }
+
+  getJobStatus(jobId: string, signal: AbortSignal): Promise<{ status: string }> {
+    return this.request('/api/v1/jobs/' + encodeURIComponent(jobId) + '?include_result=false', { signal });
   }
 
   uploadPhoto(file: File): Promise<{ id: string; sha256: string }> {
@@ -213,7 +231,7 @@ export class MaintidocApiClient {
         encodeURIComponent(conversationId) +
         '/turns/' +
         encodeURIComponent(turnId) +
-        '/cancel',
+        '/cancel?include_completed_answers=false',
       {
         method: 'POST',
         headers: { 'X-CSRF-Token': this.csrf },

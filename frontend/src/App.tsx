@@ -8,6 +8,7 @@ import type {
   SessionInfo,
   Turn,
   TurnState,
+  TurnSubmissionResponse,
   VerifiedEvidence,
 } from './shared/api/types';
 import { detectPlatform } from './shared/platform/platform';
@@ -34,21 +35,22 @@ const MAX_TRANSIENT_RECHECKS = 8;
 /** Elapsed polling duration after which an active turn displays a clear long-wait hint. */
 const ACTIVE_POLL_SLOW_MS = 120_000;
 
-function mergePolledConversation(prev: Conversation | null, next: Conversation): Conversation {
-  if (!prev || prev.conversation_id !== next.conversation_id) return next;
-  const prevById = new Map(prev.turns.map((t) => [t.turn_id, t]));
+function withoutAnswers(conversation: Conversation | null): Conversation | null {
+  if (!conversation) return null;
   return {
-    ...next,
-    turns: next.turns.map((t) => {
-      if (t.state === 'complete' && !t.verified_answer && !t.error && t.session_id) {
-        const prior = prevById.get(t.turn_id);
-        if (prior && prior.session_id === t.session_id && prior.verified_answer) {
-          return { ...t, verified_answer: prior.verified_answer };
-        }
-      }
-      return t;
-    }),
+    ...conversation,
+    source_refs: [],
+    turns: conversation.turns.map((turn) => ({ ...turn, verified_answer: null })),
   };
+}
+
+function updateTurn(convo: Conversation | null, result: TurnSubmissionResponse): Conversation | null {
+  if (!convo || convo.conversation_id !== result.conversation_id || convo.revision > result.revision) {
+    return convo;
+  }
+  const turns = convo.turns.filter((turn) => turn.turn_id !== result.turn.turn_id);
+  turns.push(result.turn);
+  return { ...convo, revision: result.revision, turns: turns.sort((a, b) => a.sequence - b.sequence) };
 }
 
 function needsRecheck(turn: Turn): boolean {
@@ -61,10 +63,7 @@ function needsRecheck(turn: Turn): boolean {
   );
 }
 
-/** Status banner text once no turn is active: success only for a verified, complete last turn. */
-function settledStatus(convo: Conversation, recheckTimedOut = false): string {
-  const last = convo.turns.length > 0 ? convo.turns[convo.turns.length - 1] : null;
-  if (!last) return '';
+function settledStatus(last: Turn, recheckTimedOut = false): string {
   if (last.state === 'complete' && last.verified_answer) {
     return 'Réponse vérifiée disponible.';
   }
@@ -105,9 +104,16 @@ export function App() {
   const [healthStatus, setHealthStatus] = useState<HealthStatus['status'] | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
   const selectedIdRef = useRef<string | null>(null);
-  selectedIdRef.current = selectedId;
+  const readRef = useRef<{ id: string; controller: AbortController; promise: Promise<Conversation> } | null>(null);
+  const pollRef = useRef<AbortController | null>(null);
+  const previousTurnRef = useRef<AbortController | null>(null);
 
   const resetAuthenticatedState = useCallback(() => {
+    readRef.current?.controller.abort();
+    readRef.current = null;
+    pollRef.current?.abort();
+    previousTurnRef.current?.abort();
+    selectedIdRef.current = null;
     setSession(null);
     setConversations([]);
     setSelectedId(null);
@@ -127,7 +133,12 @@ export function App() {
   );
 
   const handleError = useCallback((err: unknown) => {
+    if (err instanceof DOMException && err.name === 'AbortError') return;
     if (err instanceof ApiClientError) {
+      if (err.status === 403 || err.status === 503) {
+        setActiveConversation(withoutAnswers);
+        setSelectedEvidence(null);
+      }
       setStatus(err.message);
       return;
     }
@@ -147,11 +158,26 @@ export function App() {
 
   const openConversation = useCallback(
     async (conversationId: string) => {
+      if (readRef.current?.id === conversationId) return readRef.current.promise;
+      readRef.current?.controller.abort();
+      pollRef.current?.abort();
+      previousTurnRef.current?.abort();
+      selectedIdRef.current = conversationId;
       setSelectedId(conversationId);
       setSelectedEvidence(null);
-      const convo = await api.getConversation(conversationId);
-      setActiveConversation(convo);
-      return convo;
+      setActiveConversation(null);
+      const controller = new AbortController();
+      const promise = api.getConversation(conversationId, { answerLimit: 5, signal: controller.signal });
+      readRef.current = { id: conversationId, controller, promise };
+      try {
+        const convo = await promise;
+        if (!controller.signal.aborted) {
+          setActiveConversation(convo.turns.some(isActiveTurn) ? withoutAnswers(convo) : convo);
+        }
+        return convo;
+      } finally {
+        if (readRef.current?.controller === controller) readRef.current = null;
+      }
     },
     [api]
   );
@@ -241,80 +267,80 @@ export function App() {
     };
   }, [sessionSubject, refreshSession]);
 
-  const hasPendingTurn = Boolean(activeConversation?.turns.some(isActiveTurn));
-  const hasRecheckTurn = Boolean(activeConversation?.turns.some(needsRecheck));
-  const shouldPoll = hasPendingTurn || hasRecheckTurn;
+  const pendingTurn = activeConversation?.turns.find(isActiveTurn);
+  const lastTurn = activeConversation?.turns[activeConversation.turns.length - 1];
+  const pollTurnId = pendingTurn?.turn_id ?? (lastTurn && needsRecheck(lastTurn) ? lastTurn.turn_id : null);
+  const pollJobId = pendingTurn?.job_id;
+  const hasPendingTurn = Boolean(pendingTurn);
 
   useEffect(() => {
-    if (!sessionSubject || !selectedId || !shouldPoll) return;
-    let cancelled = false;
+    if (!sessionSubject || !selectedId || !pollTurnId) return;
+    const controller = new AbortController();
+    pollRef.current = controller;
     let timer: number | undefined;
     let transientRechecks = 0;
     const pollStartedAt = Date.now();
 
     const poll = async () => {
       try {
-        const lightPoll = hasPendingTurn;
-        let convo = await api.getConversation(
-          selectedId,
-          lightPoll ? { includeCompletedAnswers: false } : undefined
-        );
-        if (cancelled) return;
-        if (lightPoll && !convo.turns.some(isActiveTurn)) {
-          // The settled job view already re-authorized its answer. Render it now,
-          // then re-authorize every older turn before treating the read as final.
-          setActiveConversation((prev) => mergePolledConversation(prev, convo));
-          try {
-            convo = await api.getConversation(selectedId);
-          } catch (error) {
-            if (error instanceof ApiClientError && error.status === 403) {
-              setActiveConversation(null);
+        if (pollJobId) {
+          const job = await api.getJobStatus(pollJobId, controller.signal);
+          if (controller.signal.aborted) return;
+          if (job.status === 'QUEUED' || job.status === 'RUNNING' || job.status === 'CANCELLING') {
+            const state = job.status.toLowerCase() as TurnState;
+            setActiveConversation((prev) => prev && ({
+              ...prev,
+              turns: prev.turns.map((turn) =>
+                turn.turn_id === pollTurnId && isActiveTurn(turn) && turn.state !== 'cancelling'
+                  ? { ...turn, state }
+                  : turn
+              ),
+            }));
+            if (Date.now() - pollStartedAt >= ACTIVE_POLL_SLOW_MS) {
+              setStatus('Traitement long en cours. Vous pouvez actualiser ou annuler le tour.');
             }
-            throw error;
+            timer = window.setTimeout(() => void poll(), 1250);
+            return;
           }
-          if (cancelled) return;
         }
-        setActiveConversation((prev) =>
-          lightPoll ? mergePolledConversation(prev, convo) : convo
-        );
-        if (!convo.turns.some(isActiveTurn)) {
-          // A finished turn whose answer hit a transient read error is read again (bounded)
-          // instead of freezing the banner on that error.
-          if (convo.turns.some(needsRecheck) && transientRechecks < MAX_TRANSIENT_RECHECKS) {
+        const update = await api.getTurn(selectedId, pollTurnId, controller.signal);
+        if (controller.signal.aborted) return;
+        const { turn } = update;
+        setActiveConversation((prev) => updateTurn(prev, update));
+        if (!isActiveTurn(turn)) {
+          if (needsRecheck(turn) && transientRechecks < MAX_TRANSIENT_RECHECKS) {
             transientRechecks += 1;
             setStatus('Vérification de la réponse…');
           } else {
-            const timedOut =
-              convo.turns.some(needsRecheck) && transientRechecks >= MAX_TRANSIENT_RECHECKS;
-            setStatus(settledStatus(convo, timedOut));
-            void loadSidebar().catch(() => {});
+            setStatus(settledStatus(turn, needsRecheck(turn)));
             return;
           }
         } else if (Date.now() - pollStartedAt >= ACTIVE_POLL_SLOW_MS) {
           setStatus('Traitement long en cours. Vous pouvez actualiser ou annuler le tour.');
         }
       } catch (err) {
-        if (cancelled) return;
+        if (controller.signal.aborted) return;
         handleError(err);
+        if (err instanceof ApiClientError && (err.status === 401 || err.status === 403)) return;
       }
-      if (!cancelled) {
+      if (!controller.signal.aborted) {
         timer = window.setTimeout(() => {
           void poll();
-        }, 1500);
+      }, 1250);
       }
     };
 
     timer = window.setTimeout(() => {
       void poll();
-    }, 1500);
+    }, 250);
 
     return () => {
-      cancelled = true;
+      controller.abort();
       if (timer !== undefined) {
         window.clearTimeout(timer);
       }
     };
-  }, [api, handleError, hasPendingTurn, shouldPoll, loadSidebar, selectedId, sessionSubject]);
+  }, [api, handleError, pollJobId, pollTurnId, selectedId, sessionSubject]);
 
   const handleCreateConversation = async () => {
     if (creatingConversation) return;
@@ -322,11 +348,15 @@ export function App() {
     setCreatingConversation(true);
     try {
       const created = await api.createConversation(platform.channel);
+      readRef.current?.controller.abort();
+      readRef.current = null;
+      pollRef.current?.abort();
+      previousTurnRef.current?.abort();
+      selectedIdRef.current = created.conversation_id;
       setSelectedId(created.conversation_id);
-      setActiveConversation(null);
+      setActiveConversation({ ...created, turns: [], session_refs: [], source_refs: [] });
       setSelectedEvidence(null);
-      await loadSidebar();
-      await openConversation(created.conversation_id);
+      setConversations((items) => [created, ...items]);
     } catch (err) {
       handleError(err);
     } finally {
@@ -346,16 +376,22 @@ export function App() {
   const handleSubmitTurn = async (event: React.FormEvent) => {
     event.preventDefault();
     const trimmed = question.trim();
-    if (!trimmed || submitting) return;
+    if (!trimmed || submitting || (selectedId && !activeConversation)) return;
 
     setSubmitting(true);
     setStatus('Enregistrement de votre demande…');
+    setActiveConversation(withoutAnswers);
+    setSelectedEvidence(null);
+    previousTurnRef.current?.abort();
     try {
       let targetConversationId = selectedId;
       if (!targetConversationId) {
         const created = await api.createConversation(platform.channel);
         targetConversationId = created.conversation_id;
+        selectedIdRef.current = targetConversationId;
         setSelectedId(targetConversationId);
+        setActiveConversation({ ...created, turns: [], session_refs: [], source_refs: [] });
+        setConversations((items) => [created, ...items]);
       }
 
       let photoId: string | null = null;
@@ -364,7 +400,7 @@ export function App() {
         photoId = uploaded.id;
       }
 
-      await api.submitTurn(targetConversationId, {
+      const update = await api.submitTurn(targetConversationId, {
         request_id: createRequestId(),
         question: trimmed,
         photo_id: photoId,
@@ -377,12 +413,11 @@ export function App() {
         photoInputRef.current.value = '';
       }
 
-      const [convo] = await Promise.all([
-        api.getConversation(targetConversationId),
-        loadSidebar(),
-      ]);
-      setActiveConversation(convo);
-      setStatus(convo.turns.some(isActiveTurn) ? 'Demande en cours de traitement.' : settledStatus(convo));
+      if (selectedIdRef.current === targetConversationId) {
+        setActiveConversation((prev) => updateTurn(prev, update));
+        setStatus(isActiveTurn(update.turn) ? 'Demande en cours de traitement.' : settledStatus(update.turn));
+      }
+      void api.listConversations().then(setConversations).catch(handleError);
     } catch (err) {
       handleError(err);
     } finally {
@@ -394,13 +429,29 @@ export function App() {
     setCancellingTurnId(turnId);
     try {
       const updated = await api.cancelTurn(conversationId, turnId);
-      setActiveConversation(updated);
-      setStatus('Annulation demandée. L’étape en cours peut se terminer.');
-      await loadSidebar();
+      if (selectedIdRef.current === conversationId) {
+        setActiveConversation((prev) => prev && prev.revision > updated.revision ? prev : updated);
+        setSelectedEvidence(null);
+        setStatus('Annulation demandée. L’étape en cours peut se terminer.');
+      }
     } catch (err) {
       handleError(err);
     } finally {
       setCancellingTurnId(null);
+    }
+  };
+
+  const handleLoadAnswer = async (conversationId: string, turnId: string) => {
+    previousTurnRef.current?.abort();
+    const controller = new AbortController();
+    previousTurnRef.current = controller;
+    try {
+      const update = await api.getTurn(conversationId, turnId, controller.signal);
+      if (!controller.signal.aborted && selectedIdRef.current === conversationId) {
+        setActiveConversation((prev) => updateTurn(prev, update));
+      }
+    } catch (err) {
+      if (!controller.signal.aborted) handleError(err);
     }
   };
 
@@ -629,6 +680,13 @@ export function App() {
                       </div>
                     )}
 
+                    {turn.state === 'complete' && !turn.verified_answer && !hasPendingTurn && (
+                      <button type="button" className="button-secondary"
+                        onClick={() => void handleLoadAnswer(activeConversation.conversation_id, turn.turn_id)}>
+                        Afficher la réponse
+                      </button>
+                    )}
+
                     {turn.verified_answer && (
                       <div className="answer-block">
                         {turn.verified_answer.retrieval_degraded && (
@@ -762,7 +820,7 @@ export function App() {
                 />
 
                 <div className="composer-actions">
-                  <button type="submit" disabled={submitting || creatingConversation || hasPendingTurn}>
+                  <button type="submit" disabled={submitting || creatingConversation || hasPendingTurn || Boolean(selectedId && !activeConversation)}>
                     {submitting ? 'Envoi…' : 'Envoyer'}
                   </button>
                 </div>

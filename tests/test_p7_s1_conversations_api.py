@@ -655,7 +655,8 @@ def test_documentary_load_serializes_same_session_reads(monkeypatch):
     store_lock = threading.Lock()
     calls = {'n': 0}
 
-    def fake_load_session(_settings, sid, *, app):
+    def fake_load_session(_settings, sid, *, app, terminal_read):
+        assert terminal_read is True
         # Mirrors SessionStore.lock(timeout=0): a second concurrent holder is refused immediately.
         if not store_lock.acquire(blocking=False):
             raise IngestionError('RESOURCE_LIMIT')

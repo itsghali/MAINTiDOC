@@ -8,6 +8,7 @@ def main():
     parser=argparse.ArgumentParser();parser.add_argument('--runtime',type=Path,required=True)
     args=parser.parse_args();config=json.loads(args.runtime.read_text(encoding='utf-8'))
     logger=logging.getLogger('maintidoc.security.oidc');logger.setLevel(logging.INFO);logger.addHandler(logging.StreamHandler())
+    runtime_logger=logging.getLogger('maintidoc.runtime.residency');runtime_logger.setLevel(logging.INFO);runtime_logger.addHandler(logging.StreamHandler())
     os.environ.update(config)
     os.environ.setdefault('MAINTIDOC_STARTUP_PREWARM', '1')
     origin=urlsplit(config['MAINTIDOC_WEB_ORIGIN'])

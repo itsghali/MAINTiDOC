@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from dataclasses import dataclass, field
 import hashlib
+from http.cookiejar import CookieJar, DefaultCookiePolicy
 import json
 import logging
 import os
@@ -16,7 +17,8 @@ from cryptography.fernet import Fernet, InvalidToken
 import httpx
 from filelock import FileLock,Timeout
 
-from .identity import Authenticator, SecurityError, read_json
+from maintidoc.observability import observed, span
+from .identity import Authenticator, SecurityError
 
 COOKIE='maintidoc_session'
 STATE_COOKIE='maintidoc_login'
@@ -57,21 +59,36 @@ class OIDCSettings:
                    subject_hmac_keys=os.getenv('MAINTIDOC_SUBJECT_HMAC_KEYS') or None)
 
 
+class _NoCookies(DefaultCookiePolicy):
+    def set_ok(self, cookie, request):
+        return False
+
+
 class Keycloak:
     def __init__(self,settings,config):
         self.settings=settings;self.config=config
         self.base=settings.issuer.rstrip('/')+'/protocol/openid-connect/'
         self._client_lock=threading.Lock()
         self._client=None
+        self._closed=False
 
     def _transport(self):
         # Keep only the HTTP connection pool. Every call still checks the target,
         # contacts Keycloak, and validates the fresh response. httpx.Client is
         # thread-safe; initialization is serialized for concurrent first requests.
         with self._client_lock:
+            if self._closed:
+                raise SecurityError('AUTHORITY_UNAVAILABLE',503)
             if self._client is None:
-                self._client=httpx.Client(timeout=5,trust_env=False,follow_redirects=False)
+                self._client=httpx.Client(timeout=5,trust_env=False,follow_redirects=False,
+                                          cookies=CookieJar(policy=_NoCookies()))
             return self._client
+
+    def close(self):
+        with self._client_lock:
+            self._closed=True
+            if self._client is not None:
+                self._client.close()
 
     def call(self,endpoint,*,form=None):
         if endpoint not in {'certs','token','token/introspect','logout'}:
@@ -95,6 +112,7 @@ class Keycloak:
         except (httpx.HTTPError,ValueError,TypeError):
             raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
 
+    @observed('auth.keycloak_jwks')
     def refresh_keys(self):
         value=self.call('certs')
         if not isinstance(value,dict) or not isinstance(value.get('keys'),list):
@@ -149,6 +167,7 @@ class WebSessions:
             raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
 
     def pack(self,value):return self.cipher.encrypt(json.dumps(value).encode())
+    @observed('auth.session_decrypt')
     def unpack(self,value):
         try:return json.loads(self.cipher.decrypt(value))
         except (InvalidToken,ValueError,TypeError):raise SecurityError('AUTHORITY_UNAVAILABLE',503) from None
@@ -199,18 +218,27 @@ class WebSessions:
             conn.execute('INSERT INTO web_sessions VALUES (?,?,?)',(fingerprint(cookie),self.pack(record),int(time.time())+self.config.session_seconds))
         return cookie
 
-    def record(self,cookie):
+    @observed('auth.session_db_read')
+    def _session_row(self,cookie,*,include_payload=True):
         if not isinstance(cookie,str) or not 20<=len(cookie)<=128:raise SecurityError('AUTHENTICATION_REQUIRED',401)
+        columns='payload,expires' if include_payload else 'expires'
         with self.db() as conn:
-            row=conn.execute('SELECT * FROM web_sessions WHERE id=?',(fingerprint(cookie),)).fetchone()
-            if row is None or row['expires']<=time.time():raise SecurityError('AUTHENTICATION_REQUIRED',401)
-            record=self.unpack(row['payload'])
-        _,stamp=read_json(self.settings.authority_file)
-        if stamp!=record['policy_stamp']:raise SecurityError('ACCESS_DENIED',403)
+            row=conn.execute(f'SELECT {columns} FROM web_sessions WHERE id=?',(fingerprint(cookie),)).fetchone()
+        if row is None or row['expires']<=time.time():raise SecurityError('AUTHENTICATION_REQUIRED',401)
+        return row
+
+    def record(self,cookie):
+        row=self._session_row(cookie)
+        record=self.unpack(row['payload'])
+        self.auth.assert_policy(record['policy_stamp'])
         return row,record
 
+    def check_local(self,cookie,identity):
+        self._session_row(cookie,include_payload=False)
+        self.auth.assert_policy(identity.policy_stamp)
+        self.auth.assert_keys(identity.key_stamp)
+
     def resolve(self,cookie):
-        from maintidoc.observability import span
         with span('auth.session_resolve'):
             row,record=self.record(cookie)
             # Network calls never hold a SQLite transaction or global session lock.
@@ -218,23 +246,24 @@ class WebSessions:
             # A valid access token may expire during introspection/revalidation.
             # Refresh the server session before that boundary; never accept an
             # expired JWT for a business response or extend the absolute session.
-            data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
+            data,key_stamp=self.auth.signed_claims(record['access_token'],allow_expired=True)
             if data['exp']>time.time()+30:
                 with span('auth.token_validate'):
-                    who=self.auth.verify(record['access_token'])
+                    who=self.auth._identity_from_claims(data,key_stamp)
             else:
                 try:
                     with FileLock(self.refresh_locks/(fingerprint(cookie)+'.lock'),timeout=10,thread_local=False):
                         row,record=self.record(cookie)
-                        data,_=self.auth.signed_claims(record['access_token'],allow_expired=True)
+                        data,key_stamp=self.auth.signed_claims(record['access_token'],allow_expired=True)
                         if data['exp']>time.time()+30:
                             with span('auth.token_validate'):
-                                who=self.auth.verify(record['access_token'])
+                                who=self.auth._identity_from_claims(data,key_stamp)
                         else:
                             value=self.provider.call('token',form=dict(grant_type='refresh_token',refresh_token=record['refresh_token']))
                             if not isinstance(value,dict):raise SecurityError('AUTHORITY_UNAVAILABLE',503)
                             with span('auth.token_validate'):
-                                who=self.auth.verify(value.get('access_token'))
+                                data,key_stamp=self.auth.signed_claims(value.get('access_token'))
+                                who=self.auth._identity_from_claims(data,key_stamp)
                             if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:raise SecurityError('AUTHENTICATION_REQUIRED',401)
                             next_refresh=value.get('refresh_token')
                             if not isinstance(next_refresh,str) or not next_refresh:raise SecurityError('AUTHENTICATION_REQUIRED',401)
@@ -247,9 +276,13 @@ class WebSessions:
             if who.subject!=record['subject'] or who.policy_stamp!=record['policy_stamp']:
                 raise SecurityError('ACCESS_DENIED',403)
             self.provider.active(record['access_token'])
-            with span('auth.token_validate'):
-                self.auth.revalidate(record['access_token'],who)
-            self.record(cookie)  # Logout/revocation during introspection still wins.
+            # Re-read authority and the live session after the network call.
+            # The same signed bytes need no second signature check if the keys
+            # are unchanged and the verified expiry still holds.
+            now=time.time()
+            if data['exp']<=now or data['iat']>now or data.get('nbf',data['iat'])>now:
+                raise SecurityError('AUTHENTICATION_REQUIRED',401)
+            self.check_local(cookie,who)
             return record['access_token'],who,record['csrf']
 
     def guard(self,cookie,token,identity):
@@ -277,3 +310,8 @@ class WebSessions:
         with self.db(write=True) as conn:
             count=conn.execute('DELETE FROM login_states WHERE expires<=?',(now,)).rowcount
             return count+conn.execute('DELETE FROM web_sessions WHERE expires<=?',(now,)).rowcount
+
+    def close(self):
+        close=getattr(self.provider,'close',None)
+        if close is not None:
+            close()

@@ -12,6 +12,7 @@ import sys
 from importlib.metadata import version
 
 from maintidoc.assistant import worker
+from maintidoc.assistant.cpu_scheduling import configure_worker, measure_stage
 from maintidoc.config import get_cpu_settings, get_rerank_batch_size, RERANK_BATCH_SIZES
 
 MODULE_IMPORTED = perf_counter()
@@ -224,11 +225,11 @@ def run(payload, *, load_only=False, measurements=None):
         else "reranker"
     )
 
-    model = admitted_asset(
-        kind,
-        payload["paths"],
-        measurements
-    )
+    if kind in worker.CACHE:
+        model = admitted_asset(kind, payload["paths"], measurements)
+    else:
+        with measure_stage(measurements, "asset_load"):
+            model = admitted_asset(kind, payload["paths"], measurements)
 
     with worker.operation(
         "runtime_configuration", "MODEL_UNAVAILABLE"
@@ -244,7 +245,7 @@ def run(payload, *, load_only=False, measurements=None):
     admit_inference(kind, payload, measurements)
     inference_started = perf_counter()
 
-    with torch.inference_mode():
+    with measure_stage(measurements, "inference"), torch.inference_mode():
 
         if kind == "bge":
 
@@ -296,7 +297,8 @@ def run(payload, *, load_only=False, measurements=None):
 
     elapsed = perf_counter() - started
 
-    from maintidoc.assistant.memory_admission import read_system_memory
+    from maintidoc.assistant.memory_admission import read_system_memory, read_process_memory
+    measurements.update(read_process_memory())
     memory = read_system_memory()
     if memory is not None:
         measurements['commit_available_bytes'] = memory.available_commit_bytes
@@ -330,6 +332,7 @@ def guarded(payload, **kwargs):
             worker.CACHE.clear()
             worker.STAMP = None
         gc.collect()
+        result['resident'] = sorted(worker.CACHE)
         return result
 
 
@@ -343,13 +346,15 @@ def main(*, asset_probe=False):
 
     helper_offline()
 
-    imports_started = perf_counter()
     try:
-        with worker.operation("library_import", "MODEL_UNAVAILABLE"):
+        with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
+            settings = get_cpu_settings()
+            placement = configure_worker(settings.threads)
+        imports_started = perf_counter()
+        with measure_stage(placement, "torch_import"), worker.operation("library_import", "MODEL_UNAVAILABLE"):
             import torch
         torch_imported = perf_counter()
         with worker.operation("runtime_configuration", "MODEL_UNAVAILABLE"):
-            settings = get_cpu_settings()
             torch.set_num_threads(settings.threads)
             torch.set_num_interop_threads(settings.interop_threads)
             if torch.cuda.is_available():
@@ -364,12 +369,14 @@ def main(*, asset_probe=False):
     # Same bounded request/response protocol as CUDA.
     # This replacement is confined to the CPU subprocess.
 
-    startup = dict(worker_startup_seconds=perf_counter() - BOOT_STARTED,
+    startup = dict(**placement, worker_startup_seconds=perf_counter() - BOOT_STARTED,
                    child_module_entered_at=BOOT_STARTED,
                    worker_module_import_seconds=MODULE_IMPORTED - BOOT_STARTED,
                    worker_environment_setup_seconds=imports_started - MODULE_IMPORTED,
                    torch_import_seconds=torch_imported - imports_started,
-                   torch_configuration_seconds=perf_counter() - torch_imported)
+                   torch_configuration_seconds=perf_counter() - torch_imported,
+                   cpu_threads=settings.threads, cpu_interop_threads=settings.interop_threads,
+                   rerank_batch_size=get_rerank_batch_size())
     if asset_probe:
         from maintidoc.assistant.asset_diagnostics import probe
         def handle(payload):

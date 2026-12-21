@@ -22,6 +22,7 @@ from maintidoc.assistant.budget import Budget
 from maintidoc.assistant.grounding import receipt
 from maintidoc.assistant.orchestration import Ports, TicketDraft, build_graph
 from maintidoc.ingestion.model import IngestionError, canonical, digest
+from maintidoc.observability import observed
 
 PAUSE='interruption_approbation_humaine'
 
@@ -111,6 +112,7 @@ class SessionStore:
                     conn.execute('CREATE TABLE IF NOT EXISTS private_jobs(session_id TEXT PRIMARY KEY,job_id TEXT NOT NULL,published INTEGER NOT NULL DEFAULT 0)')
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
 
+    @observed('session.connect')
     def connect(self):
         conn=sqlite3.connect(self.path,timeout=5,check_same_thread=False)
         conn.row_factory=sqlite3.Row
@@ -183,7 +185,7 @@ class SessionStore:
                     (self.owner_key(owner),document_sha)) if not self.codec or conn.execute('SELECT 1 FROM private_expiry WHERE id=? AND expires>?',(r['id'],time.time())).fetchone()]
         except sqlite3.Error:raise IngestionError('STORAGE_UNAVAILABLE') from None
 
-    def record(self,conn,owner,session_id,guard,runtime_stamp):
+    def record(self,conn,owner,session_id,guard,runtime_stamp,*,terminal_read=False):
         # Identity checked before decoding payload or reading graph checkpoints.
         row=conn.execute('SELECT * FROM sessions WHERE id=? AND owner=?',(session_id,self.owner_key(owner))).fetchone()
         if row is None:raise IngestionError('ACCESS_DENIED')
@@ -194,7 +196,8 @@ class SessionStore:
         try:result=self.codec.decode(row['payload']) if self.codec else json.loads(row['payload'])
         except (TypeError,ValueError):raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_DECODE_FAILED') from None
         if checksum(result)!=row['payload_sha']:raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_CHECKSUM_MISMATCH')
-        guard(result)
+        if not (terminal_read and self.codec and row['status']=='COMPLETE'):
+            guard(result)
         if result['orchestration']['draft_revision']!=row['revision']:raise IngestionError('CONSISTENCY_FAILED', reason='REVISION_MISMATCH')
         return row,result
 
@@ -207,6 +210,7 @@ class SessionStore:
                            checkpointer=handle.checkpointer,approval_handler=approval_handler)
 
     @staticmethod
+    @observed('session.checkpoint_verify')
     def validate_snapshot(graph,config,row,result,owner=None):
         owner=owner or row['owner']
         snapshot=graph.get_state(config);state=result['orchestration']
@@ -221,14 +225,15 @@ class SessionStore:
             raise IngestionError('CONSISTENCY_FAILED', reason='CHECKPOINT_INVALID')
         return snapshot
 
-    def load(self,owner,session_id,guard,runtime_stamp):
+    def load(self,owner,session_id,guard,runtime_stamp,*,terminal_read=False):
         with self.lock(session_id):
             handle=Handle(self,session_id,owner)
             try:
-                row,result=self.record(handle.conn,owner,session_id,guard,runtime_stamp)
+                row,result=self.record(handle.conn,owner,session_id,guard,runtime_stamp,terminal_read=terminal_read)
                 graph=self._graph(handle,owner,result,guard)
                 self.validate_snapshot(graph,handle.config,row,result,owner)
                 guard(result)
+                self.alive(handle.conn,session_id)
                 return deepcopy(result)
             finally:handle.close()
 

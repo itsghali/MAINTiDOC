@@ -10,11 +10,14 @@ from maintidoc.indexing.model import IndexConfig, modality, vector_hash
 from maintidoc.indexing.service import IndexService
 from maintidoc.indexing.encoder import encode
 from maintidoc.indexing.vectors import COLLECTIONS, point_id
-from maintidoc.chunk_representation import embedding_text, CANDIDATE_POLICY
+from maintidoc.chunk_representation import embedding_text, CANDIDATE_POLICY, STRUCTURE_POLICY
+from maintidoc.ingestion.structure import SCHEMA as STRUCTURE_EXTRACTION
 
 log = logging.getLogger("maintidoc.indexing")
 
 CONTEXT_SCHEMA = "s2-context-v1"
+STRUCTURE_SCHEMA = "r5-index-v1"
+POLICIES = {CONTEXT_SCHEMA: CANDIDATE_POLICY, STRUCTURE_SCHEMA: STRUCTURE_POLICY}
 
 
 @dataclass(frozen=True)
@@ -24,8 +27,7 @@ class ContextIndexConfig(IndexConfig):
 
     def manifest(self):
         if (
-            self.schema_revision != CONTEXT_SCHEMA
-            or self.representation_policy != CANDIDATE_POLICY
+            POLICIES.get(self.schema_revision) != self.representation_policy
             or self.max_text_tokens != 1024
         ):
             raise IngestionError("INVALID_CONFIG")
@@ -63,14 +65,13 @@ def config_from_record(config):
         )
 
     if "representation_policy" not in values:
-        if values.get("schema_revision") == CONTEXT_SCHEMA:
+        if values.get("schema_revision") in POLICIES:
             raise IngestionError("INVALID_CONFIG")
 
         return IndexConfig(**values)
 
     if (
-        values["representation_policy"] != CANDIDATE_POLICY
-        or values.get("schema_revision") != CONTEXT_SCHEMA
+        POLICIES.get(values.get("schema_revision")) != values["representation_policy"]
     ):
         raise IngestionError("INVALID_CONFIG")
 
@@ -108,6 +109,10 @@ class ContextIndexService(IndexService):
         index_id=None
         try:
             row,report=self._source(subject,extraction_generation,write=True)
+            if self.config.representation_policy == STRUCTURE_POLICY and (
+                report["manifest"]["schema_revision"] != STRUCTURE_EXTRACTION
+            ):
+                raise IngestionError("INVALID_CONFIG")
             models=self.config.manifest()
             index_id=str(uuid.uuid5(uuid.NAMESPACE_URL,canonical([extraction_generation,models])))
             grouped={kind:[e for e in report['elements'] if modality(e)==kind] for kind in COLLECTIONS}

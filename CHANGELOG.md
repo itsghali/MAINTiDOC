@@ -5352,3 +5352,52 @@ Reranker candidate sets, packed context, prompt digests, decisions, claims, cita
 ### CHG-0371 · P7-S2 R2 owner acceptance · 2026-12-21
 
 **Owner decision** — « ACCEPT R2 WITH DOCUMENTED LIMITATIONS ». Acceptance covers the five paired native/authenticated Web cases on the four live generations in CHG-0370. The 3/5 semantic correctness per path, RAID and orange shortlist misses, fused-rank variations, and P7-S2 latency and correctness targets remain recorded. [Acceptance record](data/phase7/s2/recovery/r2-acceptance.json). P7-S2 remains open. R3 awaits a separate start decision.
+
+### CHG-0372 · P7-S2 R3 authenticated performance · 2026-12-21
+
+Owner authorized local R3. Equivalent intermediate identity checks now stay local inside bounded documentary reads. Keycloak is verified at the boundaries, including publication, with a zero-second default. The pooled transport closes on shutdown. Version-bound PDF hash reuse requires live authorization and MinIO version confirmation. Unversioned objects are hashed on each verification. Completed reads verify checkpoints and current evidence, and status polling skips completed history reconstruction.
+
+Real TEST_ONLY Keycloak R2/R3 arms on the same four document generations covered 1, 5, 10 and 20 turns. Nominal introspection count 107 → 40. Browser reopen at 20 turns 12.43 → 3.53 s, full API reconstruction 11.14 → 5.26 s, single answer median 2.52 → 1.19 s. The residual outside model-facing spans was 5.85 s. 451 regression tests and the frontend build passed. Three preliminary control attempts and prior historical failures are preserved.
+
+**Awaiting Validation.** P7-S2 remains open. [R3 measurements, security review and rollback](scripts/phase7/recovery/R3_AUTHENTICATED_PERFORMANCE.md).
+
+### CHG-0373 · P7-S2 R3 owner acceptance · 2026-12-21
+
+**Owner decision** — « ACCEPT R3 WITH DOCUMENTED LIMITATIONS ». The owner accepted the CHG-0372 local R3 evidence. The 2 s overhead target remains open at 5.85 s outside traced model-facing spans. The additional MinIO reads, controlled history fixture and limited R1-B comparison remain recorded. P7-S2 remains open. R4 and P7-S3 remain unopened. [Hash-bound acceptance record](data/phase7/s2/recovery/r3-acceptance.json).
+
+
+### CHG-0374 - P7-S2 R4 model residency and resource optimization - 2026-12-21
+
+Owner authorized only R4. Stable canonical worker fingerprint, monotonic expiry/worker liveness, lifecycle event timings and sanitized identifiers, private text prewarm and independent CUDA ownership, bounded prewarm retries, refreshed memory-refusal residency receipts, model-worker memory counters and truthful health/runtime status. Existing model placement, weights and safeguards retained. R3's explicit CPU idle 1800 s / Ollama keep-alive 30m, 8 threads, interop 1, batch 4 retained for host qualification; fallback defaults unchanged.
+
+Direct current i7-12700H/20 logical CPUs, 31.71 GiB usable physical RAM and RTX 3070 Laptop 8192 MiB verified. Audit instant 31.08 GiB free commit. All seven authorized D:/models asset directories access denied; model integrity, storage, native runtime and controlled CPU comparisons not directly verified. Historical evidence and current audit preserved separately. Broad 511 independent tests passed, 1 asset-dependent skip, 1 Qdrant version probe warning; final focused 172 passed. Real R4 model tests not executed; no live performance improvement claimed. R4 acceptance criteria, read-only audit/CPU runner, and live retention/expiry procedure in [R4 model residency](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). **Awaiting Validation of implementation; mandatory live qualification BLOCKED.** No model changes, no staging, commit, push, merge, R5 or P7-S3.
+
+
+### CHG-0375 - P7-S2 R4 owner-host asset audit follow-up - 2026-12-21
+
+After a repeated sandbox access denial, owner ran the read-only asset audit on the authorized Windows host. Receipt `data/phase7/s2/recovery/r4-host-audit-20261221-090453.json` was parsed and compared to the existing 2026-12-13 receipt. All 43 required files readable and observed SHA-256 digests equal historical; 27 match trusted full or prefix expectations, 16 observed-only retain trust limitation. Total 10.30 GiB; read+hash 10.169 s, unknown cache state. Locks metadata only. Agent workspace still denied direct D: access. Actual CPU comparison and full live R4 qualification remain pending on owner host. No model change, no new trusted manifest, no R5 or acceptance.
+
+
+### CHG-0376 - P7-S2 R4 owner-host CPU execution comparison - 2026-12-21
+
+Four isolated CPU arms completed with identical model assets, questions/candidates and interop 1. Source `data/phase7/s2/recovery/r4-cpu-compare-20261221-090752.json`. 4 threads / batch 4 vs 8/4: query median 0.180/0.187 s; rerank 0.783/0.983 s (-20.33%); 15.32/12.21 pairs/s (+25.52%); peak private 7.293/7.371 GiB; 12/12 identical rerank orders and max score difference 1.073e-6. All four arms: zero warm cache misses over 64 operations. First isolated cold 8/4 reply 148.632 s (76.079 s torch import and 69.459 s weight load) reproduced cold delay; later first replies about 9.6-9.8 s, no low commit observed at reply samples. Root OS-level cause unproven. Select 4/1/4 for isolated live qualification, no production default promotion, no model changes. Full authenticated live residency/expiry/photo/restart/low-memory qualification pending; R4 Awaiting Validation, no R5.
+
+
+### CHG-0377 - P7-S2 R4 real retained-residency qualification - 2026-12-21
+
+Owner-host authenticated run `r4-retention-20261221T091538Z` (4/1/4, 1800 s CPU and 30m Qwen) passed all 14 turns/reopen, real gaps 1/5/10/20 minutes, 29 ready observations, single startup/prewarm 59.866 s, one CPU model worker creation with 27 reuse operations, two initial CPU model loads and zero warm misses, one Qwen load, no model execution errors. Available commit minimum 11,550.1 MiB, device max 6,296 MiB. Warm encode/rerank API medians 0.186/12.165 s; browser median 26.310 s. Runtime stable; one browser console 401 event, no failed turn. Strict answer evaluator 2 pass, 6 fail, 6 pending review; semantic quality and overall latency targets remain open. Hash-bound summary `data/phase7/s2/recovery/r4-local-20261221/host-retention-summary.json`. **Retained text residency PASS; full R4 pending expiry, photo, controlled failure, restart and low-memory live tests. Awaiting Validation.** No R5, model replacement or production default change.
+### CHG-0378 - P7-S2 R4 post-idle diagnostics and host qualification - 2026-12-21
+
+Matched CHG-0377 inputs show rerank API time rising from 12.818 s to 25.175 s after five minutes with zero load time. Added worker-local opt-in Windows CPU sets, stage CPU, I/O and fault counters and a six-scenario authenticated host runner with visible waits, controlled child death, photo, safe admission refusal, expiry and shutdown checks. Two initial visual telemetry failures fixed. 221 targeted tests passed in `data/phase7/s2/recovery/r4-local-20261221/scheduling-d.xml`. PowerShell plan and Playwright discovery passed. D: access denied at workspace preflight. Live improvement and remaining checks pending. No weights or global settings changed. [R4 evidence](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). **Awaiting Validation. R5 not started.**
+
+### CHG-0379 - P7-S2 R4 Windows host runner and baseline recovery - 2026-12-21
+
+Owner run `r4-check-20261221T103134Z-baseline` completed and reopened 4/4 turns. Worker release and Ollama unload acknowledged. Launcher exit unrecorded, memory timeline truncated after two samples. Preserved the incomplete verdict. Retained Windows process handles, recorded independent exit and sampler evidence, added counter guards and timing-only resume. PowerShell 5.1 exit 0 and 7 checks and standalone sampler passed. 226 targeted tests passed. [Evidence and remaining host scenarios](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). R4 Awaiting Validation. R5 not started.
+
+### CHG-0380 - P7-S2 R4 final owner-host residency evidence - 2026-12-21
+
+Five remaining isolated scenarios technical PASS, independently replayed evidence verifiers. 13/13 nominal turns completed/reopened, one controlled RESOURCE_LIMIT refusal, one intentional worker death and one expiry eviction with exactly one replacement each, no unexpected warm worker recreation, five clean server/sampler exits and 780 memory samples. Performance CPU sets slower on matched timing-only comparator; retain tested 4/1/4 with OS default scheduling, 1800 s / 30m retention and measured admission. Photo clarification FAIL (303.31 s), expiration recovery 341.91 s, latency and semantic limitations preserved. Evidence `data/phase7/s2/recovery/r4-local-20261221/host-remaining-summary.json`. No code, model or global default change. **R4 technical PASS with limitations, Awaiting Validation. R5 not started.**
+
+### CHG-0381 - P7-S2 R4 human acceptance - 2026-12-21
+
+Owner exact approval `ACCEPT R4`. R4 accepted in the CHG-0380 technical residency scope with documented limitations. Rechecked recorded source file hashes and 226-pass test receipt. Decision record `data/phase7/s2/recovery/r4-acceptance.json`. Preserve all historical failures and open latency, photo/semantic quality, memory pressure and asset-trust limitations. No model or application changes, test reruns, staging, commit or push. **R4 ACCEPTED WITH DOCUMENTED LIMITATIONS. P7-S2 OPEN. R5 next, not started.**

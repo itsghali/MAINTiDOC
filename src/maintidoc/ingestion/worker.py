@@ -230,6 +230,8 @@ def ocr_lines(result, bbox):
 
 def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
     import pymupdf
+    from . import structure
+    structural = config.schema_revision == structure.SCHEMA
     started=time.monotonic()
     try:
         doc=pymupdf.open(path)
@@ -364,7 +366,25 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                 spans=[sp for block in blocks if block['type']==0 for line in block['lines'] for sp in line['spans'] if sp['text'].strip()]
                 sizes=sorted(sp['size'] for sp in spans)
                 median=sizes[len(sizes)//2] if sizes else 12
-                for block in blocks:
+                if structural:
+                    prepared["tables"] = structure.split_repeated_tables(prepared["tables"])
+                accepted = [table for table in prepared["tables"]
+                            if structural and structure.structured_table(table)
+                            and not assess_table(table["cells"])["flags"]]
+                if structural:
+                    native_bbox = prepared["native_bbox"]
+                    for text, bbox, extra in structure.native_units(
+                        blocks, accepted, native_bbox, number, min(config.chunk_chars, 1600)
+                    ):
+                        height = native_bbox[3] - native_bbox[1]
+                        extra["banner_candidate"] = (
+                            len(text) <= 180 and "\n" not in text and (
+                                bbox[3] <= native_bbox[1] + height * .08
+                                or bbox[1] >= native_bbox[3] - height * .08
+                            )
+                        )
+                        add("paragraph", text, bbox, extra=extra)
+                for block in (() if structural else blocks):
                     if block['type']!=0:continue
                     text='\n'.join(''.join(sp['text'] for sp in line['spans']) for line in block['lines']).strip()
                     if not text:continue
@@ -414,7 +434,12 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                         if legacy_keys <= adaptive_keys:
                             records = adaptive
 
-                    pending_rows.extend(records)
+                    pending_rows.extend(
+                        row for row in records
+                        if not structural or not any(
+                            structure._inside(row["bbox"], table["bbox"]) for table in accepted
+                        )
+                    )
 
                 timings["chunk_seconds"] += time.monotonic() - chunk_started
                 if prepared.get("ocr_regions"):
@@ -442,14 +467,15 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                                        "section_anchor": max(
                                            preceding, key=lambda item: reading_position(item["bbox"])
                                        )["section_anchor"] if preceding else page_anchor})
-                    elements[paragraph_start:] = sorted(
-                        elements[paragraph_start:], key=lambda item: reading_position(item["bbox"])
-                    )
+                    if not structural:
+                        elements[paragraph_start:] = sorted(
+                            elements[paragraph_start:], key=lambda item: reading_position(item["bbox"])
+                        )
 
                 for table in prepared["tables"]:
                     cells = table["cells"]
 
-                    add(
+                    table_id = add(
                         'table',
                         '\n'.join(
                             ' | '.join(v or '' for v in row)
@@ -472,6 +498,33 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
                             )
                         }
                     )
+                    if structural and table in accepted:
+                        header = structure.table_header(table)
+                        elements[-1].update(
+                            chunk_kind="structured_table", table_header=header,
+                            cell_bboxes=table["cell_bboxes"], table_series_id=table_id,
+                            table_detection=table["table_detection"],
+                        )
+                        if "physical_table_bbox" in table:
+                            elements[-1]["physical_table_bbox"] = table["physical_table_bbox"]
+                        header_id = None
+                        for index, (row, boxes) in enumerate(zip(cells, table["cell_bboxes"])):
+                            is_header = bool(header) and index == 0
+                            row_id = add(
+                                "paragraph", " | ".join(v or "" for v in row),
+                                structure._box([b for b in boxes if b]),
+                                extra={"chunk_kind": "table_header" if is_header else "table_row",
+                                       "table_parent_id": table_id, "table_row": index + 1,
+                                       "cells": row, "cell_bboxes": boxes,
+                                       "table_header": [] if is_header else header,
+                                       "table_header_id": header_id},
+                            )
+                            if is_header:
+                                header_id = row_id
+                    elif structural:
+                        # Weak table hypotheses remain inspectable. The original
+                        # native blocks carry retrieval evidence for these regions.
+                        elements[-1]["chunk_kind"] = "unverified_table"
 
                 if prepared["table_error"]:
                     warnings.append(dict(
@@ -507,6 +560,29 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
             )
             elements.append(row)
 
+        if structural:
+            structure.finalize(elements, pages, (doc.metadata.get("title") or "").strip()[:256])
+            rotations = {page["page"]: doc[page["page"] - 1].rotation_matrix
+                         for page in pages if page["rotation"]}
+            for item in elements:
+                matrix = rotations.get(item["page"])
+                if matrix is not None and item["extraction_method"] == "native" and item["element_type"] != "page":
+                    item["bbox"] = list(pymupdf.Rect(item["bbox"]) * matrix)
+                    if "cell_bboxes" in item:
+                        def rotate_cell(cell):
+                            return list(pymupdf.Rect(cell) * matrix) if cell else None
+                        if item["element_type"] == "table":
+                            item["cell_bboxes"] = [[rotate_cell(cell) for cell in row]
+                                                   for row in item["cell_bboxes"]]
+                        else:
+                            item["cell_bboxes"] = [rotate_cell(cell) for cell in item["cell_bboxes"]]
+                    if "physical_table_bbox" in item:
+                        item["physical_table_bbox"] = list(pymupdf.Rect(item["physical_table_bbox"]) * matrix)
+                for field in ("cell_bboxes", "vector_candidates", "ocr_region_bbox", "table_quality",
+                              "physical_table_bbox"):
+                    if field in item:
+                        item[field] = structure.stable_geometry(item[field])
+
         if config.enhanced_layout:
             for element in elements:
                 if element["element_type"] in {
@@ -527,6 +603,7 @@ def extract(path, config, *, cpu_workers=1, reuse_ocr=False):
 
 
 def main():
+    from .structure import SCHEMA
     request = Path(sys.argv[1])
     output = Path(sys.argv[2])
 
@@ -542,7 +619,7 @@ def main():
         workers = 1
         reuse = False
 
-        if config.optimized_extraction:
+        if config.optimized_extraction or config.schema_revision == SCHEMA:
             protected = install_job_guard(
                 config.job_memory_bytes
             )

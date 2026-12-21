@@ -177,11 +177,11 @@ def saved_sessions(document,corpus_mode=False,*,app=None):
 
 
 @observed('session.load')
-def load_session(document,session_id,*,app=None):
+def load_session(document,session_id,*,app=None,terminal_read=False):
     ACTIVE.get().session(session_id)
     if app is None:import assistant_service as app
     return session_store(app).load(app.SUBJECT,session_id,
-        lambda result:session_guard(app,document,result),runtime_stamp(app))
+        lambda result:session_guard(app,document,result),runtime_stamp(app),terminal_read=terminal_read)
 
 
 @observed('session.load')
@@ -306,16 +306,11 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     write_bytes(folder/prompt_path.name,prompt_bytes)
     template=PromptTemplate.from_template(config['description_template'])
     parser=PydanticOutputParser(pydantic_object=TicketDraft)
-    verified_pdfs = (
-        {(app.SUBJECT, s['job']['index_id'], s['row']['policy_revision'],
-          s['job']['generation_id'], s['document']['sha256']) for s in sources}
-        if corpus_mode else set()
-    )
     @observed('request.authorization')
     def authorize(request):
         from maintidoc.assistant.grounding import verified_pdf_context
         if request.user_id!=app.SUBJECT or set(request.groups)!=set(principal.groups):return False
-        with verified_pdf_context(verified_pdfs):
+        with verified_pdf_context():
             app.authorize_result(document,result,index)
         if maintenance_bridge is not None and (equipment_id or '').strip():
             maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
@@ -600,14 +595,14 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             result['verification']=app.receipt(result)
         with span('request.authorization'):
             from maintidoc.assistant.grounding import verified_pdf_context
-            with verified_pdf_context(verified_pdfs):
+            with verified_pdf_context():
                 app.authorize_result(document,result,index)
         result.update(elapsed_seconds=time.monotonic()-started,recorded_at=datetime.now(timezone.utc).isoformat(),
                       trace=folder.name if hasattr(app,'EXECUTION_ROOT') else str(folder.relative_to(app.ROOT)))
         with span('request.session_finish'):
             handle.finish(result)
         with span('request.authorization'):
-            with verified_pdf_context(verified_pdfs):
+            with verified_pdf_context():
                 app.authorize_result(document,result,index)
         cited = {claim['source_id'] for claim in answer['claims']}
         track_passages('citation.verified', (item for item in result['evidence']

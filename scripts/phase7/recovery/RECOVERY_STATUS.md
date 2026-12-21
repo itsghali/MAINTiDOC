@@ -1,10 +1,27 @@
 # MAINTiDOC — Recovery Status (P7-S2)
 
-**Current stage** — R2 pipeline parity accepted under CHG-0371, 2026-12-21. Earlier accelerated R2–R8 work is retained below.\
-**Status** — **R2 ACCEPTED WITH DOCUMENTED LIMITATIONS**. P7-S2 remains open. R3 awaits a separate start decision.\
+**Current stage** - R4 model residency and resource optimization, CHG-0374/0375/0376/0377/0378/0379/0380/0381, 2026-12-21.\
+**Status** - **R4 ACCEPTED WITH DOCUMENTED LIMITATIONS (CHG-0381, owner approval "ACCEPT R4")**. Technical residency qualified in the tested scope. Photo correctness, cold/warm latency and partial trusted asset hashes remain open. R3 accepted with documented limitations. P7-S2 remains open; R5 and P7-S3 not started.\
 **Sprint branch** — `feat/p7-s2-latency-quality` (`1b0693e`).\
-**R2 working checkout** — descendant `claude/practical-brahmagupta-epqyft` (`09bf9d9`), with existing local changes.\
-**Evidence** — [R2 pipeline parity report](R2_PIPELINE_PARITY.md).
+**R4 working checkout** - descendant `claude/practical-brahmagupta-epqyft` (`fda2aef`), with existing local changes.\
+**R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
+**Evidence** — [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
+
+## R4 human acceptance - CHG-0381 (2026-12-21)
+
+Owner decision: `ACCEPT R4`. Accepted in the technical scope presented in CHG-0380, with all documented limitations retained. Rechecked the host-summary source hashes, retained-run evidence and 226-test receipt. [Acceptance record](../../../data/phase7/s2/recovery/r4-acceptance.json). R4 closed in this scope, P7-S2 remains open. R5 is the next stage pending its authorization; no R5 work or P7-S3 change.
+
+## R4 final host evidence - CHG-0380 (2026-12-21)
+
+Five remaining owner-host scenarios independently rechecked from local artifacts: performance, recovery, photo transition, low-memory refusal and expiry all technical PASS. 13 nominal completed/reopened turns, one expected RESOURCE_LIMIT, two explained replacements, five clean owned shutdowns, 780 memory samples. Default OS CPU scheduling retained after matched trial showed no benefit from experimental performance placement. Photo 303.31 s and unexpected clarification, expiry cold recovery 341.91 s, broader correctness and latency unresolved. [Final qualification](R4_MODEL_RESIDENCY.md#final-host-residency-qualification---chg-0380-2026-12-21). No new run needed for the five completed technical scenarios. Recommend owner technical acceptance with limitations. R5 remains unopened.
+
+## R4 host follow-up - CHG-0379 (2026-12-21)
+
+Owner baseline 4/4 turns completed and reopened, no warm reloads. Shutdown receipt present. Launcher exit code unrecorded and memory timeline incomplete. PowerShell 5.1 exit handling corrected, sampler checks strengthened, 226 targeted tests passed. Use `./scripts/phase7/recovery/Run-R4Remaining.ps1 -TimingBaseline r4-check-20261221T103134Z` to reuse the verified timings for comparison only. Five live scenarios pending. [Host evidence](R4_MODEL_RESIDENCY.md#windows-powershell-shutdown-and-partial-baseline---chg-0379-2026-12-21). R4 Awaiting Validation. R5 remains unopened.
+
+## R4 follow-up - CHG-0378 (2026-12-21)
+
+Identical ten-passage reranking took 12.818 s warm and 25.175 s after five minutes with no model reload. Worker-local scheduling is experimental. 221 targeted tests passed. The host run is still required because workspace access to the BGE weight was denied. Run `./scripts/phase7/recovery/Run-R4Remaining.ps1` from the owner checkout with local infrastructure running. [Evidence and procedure](R4_MODEL_RESIDENCY.md#owner-host-execution). R4 Awaiting Validation. No R5 work.
 
 ## Offline follow-up to CHG-0355 (2026-12-20)
 
@@ -247,3 +264,32 @@ Packed context, decisions, claims, citations and model budgets matched in 5/5 pa
 ## CHG-0371 · R2 owner acceptance · 2026-12-21
 
 **Owner decision** — « ACCEPT R2 WITH DOCUMENTED LIMITATIONS ». Acceptance covers the CHG-0370 live parity evidence. The three correct answers per path, RAID and orange shortlist misses, candidate-order variations, and outstanding P7-S2 latency and correctness objectives retain their documented limits. [Hash-bound acceptance record](../../../data/phase7/s2/recovery/r2-acceptance.json). P7-S2 remains open. R3 awaits separate authorization.
+
+## CHG-0372 · R3 authenticated performance · 2026-12-21
+
+The owner authorized R3 locally. Cookie authentication groups equivalent checks only in model-free read scopes. Fresh checks fence those scopes and job publication. The existing Keycloak pool has an application lifecycle. Completed turns can be loaded individually. The browser polls lightweight job status, reopens five current answers and verifies older answers on demand.
+
+Matched real Keycloak runs at a zero-second recheck covered 1, 5, 10 and 20 turns. Nominal introspections fell from 107 to 40, 20-turn browser reopen from 12.43 s to 3.53 s and single answer median from 2.52 s to 1.19 s. Time outside model-facing spans was 5.85 s, above the 2 s objective. Fresh hashes for the unversioned local bucket raised nominal MinIO GETs from 12 to 52. 451 regression tests and the frontend build passed. [Evidence, scope limits and rollback](R3_AUTHENTICATED_PERFORMANCE.md).
+
+**R3 Awaiting Validation.** P7-S2 remains open.
+
+## CHG-0373 · R3 owner acceptance · 2026-12-21
+
+**Owner decision** — « ACCEPT R3 WITH DOCUMENTED LIMITATIONS ». Acceptance covers the CHG-0372 local evidence. Recorded limits include 5.85 s outside traced model-facing spans against the 2 s target, additional unversioned MinIO reads, repeated session references in the history fixture, and one shared R1-B comparison question. P7-S2 remains open. R4 and P7-S3 remain unopened. [Hash-bound acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json).
+
+
+## R4 — 2026-12-21, CHG-0374
+
+Owner authorized R4 only. Implemented canonical worker profile, explicit lifecycle and timing logs, monotonic expiry/liveness readiness, bounded prewarm retries, model-memory telemetry and text-only prewarm plan. Hardware/commit verified; all seven authorized D:/models paths denied. Independent local regression passed 511 tests, one asset-dependent skip and Qdrant version probe warning; focused 172 tests passed. Historical R3 reuse and warm inference evidence retained separately. Direct read, CPU comparison, real clean prewarm/retention/expiry, photo transition, process-failure/restart and low-memory live evidence remain blocked. Keep current settings and models. Awaiting Validation of local implementation only; R4 not fully qualified. See [R4 report and host procedure](R4_MODEL_RESIDENCY.md). No R5, commit, push or merge.
+
+
+**R4 access recheck, 2026-12-21 09:01:10 UTC:** owner reports D: on; D: visible but all seven model directories remain ACCESS_DENIED in workspace. See `data/phase7/s2/recovery/r4-local-20261221/asset-recheck-20261221T090110Z.json`. No live model work possible, no acceptance change.
+
+
+**R4 owner-host audit, CHG-0375 (09:04:53 UTC):** required asset inventory restored on owner PowerShell, 43/43 observed digests equal historical receipt; 27 MATCH and 16 OBSERVED_ONLY (no independent trusted digests for the latter), locks readable metadata only. All actual CPU/GPU inference, retention and restart qualification remains pending. Agent workspace still directly denied D:. See R4 report for source hash and file timing join.
+
+
+**R4 CPU comparison, CHG-0376:** four matched host arms completed. 4 threads / interop 1 / batch 4 candidate (run-local, no default promotion) delivered 0.180 s query median vs 0.187 s, 0.783 s rerank median vs 0.983 s, 15.32 vs 12.21 pairs/s, 12/12 identical rerank orders, 0 warm misses across 64 warm operations. First cold arm 76.079 s PyTorch import + 69.459 s model load reproduced the slow cold-start pattern despite ample available commit at reply boundaries. Underlying OS cause not established. See R4 report and `host-cpu-comparison-summary.json`. Full authenticated application live qualification still pending, no R5.
+
+
+**R4 retained live, CHG-0377:** `r4-retention-20261221T091538Z` passed 14/14 text executions and reopen, all four real idle gaps, 29/29 ready observations, one CPU generation, zero warm model reloads, one Ollama load, no MODEL_UNAVAILABLE. Cold prewarm 59.866 s; warm BGE/rerank API medians 0.186/12.165 s, browser median 26.310 s. Minimum free commit 11,550.1 MiB. Strict semantic evaluator 2 pass, 6 fail, 6 pending; R4 not an answer-quality pass. Expiry/photo/death/recovery/graceful restart/low-memory live tests outstanding. R4 Awaiting Validation; no R5.

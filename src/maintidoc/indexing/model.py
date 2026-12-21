@@ -63,6 +63,8 @@ def vector_hash(vector,dimensions):
 
 
 def modality(element):
+    if element.get('chunk_kind') in {'structured_table', 'unverified_table'}:
+        return None
     if element['element_type'] in ('paragraph','table','ocr_text') and element['text'].strip():return 'text'
     if element['element_type'] in ('page','figure','schematic'):return 'visual'
     return None

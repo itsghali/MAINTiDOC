@@ -53,8 +53,8 @@ def _ev_record(cid, page, text, doc_id='Searchline', *, element_type='paragraph'
     return SimpleNamespace(id=cid, payload=payload)
 
 
-def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_path, monkeypatch):
-    """3-turn conversation re-authorizes every turn while hashing each authorized PDF only once per request."""
+def test_get_conversation_verifies_unversioned_pdf_across_turns(tmp_path, monkeypatch):
+    """Three authorized turns each hash the current unversioned PDF."""
     source_bytes = b'%PDF-1.4\nSearchline manual bytes'
     source_sha = digest(source_bytes)
     hash_reads = []
@@ -151,7 +151,7 @@ def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_pa
                 }],
                 'photo_sha256': None,
             }
-            # Direct authorize_packet across turns exercises verified_pdf_context dedup.
+            # The synthetic source exposes bytes without an immutable object version.
             authorize_packet(index, app.SUBJECT, 'i1', 1, 'g1', source_sha, result['evidence'])
             return {
                 'session_id': session_id,
@@ -196,8 +196,7 @@ def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_pa
     convo = facade.get_conversation(app, summary.conversation_id)
     assert len(convo.turns) == 3
     assert all(t.verified_answer is not None for t in convo.turns)
-    # 3 turns verified against the same PDF -> only 1 raw PDF read/hash in this request.
-    assert len(hash_reads) == 1
+    assert len(hash_reads) == 3
 
     # Polling with include_completed_answers=False skips Documentary.load for settled turns.
     hash_reads.clear()
@@ -500,41 +499,29 @@ def _packet_index(source_bytes, reads, row):
     return index, evidence
 
 
-def test_lot6_process_pdf_cache_skips_rehash_but_keeps_authority_checks(monkeypatch):
+def test_unversioned_pdf_is_rehashed_even_with_cache_enabled():
     from maintidoc.assistant.grounding import verified_pdf_context
     blob = b'%PDF SAN'
     reads = []
     row = {'policy_revision': 1, 'manifest': {}}
     index, evidence = _packet_index(blob, reads, row)
     sha = digest(blob)
-    with verified_pdf_context(set()):
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
-    with verified_pdf_context(set()):  # a new request: process cache hit
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
-    assert reads == ['g1']
-    # Revocation still refuses on the cached path (active-row check is live).
+    assert reads == ['g1', 'g1']
+    # Revocation still refuses before any object read.
     row['policy_revision'] = 2
-    with verified_pdf_context(set()), pytest.raises(IngestionError, match='ACCESS_DENIED'):
+    with verified_pdf_context(), pytest.raises(IngestionError, match='ACCESS_DENIED'):
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
     # A new policy revision is a different key: full re-read.
-    with verified_pdf_context(set()):
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 2, 'g1', sha, evidence)
-    assert reads == ['g1', 'g1']
+    assert reads == ['g1', 'g1', 'g1']
     # Without a request cache (e.g. corpus.authorize full recheck) nothing is skipped.
     authorize_packet(index, 'alice', 'i1', 2, 'g1', sha, evidence)
-    assert reads == ['g1', 'g1', 'g1']
-
-
-def test_lot6_process_pdf_cache_can_be_disabled(monkeypatch):
-    from maintidoc.assistant.grounding import verified_pdf_context
-    monkeypatch.setenv('MAINTIDOC_PDF_HASH_CACHE_SECONDS', '0')
-    blob = b'%PDF SAN'
-    reads = []
-    index, evidence = _packet_index(blob, reads, {'policy_revision': 1, 'manifest': {}})
-    for _ in range(2):
-        with verified_pdf_context(set()):
-            authorize_packet(index, 'alice', 'i1', 1, 'g1', digest(blob), evidence)
-    assert reads == ['g1', 'g1']
+    assert reads == ['g1', 'g1', 'g1', 'g1']
 
 
 def test_lot6_coverage_only_doubt_keeps_supported_claims_with_clarification():

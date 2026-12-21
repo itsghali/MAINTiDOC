@@ -4,6 +4,7 @@ from maintidoc.ingestion.text_normalization import normalize_search_text
 
 RAW_POLICY = "raw-v1"
 CANDIDATE_POLICY = "catalogue-context-v1"
+STRUCTURE_POLICY = "structure-context-v1"
 
 
 def embedding_text(element, policy=RAW_POLICY):
@@ -16,6 +17,18 @@ def embedding_text(element, policy=RAW_POLICY):
 
     if policy == RAW_POLICY:
         return raw
+
+    if policy == STRUCTURE_POLICY:
+        fields = []
+        for key, label in (("document_title", "Document"), ("equipment_type", "Equipment")):
+            if value := element.get(key):
+                fields.append(f"{label}: {value}")
+        path = [anchor["text"][:160] for anchor in element.get("section_path", [])[-4:]]
+        if path:
+            fields.append("Section: " + " / ".join(path))
+        if header := element.get("table_header"):
+            fields.append("Columns: " + " | ".join(header))
+        return "\n".join([*fields, raw])
 
     if policy != CANDIDATE_POLICY:
         raise ValueError("UNKNOWN_CHUNK_POLICY")

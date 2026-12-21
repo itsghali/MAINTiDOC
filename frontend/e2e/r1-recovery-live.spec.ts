@@ -18,6 +18,12 @@ const CASES_PATH = process.env.MAINTIDOC_R1_CASES ?? '';
 const REPORT_PATH =
   process.env.MAINTIDOC_SMOKE_REPORT ?? path.join('test-results', 'r1-recovery-live.json');
 const TURN_TIMEOUT_MS = Number(process.env.MAINTIDOC_R1_TURN_TIMEOUT_MS ?? 420_000);
+const R4_LIVE = process.env.MAINTIDOC_R4_LIVE === '1';
+const R4_SCENARIO = R4_LIVE ? process.env.MAINTIDOC_R4_SCENARIO : undefined;
+const LOW_MEMORY = R4_SCENARIO === 'low-memory';
+function progress(message: string) {
+  if (R4_SCENARIO) console.log(`[R4] ${new Date().toISOString()} ${message}`);
+}
 const TERMINAL_LABELS = /^(Terminé|Interrompu|Annulé)$/;
 
 type CaseSpec = {
@@ -29,6 +35,9 @@ type CaseSpec = {
   conversation_group?: string;
   /** R1-B idle/reuse test: wait this many seconds (idle) before submitting. */
   pause_before_s?: number;
+  expected_readiness?: 'ready' | 'degraded' | 'unavailable' | 'recoverable';
+  photo_control?: boolean;
+  fail_idle_worker?: boolean;
 };
 
 type ReloadCheck = {
@@ -61,6 +70,7 @@ type TurnCapture = {
   state: string;
   error: string | null;
   error_reason: string | null;
+  photo_attached?: boolean;
   decision: string | null;
   clarification: string | null;
   claims: { statement: string; source_id: string; quote: string }[];
@@ -85,6 +95,7 @@ const report: {
   reload_correlation_id?: string | null;
   reload_turns?: ReloadCheck[];
   pauses?: { case_id: string; seconds: number }[];
+  r4_readiness?: { case_id: string; stage: string; ts: string; readiness: Record<string, unknown> }[];
 } = {
   schema_version: 'r1-browser-capture-v2',
   origin: ORIGIN,
@@ -135,7 +146,8 @@ test.describe.serial('R1 Recovery live baseline', () => {
 
   test('capture authenticated baseline timings and outputs', async () => {
     const cases = loadCases();
-    test.setTimeout(Math.max(1, cases.length) * TURN_TIMEOUT_MS + 180_000);
+    const idleMs = R4_LIVE ? cases.reduce((total, item) => total + (item.pause_before_s ?? 0) * 1000, 0) : 0;
+    test.setTimeout(Math.max(1, cases.length) * TURN_TIMEOUT_MS + 180_000 + idleMs + (R4_LIVE ? 900_000 : 0));
     const credentials = JSON.parse(
       fs.readFileSync(path.join(RUN_DIR, 'private', 'credentials.json'), 'utf8')
     ) as { users: Record<string, string> };
@@ -147,6 +159,41 @@ test.describe.serial('R1 Recovery live baseline', () => {
     await page.locator('#kc-login').click();
     await page.waitForURL(`${ORIGIN}/`);
     await expect(page.locator('#workspace')).toBeVisible();
+
+    const r4Readiness = async (caseId: string, stage: string) => {
+      const response = await page.request.get(`${ORIGIN}/api/v1/runtime/status`);
+      expect(response.ok()).toBeTruthy();
+      const readiness = (await response.json()).readiness;
+      expect(readiness).toBeTruthy();
+      report.r4_readiness = [...(report.r4_readiness ?? []),
+        { case_id: caseId, stage, ts: new Date().toISOString(), readiness }];
+      writeReport();
+      return readiness;
+    };
+    if (R4_LIVE) {
+      progress('Checking startup and memory admission');
+      let lastHealth: string | undefined;
+      await expect.poll(async () => {
+        const response = await page.request.get(`${ORIGIN}/api/v1/health`);
+        expect(response.ok()).toBeTruthy();
+        const status = (await response.json()).status;
+        if (status !== lastHealth) progress(`Startup status: ${status}`);
+        lastHealth = status;
+        report.health.push({ ts: new Date().toISOString(), status });
+        writeReport();
+        return status;
+      }, { timeout: 900_000, intervals: [1000, 2000, 5000] }).toBe(LOW_MEMORY ? 'unavailable' : 'ready');
+      const startup = await r4Readiness('startup', 'full_prewarm');
+      if (LOW_MEMORY) {
+        expect(startup.status).toBe('unavailable');
+        expect(startup.reason).toBe('MEMORY_HEADROOM_UNAVAILABLE');
+        expect(startup.resident ?? []).not.toContain('bge');
+      } else {
+        expect(startup.status).toBe('ready');
+        expect(startup.resident).toEqual(expect.arrayContaining(['torch_runtime', 'bge', 'reranker']));
+        expect(startup.qwen_resident).toBe(true);
+      }
+    }
 
     const healthStart = await page.request.get(`${ORIGIN}/api/v1/health`);
     report.health.push({ ts: new Date().toISOString(), status: (await healthStart.json()).status });
@@ -175,9 +222,41 @@ test.describe.serial('R1 Recovery live baseline', () => {
         // Idle/reuse: the runtime must keep warm residency across this idle gap.
         report.pauses = [...(report.pauses ?? []), { case_id: item.id, seconds: item.pause_before_s }];
         writeReport();
-        await page.waitForTimeout(item.pause_before_s * 1000);
+        const deadline = performance.now() + item.pause_before_s * 1000;
+        while (performance.now() < deadline) {
+          const remaining = deadline - performance.now();
+          progress(`Intentional idle, ${Math.ceil(remaining / 1000)} seconds remaining`);
+          await page.waitForTimeout(Math.max(1, Math.ceil(Math.min(remaining, 60_000))));
+        }
+      }
+      if (R4_LIVE) {
+        if (item.fail_idle_worker) {
+          expect(R4_SCENARIO).toBe('recovery');
+          const control = path.dirname(REPORT_PATH);
+          fs.writeFileSync(path.join(control, 'fail-idle-worker.request'), '1', { flag: 'wx' });
+          await expect.poll(() => fs.existsSync(path.join(control, 'fail-idle-worker.done')),
+            { timeout: 30_000 }).toBe(true);
+        }
+        if (item.photo_control) {
+          expect(R4_SCENARIO).toBe('photo');
+          await page.locator('#turn-photo').setInputFiles(process.env.MAINTIDOC_R4_PHOTO!);
+        }
+        const before = await r4Readiness(item.id, 'before_submit');
+        if (item.expected_readiness === 'recoverable') {
+          expect(['degraded', 'ready']).toContain(before.status);
+        } else {
+          expect(before.status).toBe(item.expected_readiness ?? 'ready');
+        }
+        if (item.expected_readiness === 'degraded') {
+          expect(before.resident ?? []).not.toContain('bge');
+        }
+        if (before.status === 'ready') {
+          expect(before.resident).toEqual(expect.arrayContaining(['torch_runtime', 'bge', 'reranker']));
+          expect(before.qwen_resident).toBe(true);
+        }
       }
       const cspBefore = report.csp_violations.length;
+      progress(`Submitting turn ${report.turns.length + 1} of ${cases.length}`);
       await page.locator('#turn-question').fill(item.question);
       const acceptedPromise = page.waitForResponse(
         (r) => r.request().method() === 'POST' && /\/api\/v1\/conversations\/[0-9a-f]{32}\/turns$/.test(r.url())
@@ -250,6 +329,7 @@ test.describe.serial('R1 Recovery live baseline', () => {
         state: String(turn?.state ?? 'unknown'),
         error: turn?.error ?? null,
         error_reason: turn?.error_reason ?? null,
+        ...(R4_LIVE ? { photo_attached: Boolean(turn?.transient_image_refs?.length) } : {}),
         decision: va?.answer?.decision ?? null,
         clarification: va?.answer?.clarification ?? null,
         claims,
@@ -258,6 +338,20 @@ test.describe.serial('R1 Recovery live baseline', () => {
       });
       turnIndexInConvo += 1;
       writeReport();
+      if (R4_LIVE) {
+        const after = await r4Readiness(item.id, 'after_terminal');
+        progress(`Turn ${report.turns.length} took ${(displayMs / 1000).toFixed(1)} s, readiness: ${after.status}`);
+        if (LOW_MEMORY) {
+          expect(turn.state).toBe('failed');
+          expect(turn.error).toBe('RESOURCE_LIMIT');
+          expect(after.status).toBe('unavailable');
+        } else {
+          expect(turn.state).toBe('complete');
+          expect(turn.error ?? null).toBeNull();
+          expect(Boolean(turn.transient_image_refs?.length)).toBe(Boolean(item.photo_control));
+          if (!item.photo_control) expect(after.status).toBe('ready');
+        }
+      }
 
       const h = await page.request.get(`${ORIGIN}/api/v1/health`);
       report.health.push({ ts: new Date().toISOString(), status: (await h.json()).status });

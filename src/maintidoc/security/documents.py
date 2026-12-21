@@ -7,7 +7,8 @@ import sqlite3
 import hmac
 import threading
 import weakref
-from contextlib import contextmanager
+from contextlib import contextmanager, nullcontext
+from contextvars import ContextVar
 from pathlib import Path
 import time
 
@@ -16,10 +17,11 @@ from PIL import Image, ImageOps, UnidentifiedImageError
 import pymupdf
 
 from maintidoc.assistant import corpus
+from maintidoc.assistant.grounding import verified_pdf_context
 from maintidoc.assistant.live_workflow import ask_workflow,load_session,saved_sessions
 from maintidoc.ingestion.model import IngestionError,Principal
 from maintidoc.observability import observed, span, ACTIVE
-from maintidoc.assistant.service_bindings import bindings_for
+from maintidoc.assistant.service_bindings import bindings_for,request_service_scope
 from .identity import SecurityError
 from .storage import make_cipher,parse_hmac_keys,hmac_digest
 
@@ -27,6 +29,12 @@ from .storage import make_cipher,parse_hmac_keys,hmac_digest
 _READ_GATES_GUARD=threading.Lock()
 _READ_GATES:'weakref.WeakValueDictionary[str,threading.Lock]'=weakref.WeakValueDictionary()
 _READ_GATE_TIMEOUT_S=30.0
+_AUTHORIZATION_PHASE=ContextVar('maintidoc_authorization_phase',default=None)
+
+
+def authorization_phase(app):
+    """Group equivalent identity checks in a synchronous, model-free operation."""
+    return app.authorization_phase() if isinstance(app,ScopedApp) else nullcontext()
 
 
 @contextmanager
@@ -114,9 +122,10 @@ def _idp_recheck_seconds():
 
 
 class ScopedApp:
-    def __init__(self,base,identity,guard,private_root,photos,governance=None,*,processing=None,runtime_identity=None):
+    def __init__(self,base,identity,guard,private_root,photos,governance=None,*,processing=None,runtime_identity=None,local_guard=None):
         import manual_processing
         self.base=base;self.identity=identity;self.guard=guard
+        self.local_guard=local_guard
         self.processing=manual_processing if processing is None else processing
         self._bound_processing=self.processing
         self.SUBJECT=identity.subject;self.ROOT=base.ROOT;self.__file__=__file__
@@ -124,12 +133,14 @@ class ScopedApp:
         self.photos=photos
         self.governance=governance
         if governance is not None:self.SESSION_STORE=governance.store
-        self.EXTRA_RUNTIME_FILES=tuple(sorted(p for p in Path(__file__).parent.iterdir() if p.suffix in {'.py','.html','.js','.css'}))
         if runtime_identity is not None:
             self.RUNTIME_IDENTITY=runtime_identity
+        else:
+            self.EXTRA_RUNTIME_FILES=tuple(sorted(p for p in Path(__file__).parent.iterdir()
+                                                  if p.suffix in {'.py','.html','.js','.css'}))
 
     def __getattr__(self,name):return getattr(self.base,name)
-    def check(self):
+    def check(self,*,boundary=False):
         # Job cancellation/state is checked on every call. The IdP session re-check
         # (JWKS refresh + introspection + revalidation, ~0.85 s each, ~56 per question)
         # MAY be reused for a short window per identity-bound scope (P7-S2 Lot 6) when the
@@ -137,13 +148,34 @@ class ScopedApp:
         import time
         from .jobs import checkpoint
         checkpoint()
+        if not boundary and _AUTHORIZATION_PHASE.get() is self:
+            with span('auth.authorization_local'):
+                self.local_guard()
+            return
         window=_idp_recheck_seconds()
         now=time.monotonic()
         last=getattr(self,'_guard_ok_at',None)
-        if window and last is not None and 0<=now-last<window:return
+        if not boundary and window and last is not None and 0<=now-last<window:return
         with span('auth.authorization'):
             self.guard()
         self._guard_ok_at=time.monotonic()
+
+    @contextmanager
+    def authorization_phase(self):
+        if (self.local_guard is None or os.getenv('MAINTIDOC_AUTHORIZATION_PHASES','1')!='1'
+                or _AUTHORIZATION_PHASE.get() is self):
+            yield
+            return
+        self.check(boundary=True)
+        token=_AUTHORIZATION_PHASE.set(self)
+        try:
+            yield
+            self.check(boundary=True)
+        finally:
+            _AUTHORIZATION_PHASE.reset(token)
+
+    def check_publication(self):
+        self.check(boundary=True)
     def documents(self):self.check();return self.processing.documents()
 
     @observed('request.service_binding')
@@ -193,13 +225,15 @@ class ScopedApp:
     def read_registered_image(self,entry):self.check();return self.photos.read(self.SUBJECT,entry['sha256'])
 
     def authorize_result(self,document,result,index=None):
-        self.check()
-        if 'corpus_sources' not in result:raise IngestionError('ACCESS_DENIED')
-        value=corpus.authorize(self,result)
-        if self.governance:
-            self.governance.guard.inspect(result.get('evidence',[]))
-            self.governance.guard.inspect(result.get('answer',{}))
-        self.check();return value
+        with self.authorization_phase():
+            self.check()
+            if 'corpus_sources' not in result:raise IngestionError('ACCESS_DENIED')
+            value=corpus.authorize(self,result)
+            if self.governance:
+                self.governance.guard.inspect(result.get('evidence',[]))
+                self.governance.guard.inspect(result.get('answer',{}))
+            self.check()
+        return value
 
     @contextmanager
     def gpu_session(self,index):
@@ -257,9 +291,9 @@ class Documentary:
     def __init__(self,base,private_root,photos,governance=None,*,runtime_identity=None):
         self.base=base;self.private_root=Path(private_root);self.photos=photos;self.governance=governance
         self.runtime_identity=runtime_identity
-    def scoped(self,identity,guard):
+    def scoped(self,identity,guard,*,local_guard=None):
         return ScopedApp(self.base,identity,guard,self.private_root,self.photos,self.governance,
-                         runtime_identity=self.runtime_identity)
+                         runtime_identity=self.runtime_identity,local_guard=local_guard)
 
     def listing(self,app):
         allowed=[]
@@ -332,9 +366,12 @@ class Documentary:
         # SessionStore.lock refuses any concurrent holder (timeout=0). Readers inside this
         # process (UI polling, API re-reads, job views) wait for each other here instead of
         # failing with RESOURCE_LIMIT; every read still re-authorizes fully under that lock.
-        with _session_read_gate(sid):
-            value=load_session(None,sid,app=app)
-        app.check();return public_result(value)
+        with authorization_phase(app), request_service_scope(app), verified_pdf_context():
+            with _session_read_gate(sid):
+                value=load_session(None,sid,app=app,terminal_read=True)
+            app.check()
+            result=public_result(value)
+        return result
 
     def sessions(self,app):
         visible=[]

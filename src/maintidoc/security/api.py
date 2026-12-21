@@ -4,7 +4,7 @@ import logging
 from typing import Annotated
 
 import anyio
-from fastapi import Depends, FastAPI, Request
+from fastapi import Depends, FastAPI, Query, Request
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse,Response,RedirectResponse,HTMLResponse
 
@@ -55,6 +55,7 @@ def readiness_summary(readiness):
         'status': snap.get('status'), 'reason': snap.get('reason'),
         'active_requests': snap.get('active_requests'), 'prewarm_attempts': snap.get('prewarm_attempts'),
         'mode': residency.get('mode'), 'resident': residency.get('resident'),
+        'qwen_resident': residency.get('qwen_resident'),
         'refused': residency.get('refused'),
         'plan': {k: plan.get(k) for k in ('mode', 'load', 'skip', 'available_mib', 'headroom_mib',
                                           'required_full_mib', 'full_deficit_mib') if k in plan},
@@ -159,11 +160,11 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         retry = (health_state or {}).get('retry')
         if callable(retry):
             # P7-S2 Lot 6: bounded, non-blocking prewarm retry after a low-memory skip.
-            retry()
+            await anyio.to_thread.run_sync(retry)
         readiness = (health_state or {}).get('readiness')
         if readiness is not None:
             # R1-B: starting | warming | ready | degraded | unavailable.
-            return {'status': readiness.status}
+            return {'status': await anyio.to_thread.run_sync(lambda: readiness.status)}
         state = (health_state or {}).get('status', 'ready')
         if state not in {'starting', 'warming', 'ready', 'degraded', 'unavailable'}:
             state = 'ready'
@@ -174,7 +175,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         await anyio.to_thread.run_sync(guard, current)
         snap = runtime_identity or getattr(documentary, 'runtime_identity', None)
         readiness = (health_state or {}).get('readiness')
-        readiness_view = readiness_summary(readiness)
+        readiness_view = await anyio.to_thread.run_sync(readiness_summary, readiness)
         if snap is None:
             return {'status': 'unfrozen', 'drift_detected': False, 'changed_files_count': 0, **readiness_view}
         base = runtime_base or getattr(documentary, 'base', None)
@@ -291,7 +292,18 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             return response
 
     if documentary is not None:
-        def scoped(current):return documentary.scoped(current.identity,lambda:guard(current))
+        def scoped(current):
+            from .documents import Documentary
+            check_local = getattr(sessions, 'check_local', None)
+            if not current.cookie or check_local is None or not isinstance(documentary, Documentary):
+                return documentary.scoped(current.identity,lambda:guard(current))
+
+            def local_guard():
+                check_local(current.cookie,current.identity)
+                if governance is not None:
+                    governance.assert_not_erased(current.identity.subject)
+
+            return documentary.scoped(current.identity,lambda:guard(current),local_guard=local_guard)
         def csrf_check(request,current):
             import secrets
             if current.cookie and (request.headers.get('Origin')!=sessions.config.origin
@@ -337,8 +349,10 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                 return await anyio.to_thread.run_sync(jobs.listing,scoped(current))
 
             @app.get('/api/v1/jobs/{jid}')
-            async def view_job(jid:str,current:dependency):
-                return await anyio.to_thread.run_sync(jobs.view,scoped(current),jid)
+            async def view_job(jid:str,current:dependency,include_result:bool=True):
+                if include_result:
+                    return await anyio.to_thread.run_sync(jobs.view,scoped(current),jid)
+                return await anyio.to_thread.run_sync(lambda:jobs.view(scoped(current),jid,include_result=False))
 
             @app.post('/api/v1/jobs/{jid}/cancel')
             async def cancel_job(jid:str,request:Request,current:dependency):
@@ -378,12 +392,21 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                 return [item.model_dump() for item in items]
 
             @app.get('/api/v1/conversations/{conversation_id}')
-            async def get_conversation(conversation_id: str, current: dependency, include_completed_answers: bool = True):
+            async def get_conversation(
+                conversation_id: str, current: dependency, include_completed_answers: bool = True,
+                answer_limit: Annotated[int | None, Query(ge=1,le=20)] = None,
+            ):
                 result = await anyio.to_thread.run_sync(
                     lambda: conversations.get_conversation(
-                        scoped(current), conversation_id, include_completed_answers=include_completed_answers
+                        scoped(current), conversation_id, include_completed_answers=include_completed_answers,
+                        answer_limit=answer_limit,
                     )
                 )
+                return result.model_dump()
+
+            @app.get('/api/v1/conversations/{conversation_id}/turns/{turn_id}')
+            async def get_conversation_turn(conversation_id: str,turn_id: str,current: dependency):
+                result=await anyio.to_thread.run_sync(conversations.get_turn,scoped(current),conversation_id,turn_id)
                 return result.model_dump()
 
             @app.post('/api/v1/conversations/{conversation_id}/turns')
@@ -398,11 +421,13 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
             @app.post('/api/v1/conversations/{conversation_id}/turns/{turn_id}/cancel')
             async def cancel_conversation_turn(
-                conversation_id: str, turn_id: str, request: Request, current: dependency
+                conversation_id: str, turn_id: str, request: Request, current: dependency,
+                include_completed_answers: bool = True,
             ):
                 csrf_check(request, current)
                 result = await anyio.to_thread.run_sync(
-                    conversations.cancel_turn, scoped(current), conversation_id, turn_id
+                    lambda: conversations.cancel_turn(scoped(current), conversation_id, turn_id,
+                                                      include_completed_answers=include_completed_answers)
                 )
                 return result.model_dump()
 

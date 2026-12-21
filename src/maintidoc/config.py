@@ -194,8 +194,12 @@ def subprocess_configuration(environ=None):
 
     runtime = RuntimeSettings.from_environment(env)
     cpu = CpuSettings.from_environment(env)
+    scheduling = env.get("MAINTIDOC_CPU_SCHEDULING", "default")
+    if scheduling not in ("default", "performance"):
+        raise ValueError("Invalid CPU scheduling policy.")
 
     return {
+        **({"MAINTIDOC_CPU_SCHEDULING": scheduling} if scheduling != "default" else {}),
         MODEL_ROOT_VARIABLE: runtime.model_root.as_posix(),
         CPU_THREADS_VARIABLE: str(cpu.threads),
         CPU_INTEROP_THREADS_VARIABLE: str(cpu.interop_threads),

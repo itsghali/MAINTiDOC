@@ -26,6 +26,7 @@ from maintidoc.assistant.conversations import (
 from maintidoc.assistant.grounding import verified_pdf_context
 from maintidoc.assistant.service_bindings import request_service_scope
 from maintidoc.ingestion.model import IngestionError
+from maintidoc.security.documents import authorization_phase
 from maintidoc.security.identity import SecurityError
 
 _JOB_TO_TURN_STATE: dict[str, TurnState] = {
@@ -229,24 +230,26 @@ class ConversationFacade:
         conversation_id: str,
         *,
         include_completed_answers: bool = True,
+        answer_limit: int | None = None,
     ) -> Conversation:
         from maintidoc.observability import span
-        with span('conversation.reload') as reload_span:
+        with span('conversation.reload') as reload_span, authorization_phase(app):
             app.check()
             convo = self.store.get(app.SUBJECT, conversation_id)
             reload_span.count(turn_count=len(convo.turns))
-            with request_service_scope(app), verified_pdf_context(set()):
+            first_answer = 0 if answer_limit is None else len(convo.turns)-answer_limit
+            with request_service_scope(app), verified_pdf_context():
                 turns = [
                     self._reauthorize_turn(
                         app,
                         conversation_id,
                         t,
-                        include_completed_answers=include_completed_answers,
+                        include_completed_answers=include_completed_answers and position>=first_answer,
                     )
-                    for t in convo.turns
+                    for position,t in enumerate(convo.turns)
                 ]
             session_refs: list[str] = []
-            source_refs: list[str] = [] if include_completed_answers else list(convo.source_refs)
+            source_refs: list[str] = []
             for t in turns:
                 if t.session_id and t.session_id not in session_refs:
                     session_refs.append(t.session_id)
@@ -267,13 +270,27 @@ class ConversationFacade:
                 expires_at=convo.expires_at,
             )
 
+    def get_turn(self, app, conversation_id: str, turn_id: str) -> TurnSubmissionResponse:
+        from maintidoc.observability import span
+        with span('conversation.turn_read'), authorization_phase(app):
+            app.check()
+            convo = self.store.get(app.SUBJECT, conversation_id)
+            target = next((turn for turn in convo.turns if turn.turn_id == turn_id), None)
+            if target is None:
+                raise IngestionError('ACCESS_DENIED')
+            turn = self._reauthorize_turn(app, conversation_id, target)
+            if turn.state != target.state:
+                convo = self.store.get(app.SUBJECT, conversation_id)
+            app.check()
+            return TurnSubmissionResponse(conversation_id=conversation_id, revision=convo.revision, turn=turn)
+
     def _build_multiturn_context(self, app, convo: Conversation) -> str | None:
         """Build a bounded, non-citable context summary from recent re-authorized turns."""
         completed = [t for t in convo.turns if t.state == 'complete' and t.session_id][-2:]
         if not completed:
             return None
         blocks: list[str] = []
-        with request_service_scope(app), verified_pdf_context(set()):
+        with request_service_scope(app), verified_pdf_context():
             for prev in completed:
                 try:
                     loaded = self._load_completed(app, prev.session_id)
@@ -424,7 +441,7 @@ class ConversationFacade:
             deduplicated=deduplicated,
         )
 
-    def cancel_turn(self, app, conversation_id: str, turn_id: str) -> Conversation:
+    def cancel_turn(self, app, conversation_id: str, turn_id: str, *, include_completed_answers=True) -> Conversation:
         app.check()
         convo = self.store.get(app.SUBJECT, conversation_id)
         target = next((t for t in convo.turns if t.turn_id == turn_id), None)
@@ -441,4 +458,4 @@ class ConversationFacade:
                 state=mapped,
                 error=err,
             )
-        return self.get_conversation(app, conversation_id)
+        return self.get_conversation(app, conversation_id, include_completed_answers=include_completed_answers)
