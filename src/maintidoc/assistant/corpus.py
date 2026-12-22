@@ -485,7 +485,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                       or query_execution.get('reranker_evicted_for_memory')):
             # The reranker was released for memory in this request: do not reload it now.
             execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
-                             candidate_rerank_fallback='reranker_memory_limit')
+                             candidate_rerank_fallback='reranker_memory_limit',
+                             ranking_mode='unscored_degraded')
         elif depth:
             from maintidoc.assistant.rerank_representation import generic_reranker_text
             representations = {cid: generic_reranker_text(by_id[cid].payload, question, banners)
@@ -503,9 +504,12 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                 ids = rerank_prefix(ids, representations, score, limit=depth, score_by_id=scores)
             except RerankerMemoryLimit:
                 execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
-                                 candidate_rerank_fallback='reranker_memory_limit')
+                                 candidate_rerank_fallback='reranker_memory_limit',
+                                 ranking_mode='unscored_degraded')
             except (ValueError, TypeError, KeyError):
                 raise IngestionError('CONSISTENCY_FAILED') from None
+        if scores:
+            execution['ranking_mode'] = 'cross_encoder'
         track_passages('rerank.output', (by_id[cid].payload for cid in ids if cid in scores),
                        scores=[scores[cid] for cid in ids if cid in scores])
         trace_label = 'ranking.unscored_tail' if scores else 'ranking.fallback'
@@ -634,6 +638,7 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                     # R1-B: reranker released for memory in this request -> documented
                     # degraded route (fusion order kept, no neural scores attached).
                     execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
+                    execution['ranking_mode'] = 'unscored_degraded'
                     depth = 0
                 else:
                     track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
@@ -641,6 +646,7 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                         ids = rerank_prefix(ids, renderings, score, limit=depth)
                     except RerankerMemoryLimit:
                         execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
+                        execution['ranking_mode'] = 'unscored_degraded'
                         depth = 0
             # For a uniquely matched explicit manual and component, retain one
             # scored direct reference passage at the front of the context. All
@@ -654,6 +660,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             raise IngestionError('CONSISTENCY_FAILED') from None
     # Scores on the head are incomparable with candidates from the unscored tail.
     execution['candidate_rerank_depth'] = depth
+    if depth and scores_by_text:
+        execution['ranking_mode'] = 'cross_encoder'
     track_passages('rerank.output', (by_id[cid].payload for cid in ids),
                    scores=[scores_by_text.get(renderings[cid]) if rank < depth else None
                            for rank, cid in enumerate(ids)])

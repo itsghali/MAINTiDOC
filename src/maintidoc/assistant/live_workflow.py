@@ -441,7 +441,17 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         # Strict JSON decoding occurs before the LangChain parser, preserving P2's
         # refusal of malformed JSON rather than accepting partial JSON repairs.
         model=DocumentaryAnswer if generic_documentary and not photo_sha else Answer
-        return PydanticOutputParser(pydantic_object=model).parse(json.dumps(value)).model_dump(exclude_unset=True)
+        parsed=PydanticOutputParser(pydantic_object=model).parse(json.dumps(value)).model_dump(exclude_unset=True)
+        if generic_documentary and documentary_only and not photo_sha and not attachments:
+            # P02 (CHG-0411): a no-claim abstention over an EXPLICIT documented absence
+            # becomes an extractive answer; the independent critic still reviews it.
+            from maintidoc.assistant.grounding import MAX_QUOTE_SCHEMA_LEN, MAX_STATEMENT_LEN
+            from maintidoc.assistant.semantic_grounding import apply_documented_absence_rescue
+            parsed,rescue=apply_documented_absence_rescue(question,parsed,evidence,
+                                                          max_statement=MAX_STATEMENT_LEN,max_quote=MAX_QUOTE_SCHEMA_LEN)
+            if rescue['applied']:
+                generation=dict(generation,documented_absence_rescue=rescue)
+        return parsed
     def review(request,answer,evidence):
         nonlocal verification
         if 'diagram_answer' in prepared:

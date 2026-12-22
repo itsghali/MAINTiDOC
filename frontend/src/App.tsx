@@ -737,8 +737,10 @@ export function App() {
                     {turn.verified_answer && (
                       <div className="answer-block">
                         {turn.verified_answer.retrieval_degraded && (
-                          <p role="status">
-                            Reclassement indisponible. La recherche hybride a été utilisée.
+                          <p role="status" className="ranking-degraded">
+                            {turn.verified_answer.decision_category === 'ranking_insufficient'
+                              ? 'Classement des passages indisponible (mémoire) : aucune conclusion documentaire n’a été tirée. Réessayez la question.'
+                              : 'Classement des passages indisponible (mémoire) : réponse issue de la recherche hybride non reclassée.'}
                           </p>
                         )}
 

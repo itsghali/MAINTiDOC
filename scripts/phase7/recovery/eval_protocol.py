@@ -143,8 +143,13 @@ def evaluate_turn(
     checks['expected_decision_match'] = decision_ok
     checks['expected_decision'] = expected_decision
     checks['actual_decision'] = decision
+    checks['retrieval_degraded'] = bool(turn.get('retrieval_degraded'))
     if completed_ok and not decision_ok:
-        if expected_decision == 'answer' and decision in {'abstain', 'clarify', 'refuse', None}:
+        if turn.get('retrieval_degraded') and decision in {'abstain', 'clarify', None}:
+            # P02: unranked retrieval (reranker unavailable) is a service degradation,
+            # reported separately and never counted as a documentary abstention or a pass.
+            failures.append('RANKING_DEGRADED')
+        elif expected_decision == 'answer' and decision in {'abstain', 'clarify', 'refuse', None}:
             failures.append('UNEXPECTED_ABSTENTION')
         else:
             failures.append('DECISION_MISMATCH')

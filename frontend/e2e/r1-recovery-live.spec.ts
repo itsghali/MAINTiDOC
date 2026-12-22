@@ -37,6 +37,8 @@ type CaseSpec = {
   pause_before_s?: number;
   expected_readiness?: 'ready' | 'degraded' | 'unavailable' | 'recoverable';
   photo_control?: boolean;
+  /** P02: repository-relative photo attached to this turn (any scenario). */
+  photo_path?: string;
   fail_idle_worker?: boolean;
 };
 
@@ -73,6 +75,8 @@ type TurnCapture = {
   photo_attached?: boolean;
   decision: string | null;
   clarification: string | null;
+  decision_category?: string | null;
+  retrieval_degraded?: boolean;
   claims: { statement: string; source_id: string; quote: string }[];
   evidence: { id: string; page: number; document_id: string; text?: string }[];
   csp_violations: string[];
@@ -255,6 +259,9 @@ test.describe.serial('R1 Recovery live baseline', () => {
           expect(before.qwen_resident).toBe(true);
         }
       }
+      if (item.photo_path && !R4_LIVE) {
+        await page.locator('#turn-photo').setInputFiles(path.resolve(process.cwd(), '..', item.photo_path));
+      }
       const cspBefore = report.csp_violations.length;
       progress(`Submitting turn ${report.turns.length + 1} of ${cases.length}`);
       await page.locator('#turn-question').fill(item.question);
@@ -329,9 +336,11 @@ test.describe.serial('R1 Recovery live baseline', () => {
         state: String(turn?.state ?? 'unknown'),
         error: turn?.error ?? null,
         error_reason: turn?.error_reason ?? null,
-        ...(R4_LIVE ? { photo_attached: Boolean(turn?.transient_image_refs?.length) } : {}),
+        ...(R4_LIVE || item.photo_path ? { photo_attached: Boolean(turn?.transient_image_refs?.length) } : {}),
         decision: va?.answer?.decision ?? null,
         clarification: va?.answer?.clarification ?? null,
+        decision_category: va?.decision_category ?? null,
+        retrieval_degraded: Boolean(va?.retrieval_degraded),
         claims,
         evidence,
         csp_violations: report.csp_violations.slice(cspBefore),

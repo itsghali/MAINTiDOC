@@ -636,7 +636,186 @@ def extractive_step_claims(question: str, answer: dict, evidence: list[dict], *,
             additions.append(dict(statement=statement, source_id=item["evidence_id"], quote=quote))
         room = max(0, max_claims - len(claims))
         return additions[:room]
+    return _run_step_claims(question, claims, evidence, max_claims=max_claims,
+                            max_quote=max_quote, max_statement=max_statement)
+
+
+def _numbered_step_spans(text: str) -> dict[int, tuple[int, int]] | None:
+    """Character spans of one numbered list (1..N) in ``text``; None when ambiguous."""
+    markers = list(_STEP_MARKER.finditer(text or ""))
+    spans: dict[int, tuple[int, int]] = {}
+    for position, marker in enumerate(markers):
+        number = int(marker.group(1))
+        end = markers[position + 1].start() if position + 1 < len(markers) else len(text)
+        if number in spans:
+            return None
+        spans[number] = (marker.start(), end)
+    if len(spans) < 3 or set(spans) != set(range(1, max(spans) + 1)):
+        return None
+    return spans
+
+
+_MIN_QUOTE = 12  # grounding.Answer / DocumentaryAnswer quote min_length
+
+
+def _run_step_claims(question: str, claims: list[dict], evidence: list[dict], *,
+                     max_claims: int, max_quote: int, max_statement: int) -> list[dict]:
+    """P02 (CHG-0412): a numbered list split across consecutive chunks of one page.
+
+    Consecutive text items with the same source document and page form a run; the
+    run must contain a source cited by an accepted claim and hold exactly one
+    contiguous list. Each step is cited per chunk fragment, so every quote remains a
+    byte-exact substring of the one source it names. Bare step numbers are skipped.
+    """
+    cited = {claim.get("source_id") for claim in claims}
+    runs: list[list[dict]] = []
+    current: list[dict] = []
+    for item in evidence:
+        same = (current and item.get("kind") == "text"
+                and (item.get("source_sha256"), item.get("page"))
+                == (current[-1].get("source_sha256"), current[-1].get("page")))
+        if same:
+            current.append(item)
+            continue
+        if current:
+            runs.append(current)
+        current = [item] if item.get("kind") == "text" else []
+    if current:
+        runs.append(current)
+    french = bool(re.search(r"[\u00e0-\u00ff]|\b(?:quelles?|comment|etapes?|procedure)\b", fold(question)))
+    quoted = [(claim.get("source_id"), fold(claim.get("quote", ""))) for claim in claims]
+    for run in runs:
+        if len(run) < 2 or not any(item.get("evidence_id") in cited for item in run):
+            continue
+        parts, spans, cursor = [], [], 0
+        for item in run:
+            text = item.get("text", "")
+            spans.append((cursor, cursor + len(text), item))
+            parts.append(text)
+            cursor += len(text) + 1
+        joined = " ".join(parts)
+        steps = _numbered_step_spans(joined)
+        if steps is None:
+            continue
+        additions = []
+        for number in sorted(steps):
+            start, end = steps[number]
+            fragments = []
+            for low, high, item in spans:
+                a, b = max(start, low), min(end, high)
+                if a >= b:
+                    continue
+                fragment = joined[a:b].strip()
+                if not re.sub(r"^\d{1,2}\.\s*", "", fragment):
+                    continue
+                quote = fragment[:max_quote]
+                if len(quote) < _MIN_QUOTE:
+                    # Wire schema minimum: extend forward inside the SAME source item to the
+                    # next word boundary (still byte-exact); the statement keeps only the
+                    # fragment's own words. Too short even then: the fragment is skipped.
+                    text = item.get("text", "")
+                    start = text.find(fragment)
+                    match = re.match(r"(?s).{%d,}?(?=\s|$)" % _MIN_QUOTE, text[start:]) if start >= 0 else None
+                    if match is None:
+                        continue
+                    quote = match.group()
+                fragments.append((item, fragment, quote))
+            if not fragments:
+                continue
+            first_item, first_text, _ = fragments[0]
+            if any(sid == first_item["evidence_id"] and fold(first_text[:40]) in quote
+                   for sid, quote in quoted):
+                continue
+            for position, (item, fragment, quote) in enumerate(fragments):
+                label = (f"Étape {number}" if french else f"Step {number}") + (
+                    (" (suite)" if french else " (continued)") if position else "")
+                body = re.sub(r"^\d{1,2}\.\s+", "", fragment)
+                additions.append(dict(statement=f"{label} : {body}"[:max_statement] if french
+                                      else f"{label}: {body}"[:max_statement],
+                                      source_id=item["evidence_id"], quote=quote))
+        room = max(0, max_claims - len(claims))
+        return additions[:room]
     return []
+
+
+# P02 (CHG-0411): words too generic to identify what a documented absence is about.
+_ABSENCE_GENERIC_KEYS = frozenset({
+    "niveau", "level", "valeur", "value", "type", "detail", "details", "information",
+    "informations", "donnee", "donnees", "data", "precis", "precise", "exact", "exacte",
+    "quel", "quelle", "est", "faut", "doit", "utiliser", "use",
+})
+_ABSENCE_SCOPE_TOKENS = 2  # focus word must sit within two words of the absence marker
+
+
+def documented_absence_claims(question: str, answer: dict, evidence: list[dict], *,
+                              max_claims: int = 2, max_statement: int = 280,
+                              max_quote: int = 600) -> list[dict]:
+    """P02: extractive claims for an EXPLICIT documented absence the generator skipped.
+
+    Applies only to a no-claim abstention/clarification over text evidence. A local
+    unit qualifies when it contains an explicit absence marker (``_ABSENCE_QUOTE_RE``)
+    and a non-generic question word within two words of that marker. Every
+    alphanumeric identifier of the question must occur in the cited item. All
+    qualifying units must come from one source document; otherwise nothing is
+    returned (ambiguity is not resolved here). Quotes are byte-exact substrings.
+    Silence (no explicit marker) never qualifies. The caller still routes the
+    result through the independent critic.
+    """
+    from maintidoc.assistant.query_intent import identifier_matches, understand
+
+    if answer.get("decision") not in ("abstain", "clarify") or answer.get("claims"):
+        return []
+    text_items = [e for e in evidence if e.get("kind") == "text" and isinstance(e.get("text"), str)]
+    if not text_items or len(text_items) != len(evidence):
+        return []
+    intent = understand(question)
+    codes = [ref for ref in intent.identifiers
+             if re.search(r"\d", ref) and re.search(r"[A-Za-z]", ref)]
+    identity = set()
+    for ref in (*intent.identifiers, *intent.equipment):
+        identity |= _content_keys(ref)
+    focus = {key for key in _content_keys(question)
+             if key not in _ABSENCE_GENERIC_KEYS and key not in identity}
+    if not focus:
+        return []
+    found: list[dict] = []
+    for item in text_items:
+        text = item["text"]
+        if codes and identifier_matches(text, codes) != set(codes):
+            continue
+        for unit in _split_local_units(text) or [text]:
+            if unit not in text:
+                continue
+            folded = fold(unit)
+            tokens = [(m.start(), m.end(), m.group()) for m in re.finditer(r"[a-z0-9']+", folded)]
+            near = False
+            for marker in _ABSENCE_QUOTE_RE.finditer(folded):
+                inside = [i for i, (s, e, _) in enumerate(tokens) if s < marker.end() and e > marker.start()]
+                if not inside:
+                    continue
+                low, high = inside[0] - _ABSENCE_SCOPE_TOKENS, inside[-1] + _ABSENCE_SCOPE_TOKENS
+                window = [tok for i, (_, _, tok) in enumerate(tokens) if low <= i <= high and i not in inside]
+                if any(_concept_key(tok) in focus for tok in window):
+                    near = True
+                    break
+            if not near:
+                continue
+            quote = unit[:max_quote]
+            found.append(dict(source_sha256=item.get("source_sha256"), claim=dict(
+                statement=("Non spécifié dans la documentation : " + quote)[:max_statement],
+                source_id=item["evidence_id"], quote=quote)))
+    if not found or len({f["source_sha256"] for f in found}) != 1:
+        return []
+    return [f["claim"] for f in found[:max_claims]]
+
+
+def apply_documented_absence_rescue(question: str, value: dict, evidence: list[dict], **limits) -> tuple[dict, dict]:
+    """Return ``(value, meta)``; ``value`` is a new answer only when claims were found."""
+    claims = documented_absence_claims(question, value, evidence, **limits)
+    if not claims:
+        return value, dict(applied=False)
+    rescued = dict(value, decision="answer", claims=claims, clarification="")
+    return rescued, dict(applied=True, claims=len(claims), source_ids=[c["source_id"] for c in claims])
 
 
 def _check_single_claim_bindings(

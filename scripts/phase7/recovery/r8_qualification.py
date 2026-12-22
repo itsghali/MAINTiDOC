@@ -121,9 +121,15 @@ def _frozen_sources(path: Path) -> list[str]:
     return errors
 
 
+# P02 (CHG-0417): owner target for P7-S2 is warm P50 <= 7 s. The earlier hard-coded
+# 10 s was the R8 handoff objective; a looser target is never accepted.
+OWNER_WARM_P50_TARGET_S = 7.0
+
+
 def report(run_dir: Path, cases_path: Path, *, reviews_path: Path | None = None,
            frozen_path: Path | None = None,
-           regressions_path: Path | None = None) -> dict[str, Any]:
+           regressions_path: Path | None = None,
+           warm_p50_target_s: float = OWNER_WARM_P50_TARGET_S) -> dict[str, Any]:
     capture_path = run_dir / "browser-capture.json"
     capture = _read(capture_path)
     raw_cases = _read(cases_path)
@@ -164,7 +170,7 @@ def report(run_dir: Path, cases_path: Path, *, reviews_path: Path | None = None,
     warm = phases.get("warm", {})
     if not warm:
         blockers.append("WARM_SAMPLE_MISSING")
-    if warm.get("p50_s") is None or warm.get("p50_s") > 10:
+    if warm.get("p50_s") is None or warm.get("p50_s") > warm_p50_target_s:
         blockers.append("WARM_LATENCY_TARGET_UNMET")
     claims_reviewed = sum(len((turn.get("claims") or [])) for turn in capture.get("turns", [])
                           if review_status.get(str(turn.get("case_id"))) in {"SUPPORTED", "UNSUPPORTED"})
@@ -185,6 +191,7 @@ def report(run_dir: Path, cases_path: Path, *, reviews_path: Path | None = None,
     correctness = evaluated["track_b_correctness"]["counts"]
     result = {
         "schema_version": "r8-report-v1",
+        "targets": {"warm_p50_s": warm_p50_target_s, "answer_accuracy": 0.9, "citation_precision": 0.9},
         "run": run_dir.name,
         "inputs_sha256": {"capture": _sha(capture_path), "cases": _sha(cases_path),
                            "reviews": _sha(reviews_path) if reviews_path and reviews_path.is_file() else None},
@@ -222,6 +229,7 @@ def main() -> int:
     parser.add_argument("--regressions", type=Path)
     parser.add_argument("--template", type=Path, help="write a bound review template only")
     parser.add_argument("--output", type=Path)
+    parser.add_argument("--warm-p50-target", type=float, default=OWNER_WARM_P50_TARGET_S)
     args = parser.parse_args()
     if args.template:
         args.template.write_text(json.dumps(review_template(_read(args.run_dir / "browser-capture.json")),
@@ -229,7 +237,10 @@ def main() -> int:
         return 0
     if not args.output:
         parser.error("--output is required unless --template is used")
+    if args.warm_p50_target > OWNER_WARM_P50_TARGET_S:
+        parser.error("the warm P50 target cannot be relaxed above the owner target")
     result = report(args.run_dir, args.cases, reviews_path=args.reviews,
+                    warm_p50_target_s=args.warm_p50_target,
                     frozen_path=args.frozen, regressions_path=args.regressions)
     args.output.write_text(json.dumps(result, ensure_ascii=False, indent=2), encoding="utf-8")
     print(json.dumps({"verdict": result["qualification_verdict"], "blockers": result["blockers"]}))

@@ -81,6 +81,23 @@ def test_report_never_qualifies_incomplete_run(tmp_path: Path):
     assert result["case_coverage"]["missing"] == ["case-2"]
 
 
+def test_warm_target_is_the_owner_seven_seconds(tmp_path: Path):
+    """P02: an 8 s warm P50 met the old 10 s handoff objective but misses the owner's 7 s."""
+    run = tmp_path / "run"
+    run.mkdir()
+    capture = _capture()
+    capture["turns"][0]["wall_s"] = 8.0
+    (run / "browser-capture.json").write_text(json.dumps(capture), encoding="utf-8")
+    cases = tmp_path / "cases.json"
+    cases.write_text(json.dumps({"cases": [{"id": "case-1", "expected_decision": "answer"}]}), encoding="utf-8")
+    result = r8.report(run, cases)
+    assert result["targets"]["warm_p50_s"] == 7.0
+    assert "WARM_LATENCY_TARGET_UNMET" in result["blockers"]
+    capture["turns"][0]["wall_s"] = 6.5
+    (run / "browser-capture.json").write_text(json.dumps(capture), encoding="utf-8")
+    assert "WARM_LATENCY_TARGET_UNMET" not in r8.report(run, cases)["blockers"]
+
+
 def test_frozen_manifest_hashes_and_holdout():
     frozen = SCRIPT_DIR / "r8_frozen_sources_v1.json"
     assert r8._frozen_sources(frozen) == []

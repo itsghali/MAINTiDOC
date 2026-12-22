@@ -5641,3 +5641,54 @@ Owner task: find why `tests/test_s3_honeywell.py::test_acl_aba_context_rejected`
 - Accepted limits kept: resend path not yet observed firing in a live run; `recovery/service.py` `set_payload` and the `VectorStore.read` retry left unchanged (owner decision pending); cause of the 18.24 s Qdrant latency not established; S4 live tests (opt-in) not run and the S4 MinIO volume ownership not fixed.
 - Decision bound to code and evidence hashes in `data/phase7/s2/p01/acceptance-approval.json` (local, git-ignored), reviewed commit `a2abbfd1`.
 - Not implied: no P7-S2 sprint closure, no next item or sprint opened. Application code modified: NO. Tests/models re-run for this acceptance: NO. No push, PR or merge.
+
+
+### CHG-0410 - P7-S2 P02 qualification setup: preflight, isolated worktree data and owner fixture decision - 2026-12-22
+
+Sprint P7-S2 (OPEN), item P02 « frozen R8 qualification », branch `feat/p7-s2-r8-qualification` from `1add771` (P01 accepted, CHG-0405).
+
+- **Owner decisions (this session, exact answers):** fixtures « (a) Isolated qual index (Recommended) »; the `marketpulse-p4s4-review-*` containers « Ask me at run time (Recommended) ». Correction to the question I asked: it named only the 5 pump/compressor PDFs. The holdout, cross-document and fresh-24 cohorts use 8 other Phase 6 synthetic PDFs (weighing/textile/museum, guide/register, hetre-guide/heron-handbook/heron-bulletin). The approved option states that all 7 cohorts run, so all 13 synthetic sources are ingested (CHG-0415).
+- **Preflight (read-only, 2026-12-22T15:29Z):** HEAD `1add771`, clean; GPU 1,092/8,192 MiB P0, no model process; C: 26.41 GB free; free commit 20.31 / 47.71 GB; free physical 10.96 GB. No `mp-e8f-*` container was running; 8 `marketpulse-p4s4-review-*` containers were up and left untouched. Record: `data/phase7/s2/p02/preflight.json`.
+- **Worktree data:** `data/` is git-ignored and absent from a worktree. The worktree `data/` is a real tree of directory junctions to the main checkout's `data/` children, except `data/benchmarks/maintenance` (copied: catalogue + sources) and `data/presentation/live` (new, empty), so the qualification catalogue never writes the owner's catalogue (checked after the build: owner catalogue 4 documents, last written 2026-12-21T23:32Z). `.venv`, `frontend/node_modules` are junctions; `.env.s1` copied (git-ignored). First attempt used one `data` junction; it made `test_s4_final_recovery` fail (path resolved outside the worktree) and was replaced.
+- **FROM PDF:** §8 p5–6 (clarification/abstention gates), §9 p6–7 (security, access control), §4.2 p4 (citations). Owner targets (warm P50 ≤ 7 s, ≥ 90 % accuracy/citation precision, 0 false abstention on core questions): OWNER / TARGET, not PDF.
+
+### CHG-0411 - P7-S2 P02: RAID short-query false abstention (documented-absence rescue) - 2026-12-22
+
+- **Root cause (trace `r10-web-b-r1bcases`, case `owner-raid`, « niveau de raid san 2000 ? »):** retrieval and the CUDA fp16 reranker were fine (135 candidates, depth 40, 0.37 s); the explicit-absence row « Protection donnees | Groupe de disques protege ; details RAID non specifies » (SAN p.2) was packed as S3. Qwen returned `abstain` with 0 claims and no reviewer call. Warm phrasings answered from the same row.
+- **Fix (DERIVED from PDF §8 p5–6, TARGET):** `semantic_grounding.documented_absence_claims` / `apply_documented_absence_rescue`, applied in `live_workflow.generate` (generic documentary route, text only, no photo). A no-claim abstention/clarification becomes an extractive answer only when a packed text unit holds an explicit absence marker with a non-generic question word within two words of it, every alphanumeric question identifier occurs in the cited item, and all qualifying units come from one document. Quotes are byte-exact; silence never qualifies; the independent critic still reviews the result. Recorded in `generation.documented_absence_rescue`.
+- **Tests:** `tests/test_p02_residuals.py` (7 RAID tests): 7 failed before (`data/phase7/s2/p02/pytest-raid-before-fix.xml`), pass after. Negative cases: silence, absence of another attribute near the equipment name, generic word only, unmatched identifier, existing claims, photo/image, two documents.
+
+### CHG-0412 - P7-S2 P02: Q19_proc numbered procedure split across chunks - 2026-12-22
+
+- **Root cause (frozen R9 packet `Q19_proc`):** the 5 steps are split over 4 consecutive evidence items of one page (S1–S4; step 3's number ends S2, step 4 runs into S4). The R10 extractive completion only parsed a list inside one item, so it never fired.
+- **Fix:** `extractive_step_claims` falls back to `_run_step_claims`: consecutive text items of the same document and page form a run that must contain an accepted citation and exactly one contiguous list. Each step is cited per chunk fragment, so every quote is a byte-exact substring of the one source it names; bare step numbers are skipped. A fragment shorter than the 12-character wire minimum extends forward inside the same item to a word boundary.
+- **Found by the replay:** the first R9 replay (`flow-p02-qwen.json`) ended Q19 as a refusal (`INVALID_RESPONSE`): the continuation « approuvees. » (11 characters) broke the schema. In the live workflow this would have failed the request. Fixed with the extension above; test asserts the schema.
+
+### CHG-0413 - P7-S2 P02: O2p_orange cross-document TB1/2 mis-binding in the clarification - 2026-12-22
+
+- **Root cause (frozen R9 flow):** the critic rejected the claim calling « ORANGE (A) TB1/2 » (Searchline wiring row) an SAN equipment light, but its free-text `clarification_detail` reintroduced it (« la source S4 définit une signification orange pour un autre modèle (TB1/2) »).
+- **Fix:** `grounding.sanitize_clarification_detail`, used by both detail paths of `apply_review`: only clauses whose source labels and alphanumeric identifiers occur in a retained claim are kept; nothing is added.
+- **Tests:** 2 tests fail before (`pytest-o2p-before-fix.xml`), pass after.
+
+### CHG-0414 - P7-S2 P02: the reranker never disappears silently - 2026-12-22
+
+- **Before:** under memory pressure the reranker could be evicted or refused (`RerankerMemoryLimit`); the generic route marked `candidate_generic_route='degraded'`, the interactive route only `candidate_rerank_fallback`; the answer looked ranked and a claim-less non-answer counted as a documentary abstention.
+- **Now:** every ranking records `ranking_mode` (`cross_encoder` | `unscored_degraded`) on both routes. `public_result` sets `retrieval_degraded` for either marker; a claim-less `abstain`/`clarify` under degradation gets `decision_category='ranking_insufficient'`. The Web UI shows « Classement des passages indisponible (mémoire) … » (answer: from unranked hybrid search; non-answer: no documentary conclusion, retry). The evaluator scores such a turn `RANKING_DEGRADED`, never `UNEXPECTED_ABSTENTION` and never a pass. The live spec captures `decision_category` and `retrieval_degraded`. The CUDA placement and the commit-aware CPU fallback (CHG-0394/0396) are unchanged; no reserve was added (the task allowed either path).
+- **Tests:** `tests/test_p02_ranking_degraded.py` (8): CUDA scored, CPU-fallback scored, generic refused, interactive scored/refused/evicted, public-result categories, evaluator category. Related suites: 102 passed (`pytest-ranking-degraded.xml`). Frontend build OK.
+
+### CHG-0415 - P7-S2 P02: isolated qualification store and frozen Web case mappings - 2026-12-22
+
+- **Opt-in store project:** `manual_processing.store_project()` reads `MAINTIDOC_UI_STORE_PROJECT` (default `maintidoc-ui-local`, validated `maintidoc-[a-z0-9-]`), included in `service_binding_stamp`. Tests: `tests/test_p02_store_project.py` (7).
+- **Build (`scripts/phase7/recovery/p02_build_qual_store.py`):** Compose project `maintidoc-p7s2-qual` (own volumes, same loopback ports as the stopped UI stores), structural extraction R5 arm-B. 17 documents: the 4 corpus-B manuals + 13 synthetic sources, each SHA-256 checked against the frozen manifest `documents` map. Result `BUILT`: 17/17 `INDEXED`, `r5-structure-v1`, namespace `maintidoc-p7s2-qual`, denied principal refused on every index (`data/phase7/s2/p02/qual-store/build-receipt.json`). First attempt failed `STORAGE_UNAVAILABLE`: the new empty MinIO volume was `0:0` (known CHG-0347 fault); I chowned this session's own empty volume to `1000:1000` (label checked) and reran. Failed run log kept (`build.log`).
+- **Mapping (`p02_web_mapping.py`, record `scripts/phase7/recovery/p02_frozen_web_cases.json`):** 7/7 frozen source hashes verified first. Cases submitted: Q50 50, holdout 12, cross-document 6, fresh-24 24, upload-control 2 (with/without photo), r1b-live 12; r1b-representative-v2 (6) covered by r1b-live (6/6 subset), not submitted twice. One conversation per case; Phase 6 correctness stays semantic review (no keyword facts; reference answer and evidence carried for the bound review).
+- **Deviation from Phase 6 protocol:** Phase 6 ran each cohort on its own corpus; here all cohorts share one 17-document index (more distractors). Reported as such.
+- **Reporter:** `r8_qualification.py` warm-P50 blocker uses the owner target 7 s (was a hard-coded 10 s); a target above 7 s is refused. Test added in `tests/test_recovery_r8.py`.
+
+### CHG-0416 - P7-S2 P02: R9 packet replay, photo fixtures and replay tooling - 2026-12-22
+
+- **Replay (`r9_compare.py flow --p02 --out-dir`):** the replay mirrors the live additions (absence rescue after generation; extractive completion after a fully supported review) and writes only under `data/phase7/s2/p02/r9-replay/`; R9 evidence untouched. Scored by `p02_score_replay.py` with the frozen R9 rubric (it reproduces the R9 baseline exactly).
+  - Baseline `flow-qwen.json`: 17 correct, 1 partial, 1 incorrect, 0 hallucination, 0 false abstention, facts 28/32.
+  - Run 1 `flow-p02-qwen.json` (before the 12-character fix): 17 correct, 0 incorrect, **1 false abstention (Q19 `INVALID_RESPONSE`)**, facts 27/32. Kept as evidence.
+  - Run 2 `flow-p02-qwen-run2.json`: **18 correct, 0 partial, 0 incorrect, 0 hallucination, 0 false abstention, facts 32/32**, French 16/16, cross-language 6/6. Only changes vs baseline: O2p_orange incorrect → justified clarification; Q19_proc 1/5 → 5/5. Qwen `qwen3.5:4b-q8_0`, RTX 3070 Laptop 8 GB, n = 21 packets, temperature 0 / seed 42.
+- **Photo fixtures (`p02_photo_fixtures.py`):** no SAN-LAB 2000 or Searchline photograph exists locally; two renders of authorized manual pages (SAN p.5 FIG-04 panel crop; Searchline p.1 cover), TEST_ONLY, provenance in `data/phase7/s2/p02/photos/provenance.json`. They qualify the photo route, not field-image recognition. A registered JPG in `photos/` is an unrelated invoice and was not used.
+- **Live spec:** `frontend/e2e/r1-recovery-live.spec.ts` accepts a per-case `photo_path` outside the R4 scenario.

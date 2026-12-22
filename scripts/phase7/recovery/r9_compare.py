@@ -547,6 +547,13 @@ def cmd_flow(args) -> int:
                     with packet_scope(app_mod, packet) as b:
                         cand, gmeta = app_mod.generate(q, ev, [], ctx, False, candidate_only=True, generic_documentary=True)
                         row["generation_seconds"] = gmeta.get("generation_seconds")
+                        if args.p02:
+                            # P02: mirrors live_workflow.generate (documented-absence rescue, CHG-0411).
+                            from maintidoc.assistant.grounding import MAX_QUOTE_SCHEMA_LEN, MAX_STATEMENT_LEN
+                            from maintidoc.assistant.semantic_grounding import apply_documented_absence_rescue
+                            cand, rescue = apply_documented_absence_rescue(
+                                q, cand, ev, max_statement=MAX_STATEMENT_LEN, max_quote=MAX_QUOTE_SCHEMA_LEN)
+                            row["absence_rescue"] = rescue
                         try:
                             checked, rmeta = app_mod.review_value(q, cand, ev, [], ctx, False, generic_documentary=True,
                                                                   check_completeness=True)
@@ -559,6 +566,24 @@ def cmd_flow(args) -> int:
                                     c2, r2 = app_mod.review_value(q, exp, ev, [], ctx, False, generic_documentary=True, check_completeness=True)
                                     if c2.get("decision") == "answer" and len(c2.get("claims", [])) > len(checked.get("claims", [])):
                                         checked, rmeta = c2, dict(r2, recovery=dict(strategy="incomplete_list_regeneration"))
+                            if args.p02 and checked.get("decision") == "answer":
+                                # P02: mirrors live_workflow's extractive completion (CHG-0412): only when every
+                                # claim is critic-supported, no contradiction/role issue; quotes re-validated.
+                                from maintidoc.assistant.grounding import (MAX_CLAIMS, MAX_QUOTE_SCHEMA_LEN,
+                                                                           MAX_STATEMENT_LEN, validate_answer)
+                                from maintidoc.assistant.semantic_grounding import extractive_step_claims
+                                crit = rmeta.get("critique") or {}
+                                if (crit.get("supported") and all(v is True for v in crit["supported"])
+                                        and crit.get("contradiction") is False
+                                        and crit.get("outside_documentary_role") is False
+                                        and len(crit["supported"]) == len(checked.get("claims", []))):
+                                    extra = extractive_step_claims(q, checked, ev, max_claims=MAX_CLAIMS,
+                                                                   max_quote=MAX_QUOTE_SCHEMA_LEN,
+                                                                   max_statement=MAX_STATEMENT_LEN)
+                                    if extra:
+                                        checked = validate_answer(dict(checked, claims=[*checked["claims"], *extra]),
+                                                                  ev, False, generic_documentary=True)
+                                        row["extractive_steps_added"] = len(extra)
                             row.update(final=checked, decision=checked["decision"],
                                        category=decision_category(checked, rmeta.get("critique")),
                                        review_seconds=rmeta.get("review_seconds"), recovery=rmeta.get("recovery"))
@@ -612,9 +637,15 @@ def main() -> int:
             s.add_argument("--think-predict", type=int, default=3000)
         if name == "review":
             s.add_argument("--gen", required=True)
+        if name == "flow":
+            s.add_argument("--p02", action="store_true", help="apply the P02 live-workflow additions")
+        s.add_argument("--out-dir", type=Path, help="write results here instead of the R9 evidence folder")
         if name == "probe":
             s.add_argument("--repeats", type=int, default=3)
     args = p.parse_args()
+    if getattr(args, "out_dir", None):
+        global OUT
+        OUT = args.out_dir  # packets are still read from the frozen R9 PACKETS path
     return {"capture": capture, "generate": cmd_generate, "review": cmd_review, "flow": cmd_flow, "probe": cmd_probe}[args.cmd](args)
 
 

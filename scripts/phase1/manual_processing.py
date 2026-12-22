@@ -26,7 +26,24 @@ from maintidoc.indexing.vectors import VectorStore
 SUBJECT = "local_owner"
 GROUP = "local_owner_demo"
 FAMILY = "local_maintenance_validation"
-PROJECT = "maintidoc-ui-local"
+STORE_PROJECT_VARIABLE = "MAINTIDOC_UI_STORE_PROJECT"
+DEFAULT_PROJECT = "maintidoc-ui-local"
+
+
+def store_project(environ=None):
+    """P02 (CHG-0415): opt-in isolated Compose project for qualification stores.
+
+    Unset keeps the owner's UI stores. The value only selects which local Compose
+    project (and so which volumes) the fixed ports serve; it grants no access.
+    """
+    import re
+    value = (os.environ if environ is None else environ).get(STORE_PROJECT_VARIABLE, DEFAULT_PROJECT)
+    if not re.fullmatch(r"maintidoc-[a-z0-9][a-z0-9-]{1,40}", value):
+        raise ManualImportError("INVALID_CONFIG")
+    return value
+
+
+PROJECT = store_project()
 LIVE = Path("data/presentation/live")
 PORTS = {"MAINTIDOC_S4_PG_PORT": "15490", "MAINTIDOC_S4_MINIO_PORT": "19190",
          "MAINTIDOC_S4_CONSOLE_PORT": "19191", "MAINTIDOC_S4_QDRANT_PORT": "16390"}
@@ -108,7 +125,7 @@ def service_binding_stamp():
     """
     from maintidoc.config import get_runtime_settings
     try:
-        return (str(ROOT.resolve()), tuple(sorted(PORTS.items())), "maintidoc-ui",
+        return (str(ROOT.resolve()), tuple(sorted(PORTS.items())), "maintidoc-ui", PROJECT,
                 str(get_runtime_settings().model_root),
                 hashlib.sha256((ROOT / ".env.s1").read_bytes()).digest(),
                 hashlib.sha256((ROOT / "data/phase1/s1/environment.json").read_bytes()).digest())

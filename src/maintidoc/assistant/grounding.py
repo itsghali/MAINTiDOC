@@ -41,6 +41,39 @@ def allowed_clarification(text,*,generic_documentary=False):
     )
 
 
+_DETAIL_REFERENCE=re.compile(
+    r"(?<![\w/.-])(?=[A-Za-z0-9/.-]*\d)(?=[A-Za-z0-9/.-]*[A-Za-z])[A-Za-z0-9]+(?:[-/.][A-Za-z0-9]+)*(?![\w/-])")
+_DETAIL_CLAUSE=re.compile(
+    r"(?<=[.;!?])\s+|,\s+(?=tandis qu|alors qu|(?:mais|whereas|while|but)\b)",re.I)
+
+
+def sanitize_clarification_detail(detail,claims):
+    """P02 (CHG-0413): the reviewer's free-text detail is unverified prose.
+
+    Keep only clauses whose source labels and alphanumeric identifiers (S4, D2,
+    TB1/2, ...) also occur in a retained claim (its source_id, statement or
+    quote). A clause that reintroduces a rejected source or identifier is removed;
+    a remainder too short to inform is dropped. Never adds text.
+    """
+    detail=' '.join(unicodedata.normalize('NFKC',detail or '').split()).strip()
+    if not detail:
+        return ''
+    allowed=set()
+    for claim in claims or []:
+        allowed.add(str(claim.get('source_id','')).casefold())
+        for field in ('statement','quote'):
+            allowed.update(m.group().casefold() for m in _DETAIL_REFERENCE.finditer(str(claim.get(field,''))))
+    kept=[clause for clause in _DETAIL_CLAUSE.split(detail)
+          if clause and {m.group().casefold() for m in _DETAIL_REFERENCE.finditer(clause)}<=allowed]
+    result=' '.join(clause if clause[-1] in '.!?…;' or index==len(kept)-1 else clause+'.'
+                    for index,clause in enumerate(kept)).strip().rstrip(',;')
+    if result!=detail and len(result)<25:
+        return ''
+    if result and result[-1] not in '.!?…':
+        result+='.'
+    return result
+
+
 def _with_clarification_detail(base,detail):
     cleaned=' '.join(unicodedata.normalize('NFKC',detail or '').split()).strip()
     if cleaned.startswith(f'{base} — '):
@@ -326,7 +359,8 @@ def apply_review(value,review,has_photo=False):
     # Conflict takes precedence over selecting one supported value.
     detailed='answer_coverage' in review and not has_photo
     if review['contradiction']:
-        reason=_with_clarification_detail(CONFLICT,review.get('clarification_detail')) if detailed else CONFLICT
+        reason=_with_clarification_detail(
+            CONFLICT,sanitize_clarification_detail(review.get('clarification_detail'),value['claims'])) if detailed else CONFLICT
         if detailed and value['claims'] and all(review['supported']) and not review['outside_documentary_role']:
             answer=safe_response(reason,False)
             answer['claims']=deepcopy(value['claims'])
@@ -358,7 +392,8 @@ def apply_review(value,review,has_photo=False):
     if coverage=='unrelated':
         return safe_response(MORE_CONTEXT_REQUIRED,has_photo)
     if coverage=='ambiguous' and not has_photo:
-        answer = safe_response(_with_clarification_detail(MORE_CONTEXT_REQUIRED,review.get('clarification_detail')))
+        answer = safe_response(_with_clarification_detail(
+            MORE_CONTEXT_REQUIRED,sanitize_clarification_detail(review.get('clarification_detail'),value['claims'])))
         answer['claims'] = deepcopy(value['claims'])
         return answer
     return deepcopy(value)

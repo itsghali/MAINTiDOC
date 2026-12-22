@@ -286,8 +286,15 @@ def public_result(result):
         from maintidoc.assistant.grounding import decision_category
         outcome['decision_category'] = decision_category(
             outcome['answer'], (execution.get('review') or {}).get('critique'))
-    if (execution.get('retrieval') or {}).get('candidate_generic_route') == 'degraded':
+    retrieval = execution.get('retrieval') or {}
+    if (retrieval.get('candidate_generic_route') == 'degraded'
+            or retrieval.get('ranking_mode') == 'unscored_degraded'):
+        # P02 (CHG-0414): the cross-encoder was unavailable (memory). The result is
+        # explicitly marked; a claim-less non-answer is "insufficient ranking", never
+        # presented as a documentary abstention.
         outcome['retrieval_degraded'] = True
+        if outcome['answer'].get('decision') in {'abstain', 'clarify'} and not outcome['answer'].get('claims'):
+            outcome['decision_category'] = 'ranking_insufficient'
     return outcome
 
 
