@@ -1,6 +1,11 @@
 """Encode the P6-S2 pages and queries with the local BGE-M3 model on CUDA."""
 
 from importlib.metadata import version
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import json
 from pathlib import Path
 import sys
@@ -14,7 +19,7 @@ def encode(request):
     import torch
     from sentence_transformers import SentenceTransformer
 
-    root = Path("D:/models").resolve(strict=True)
+    root = MODEL_ROOT.resolve(strict=True)
     path = Path(request["path"]).resolve(strict=True)
     if not path.is_relative_to(root) or any(version(k) != v for k, v in request["versions"].items()):
         raise ValueError("Unexpected model location or worker version")

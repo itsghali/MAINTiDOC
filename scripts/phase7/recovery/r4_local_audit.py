@@ -1,5 +1,10 @@
 """Read-only R4 hardware, asset and historical residency evidence; no inference/download."""
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from collections import Counter
 from dataclasses import asdict
 from datetime import datetime, timezone
@@ -147,8 +152,8 @@ def main():
     raw = ARCHIVE.read_bytes()
     prior = json.loads(raw)
     root = get_runtime_settings().model_root
-    if root != Path('D:/models').resolve():
-        raise SystemExit('R4 audit requires the authorized D:/models root')
+    if root != MODEL_ROOT.resolve():
+        raise SystemExit(f'R4 audit requires the authorized model root {MODEL_ROOT}')
     result = dict(captured_at=datetime.now(timezone.utc).isoformat(), hardware=hardware(),
                   configuration=subprocess_configuration(), historical_asset_source=str(ARCHIVE.relative_to(ROOT)),
                   historical_asset_source_sha256=sha256(raw).hexdigest(),

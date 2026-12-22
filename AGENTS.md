@@ -264,11 +264,13 @@ The reference architecture is defined by the PDF flow (*FROM PDF §3, P.2*):
 
 ## Local Model Storage Policy
 
+- **Owner instruction — 2026-12-22 / MANDATORY (CHG-0401, CHG-0402):** « Models are in C disk. » All model weights and caches are under `C:\models`. Code, tests and launchers resolve the root through `maintidoc.config` (`MAINTIDOC_MODEL_ROOT`, default `DEFAULT_MODEL_ROOT`); PowerShell uses `scripts/ops/Resolve-ModelRoot.ps1`. Never hardcode a drive letter outside `maintidoc.config`. No model download, duplicate cache or fallback outside the configured root. Hugging Face cache: `<model root>\huggingface\hub`. This supersedes the `D:\models` instructions below, which stay as history.
+
 - **Owner exception — 2026-11-02 / USER INSTRUCTION:** VLM weights may reside outside `D:\models`. This exception applies only to VLMs; embedding, visual-encoder and reranker storage/execution policies remain unchanged. Existing VLM locations need not be moved.
 
-- **User instruction / MANDATORY local execution policy:** All non-VLM model weights and model caches must reside under `D:\models` now. This is an owner instruction, not a requirement attributed to the PDF.
-- Address local models through explicit `D:\models` paths; no model download, duplicate cache or fallback on `C:`. Hugging Face cache: `D:\models\huggingface\hub`.
-- Reranker benchmark tools reject model paths outside `D:\models` and use local files only. Preserve historical execution metadata as evidence; record relocations separately rather than rewriting past paths/results.
+- **Historical (superseded 2026-12-22) — User instruction / MANDATORY local execution policy:** All non-VLM model weights and model caches must reside under `D:\models` now. This is an owner instruction, not a requirement attributed to the PDF.
+- *(Historical, superseded 2026-12-22.)* Address local models through explicit `D:\models` paths; no model download, duplicate cache or fallback on `C:`. Hugging Face cache: `D:\models\huggingface\hub`.
+- Reranker benchmark tools reject model paths outside the configured model root (formerly `D:\models`) and use local files only. Preserve historical execution metadata as evidence; record relocations separately rather than rewriting past paths/results.
 
 ## Local-Only Planning Policy
 

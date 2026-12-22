@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from test_security_identity import identity, headers  # noqa: F401  (fixture)
 
+from maintidoc.config import get_runtime_settings
 from maintidoc.assistant import memory_admission as ma
 from maintidoc.assistant import worker
 from maintidoc.ingestion.model import IngestionError
@@ -410,7 +411,7 @@ def test_prewarm_failure_detail_preserves_closed_reasons():
         'degraded', {'reason': 'STORAGE_UNAVAILABLE'})
     assert prewarm_failure_detail(IngestionError('RESOURCE_LIMIT', reason='MEMORY_ADMISSION_REFUSED')) == (
         'unavailable', {'reason': 'MEMORY_ADMISSION_REFUSED'})
-    assert prewarm_failure_detail(RuntimeError('D:/models/secret/path')) == (
+    assert prewarm_failure_detail(RuntimeError((get_runtime_settings().model_root/'secret/path').as_posix())) == (
         'degraded', {'reason': 'PREWARM_FAILED'})
 
 

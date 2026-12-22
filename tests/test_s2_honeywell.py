@@ -12,6 +12,7 @@ import uuid
 import pymupdf
 import pytest
 from qdrant_client import models
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion import Config,Request,Principal,IngestionError,IngestionService
 from maintidoc.ingestion.storage import Postgres,Objects
 from maintidoc.indexing.service import IndexService
@@ -177,7 +178,7 @@ def test_source_open_requires_current_index_and_valid_payload(context,baseline):
 
 
 def test_missing_model_preserves_old_active(context,baseline):
-    index=IndexService(context['ing'],context['index'].vectors,replace(IndexConfig(),bge_path='D:/models/s2-absent'))
+    index=IndexService(context['ing'],context['index'].vectors,replace(IndexConfig(),bge_path=(get_runtime_settings().model_root/'s2-absent').as_posix()))
     error('MODEL_UNAVAILABLE',lambda:index.build('writer',context['extraction']['generation_id']))
     assert context['index'].read('reader',baseline['index_id'],'text',[next(e['element_id'] for e in context['extraction']['elements'] if modality(e)=='text')])
 

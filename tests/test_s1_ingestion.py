@@ -11,6 +11,7 @@ import uuid
 
 import pytest
 import pymupdf
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion import Config, IngestionError, Principal, Request, IngestionService
 from maintidoc.ingestion.storage import Objects, Postgres
 
@@ -168,7 +169,7 @@ def test_explicit_limits(setup):
 
 
 def test_missing_local_weights_no_download(setup):
-    config=replace(setup.config,model_dir='D:/models/nonexistent-s1-weights')
+    config=replace(setup.config,model_dir=(get_runtime_settings().model_root/'nonexistent-s1-weights').as_posix())
     svc=IngestionService(setup.database,setup.objects,setup.principals,setup.known_groups,setup.families,config)
     assert_error('MODEL_UNAVAILABLE',lambda:svc.ingest('writer',req(),fixture('scan.pdf')))
     assert not Path(config.model_dir).exists()

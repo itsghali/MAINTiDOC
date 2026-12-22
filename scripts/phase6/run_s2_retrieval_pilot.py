@@ -123,7 +123,7 @@ def main():
     parser.add_argument("--runtime", type=Path, default=RUNTIME, help="Existing MAINTiDOC worker-runtime.json")
     args = parser.parse_args()
     try:
-        print("[P6-S2] Verifying BGE-M3 and reranker weights on D:/models.", flush=True)
+        print("[P6-S2] Verifying BGE-M3 and reranker weights under the configured model root.", flush=True)
         bge_sha256 = weights_digest(BGE_PATH)
         verify_weights()
         runtime = json.loads(args.runtime.read_text(encoding="utf-8"))

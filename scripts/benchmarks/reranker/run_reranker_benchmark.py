@@ -1,7 +1,12 @@
 import os
-os.environ["HF_HOME"] = r"D:\models\huggingface"
-os.environ["HF_HUB_CACHE"] = r"D:\models\huggingface\hub"
-os.environ["SENTENCE_TRANSFORMERS_HOME"] = r"D:\models\sentence-transformers"
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
+os.environ["HF_HOME"] = str(MODEL_ROOT / "huggingface")
+os.environ["HF_HUB_CACHE"] = str(MODEL_ROOT / "huggingface/hub")
+os.environ["SENTENCE_TRANSFORMERS_HOME"] = str(MODEL_ROOT / "sentence-transformers")
 import gc
 import time
 import json
@@ -52,7 +57,7 @@ CANDIDATES = [
         "slug": "ms-marco-MiniLM-L-6-v2",
         "name": "MS-MARCO-MiniLM-L-6-v2 (English Baseline)",
         "type": "cross-encoder",
-        "path": r"D:\models\rerankers\ms-marco-MiniLM-L-6-v2",
+        "path": str(MODEL_ROOT / "rerankers/ms-marco-MiniLM-L-6-v2"),
         "batch_size": 32
     },
     {
@@ -60,7 +65,7 @@ CANDIDATES = [
         "slug": "mmarco-mMiniLMv2-L12-H384-v1",
         "name": "mMARCO-mMiniLMv2-L12-H384-v1 (Multilingual)",
         "type": "cross-encoder",
-        "path": r"D:\models\huggingface\hub\models--cross-encoder--mmarco-mMiniLMv2-L12-H384-v1\snapshots\1427fd652930e4ba29e8149678df786c240d8825",
+        "path": str(MODEL_ROOT / "huggingface/hub/models--cross-encoder--mmarco-mMiniLMv2-L12-H384-v1/snapshots/1427fd652930e4ba29e8149678df786c240d8825"),
         "batch_size": 32
     },
     {
@@ -68,7 +73,7 @@ CANDIDATES = [
         "slug": "bge-reranker-base",
         "name": "BGE-Reranker-Base (Chinese / English)",
         "type": "cross-encoder",
-        "path": r"D:\models\rerankers\bge-reranker-base",
+        "path": str(MODEL_ROOT / "rerankers/bge-reranker-base"),
         "batch_size": 32
     },
     {
@@ -76,7 +81,7 @@ CANDIDATES = [
         "slug": "bge-reranker-v2-m3",
         "name": "BGE-Reranker-v2-m3 (Multilingual)",
         "type": "cross-encoder",
-        "path": r"D:\models\huggingface\hub\models--BAAI--bge-reranker-v2-m3\snapshots\953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
+        "path": str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"),
         "batch_size": 8
     }
 ]
@@ -90,15 +95,15 @@ args = parser.parse_args()
 CANDIDATES = [c for c in CANDIDATES if c["slug"] == args.only]
 if args.model_path:
     CANDIDATES[0]["path"] = args.model_path
-model_root = Path(r"D:\models").resolve()
+model_root = MODEL_ROOT.resolve()
 for candidate in CANDIDATES:
     if candidate["path"] is not None:
         supplied_path = Path(candidate["path"]).absolute()
         resolved_path = supplied_path.resolve()
         if not supplied_path.is_relative_to(model_root) or not resolved_path.is_relative_to(model_root):
-            parser.error("Model files must be addressed and physically stored under D:\\models")
+            parser.error(f"Model files must be addressed and physically stored under {model_root}")
         if not resolved_path.is_dir():
-            parser.error(f"Local model missing under D:\\models: {resolved_path}")
+            parser.error(f"Local model missing under {model_root}: {resolved_path}")
         candidate["path"] = str(resolved_path)
 if args.batch_size is not None:
     if args.batch_size < 1:

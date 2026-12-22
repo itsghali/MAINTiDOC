@@ -5582,3 +5582,22 @@ Owner instructions, exact words: « Models are in C disk. change the ownership o
   - Exact root cause not established; not reproduced in isolation (one 20-minute real-model run). The test passed in P1-S3 (CHG-0066) on an earlier revision. No assertion changed.
 - **P01 acceptance not recorded.** The owner's condition was a MinIO fix plus a stores-up run, and that run is not clean (1 failure). The stores-down result (CHG-0400) is unchanged: 1717 passed, 0 failed, 0 errors.
 - Containers stopped after the run; volumes kept. Application code modified: NO. No push, PR or merge. **P01 Awaiting Validation.**
+
+### CHG-0402 - Model root path replaced by the configured root (C:\models) - 2026-12-22
+
+Owner instruction, exact words: « Update anecessary files to replacd the old path of models with new one », following « Models are in C disk » (CHG-0401).
+
+- **Code and scripts (53 tracked files changed + new `scripts/ops/Resolve-ModelRoot.ps1`):** every live `D:\models` / `D:/models` model-weight path in Python scripts now resolves through `maintidoc.config.get_runtime_settings().model_root` (`MAINTIDOC_MODEL_ROOT`, default `DEFAULT_MODEL_ROOT` = `C:/models`). Standalone scripts get a small `src` path bootstrap. Model paths in user messages and docstrings are reworded.
+  - Benchmark scripts (`scripts/benchmarks/**`), `scripts/integration/validate_ai_pipeline.py`, phase 1/2/6 runners and the `scripts/phase7/recovery/*.py` tools are covered.
+- **PowerShell:** `Backup-LocalState.ps1` (`-ModelsPath` now defaults to the resolved root), `Run-R1Baseline.ps1` (field `d_models_reachable` replaced by `model_root` / `model_root_reachable`) and `Run-R4Remaining.ps1` use `Resolve-MaintidocModelRoot`. The helper resolves `C:\models` on this host. Parse check: 0 errors.
+- **Tests:** deliberately-absent model paths (S1/S2/S4), the prewarm redaction input and the `file:` outbound-refusal input derive from the configured root. No assertion changed.
+- **Current docs:**
+  - `AGENTS.md` "Local Model Storage Policy": new dated owner instruction; `D:\models` bullets marked historical/superseded, not deleted.
+  - `ARCHITECTURE.md`, `README.md`, workflow comment, `scripts/integration/README.md`, `scripts/phase1/{ASSISTANT,PRESENTATION}_README.md`, `scripts/phase5/THREAT_MODEL.md` and `scripts/phase7/recovery/RECOVERY_TEAM.md`.
+- **Intentionally not changed:**
+  - Historical records: CHANGELOG entries, sprint READMEs/reviews under `scripts/phase*/` and `PLAN.md` history lines; several are SHA-256-bound in approval records. `data/` evidence also stays.
+  - **Python code-dependency caches** (not model weights) still live only in `D:\models\cache` (`uv-maintidoc`, `e2e-python312`). So `data/phase1/s1/environment.json` `worker_pythonpath`, `scripts/phase1/prepare_s1.py`, `scripts/integration/e2e_corrective_revalidation.py` and the cache assertion in `validate_ai_pipeline.py` keep `D:`. Moving them requires copying the caches to `C:` (owner decision).
+  - Older benchmark candidates present only on `D:` (`rerankers/`, `sentence-transformers/`, `easyocr/`, …) are now looked up under `C:\models` and will report "missing" until copied.
+  - `Backup-LocalState.ps1` destination guard (`C:`/`D:` refused) unchanged.
+- **Verification:** all changed Python files compile. Full regression `.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_s4_contracts.py`: **1717 passed, 90 skipped, 0 failed, 0 errors** (186.96 s); `data/phase7/s2/p01/pytest-full-model-root.xml`, SHA-256 `36722458…1823e4a6`. Benchmark scripts were not executed (they load models).
+- Application code (`src/`) modified: NO. No push, PR or merge.

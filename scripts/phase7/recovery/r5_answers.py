@@ -1,6 +1,11 @@
 """Matched local generation on the retrieved R5 packets; no tools or app writes."""
 
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from hashlib import sha256
 import json
 import os
@@ -46,7 +51,7 @@ def main():
         server = subprocess.Popen(
             ["ollama", "serve"], stdout=log, stderr=log,
             env=dict(os.environ, OLLAMA_HOST=f"127.0.0.1:{port}",
-                     OLLAMA_MODELS="D:/models/vlm_ollama", OLLAMA_NO_CLOUD="1",
+                     OLLAMA_MODELS=str(MODEL_ROOT / "vlm_ollama"), OLLAMA_NO_CLOUD="1",
                      OLLAMA_NUM_PARALLEL="1", OLLAMA_MAX_LOADED_MODELS="1"),
             creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
         )

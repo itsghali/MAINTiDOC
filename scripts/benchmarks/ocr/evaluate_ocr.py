@@ -32,6 +32,11 @@ Generates:
 """
 
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import json
 import re
@@ -338,7 +343,7 @@ def main():
                 "psm": 3,
                 "oem": 3,
                 "languages": "fra+eng",
-                "model_storage": "D:\\models\\ocr\\tesseract\\tessdata"
+                "model_storage": str(MODEL_ROOT / "ocr/tesseract/tessdata")
             },
             "easyocr": {
                 "version": "1.7.2",
@@ -347,7 +352,7 @@ def main():
                 "detector": "CRAFT",
                 "recognizer": "latin_g2",
                 "languages": ["fr", "en"],
-                "model_storage": "D:\\models\\ocr\\easyocr"
+                "model_storage": str(MODEL_ROOT / "ocr/easyocr")
             },
             "doctr": {
                 "version": "1.1.0",
@@ -356,7 +361,7 @@ def main():
                 "detector": "db_resnet50",
                 "recognizer": "crnn_vgg16_bn",
                 "pretrained": True,
-                "model_storage": "D:\\models\\ocr\\doctr"
+                "model_storage": str(MODEL_ROOT / "ocr/doctr")
             },
             "ppocrv6": {
                 "version": "PaddleOCR 2.9.1 / PP-OCRv6 Medium",
@@ -364,7 +369,7 @@ def main():
                 "device": "cuda:0 (NVIDIA RTX 3070 Laptop GPU)",
                 "use_angle_cls": True,
                 "languages": ["fr", "en"],
-                "model_storage": "D:\\models\\ocr\\ppocrv6"
+                "model_storage": str(MODEL_ROOT / "ocr/ppocrv6")
             }
         }
     }

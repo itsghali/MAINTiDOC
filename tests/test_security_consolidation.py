@@ -13,6 +13,7 @@ import pytest
 from test_security_identity import identity,headers,error
 from test_live_workflow import runtime
 from test_security_web import web
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion.model import IngestionError
 from maintidoc.security.identity import SecurityError
 from maintidoc.security.governance import Governance,Policy
@@ -27,7 +28,7 @@ def local_profile(monkeypatch):monkeypatch.setenv('MAINTIDOC_NETWORK_PROFILE','l
  'https://example.invalid','http://169.254.169.254/latest/meta-data',
  'http://127.0.0.1:18508','http://127.0.0.1.example.invalid:18507',
  'http://127.1:18507','http://2130706433:18507','http://localhost:18507',
- 'http://user:secret@127.0.0.1:18507','file:///D:/models/a',
+ 'http://user:secret@127.0.0.1:18507',(get_runtime_settings().model_root/'a').as_uri(),
  'http://127.0.0.1:18507/#fragment','http://[::ffff:127.0.0.1]:18507',
 ])
 def test_unapproved_or_ambiguous_destination_refused(local_profile,url):

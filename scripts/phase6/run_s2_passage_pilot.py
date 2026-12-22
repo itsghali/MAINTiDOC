@@ -119,7 +119,7 @@ def main():
     runtime = None
     try:
         if args.cuda:
-            print("[P6-S2] Verifying the reranker weights on D:/models.", flush=True)
+            print("[P6-S2] Verifying the reranker weights under the configured model root.", flush=True)
             verify_weights()
             runtime = json.loads(args.runtime.read_text(encoding="utf-8"))
         print("[P6-S2] Checking the 18 annotated passages and scoring the nine pairs.", flush=True)

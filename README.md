@@ -321,7 +321,7 @@ conditions sont détaillées dans le [guide partagé](scripts/phase1/PRESENTATIO
 
 La page est liée à `127.0.0.1`, sans publication publique. Le traitement demandé
 démarre les magasins dédiés `maintidoc-ui-local` et réutilise les modèles CUDA
-locaux sous D:/models. Profil fixe du propriétaire, sans authentification HTTP
+locaux sous la racine de modèles configurée (`C:\models`, `maintidoc.config` / `MAINTIDOC_MODEL_ROOT`). Profil fixe du propriétaire, sans authentification HTTP
 finale. Le guide décrit les prérequis de phase1 et les limites de cette démonstration. S1–S4 validés ;
 livraison globale phase1 toujours en attente, phase2 non ouverte. CHG-0082.
 

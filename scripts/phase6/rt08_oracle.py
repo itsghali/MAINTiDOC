@@ -4,6 +4,11 @@ Default is offline fixture verification. --probe only checks readiness. --live
 requires the dedicated local server and existing DB lock service. No index I/O.
 """
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from datetime import datetime, timezone
 from hashlib import sha256
 import json
@@ -28,8 +33,8 @@ SERVER = "http://127.0.0.1:11435"
 MODEL = "qwen3.5:4b-q8_0"
 # Previous local Q8 qualification, generation-prompt-candidate-20261211T040341810559Z.
 MODEL_DIGEST = "e15635ee93129fd2086640926e900c37589c5167561104abc3914bd6644c7e07"
-STORE = Path("D:/models/vlm_ollama")
-LOCK = Path("D:/models/locks/maintidoc-gpu.lock")
+STORE = (MODEL_ROOT / "vlm_ollama")
+LOCK = (MODEL_ROOT / "locks/maintidoc-gpu.lock")
 CONTEXT = 4096
 # Historical, source-reviewed single-block items. Scoring anchors are never
 # part of the generation request. Each tuple is a set of acceptable spellings.

@@ -22,6 +22,7 @@ sys.path.insert(0,str(ROOT/'scripts/phase1'))
 
 pytestmark = [pytest.mark.requires_local_assets(kind="live_stack", services=("s4_containers",)), pytest.mark.live_stack]
 from s4_runtime import start,service,spec,compose,environment
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion import Request,Config,IngestionError
 from maintidoc.ingestion.model import canonical
 from maintidoc.indexing.model import IndexConfig,modality
@@ -137,7 +138,7 @@ def test_backup_integrity_and_missing_models_refused_before_import(recovery_cont
     error('BACKUP_INVALID',lambda:Recovery(idx).restore('writer',corrupt,c['record']['manifest_sha256'],Recovery(c['index'])))
     original=IndexConfig.manifest
     with monkeypatch.context() as patch:
-        patch.setattr(IndexConfig,'manifest',lambda self:original(replace(self,bge_path='D:/models/s4-deliberately-absent')))
+        patch.setattr(IndexConfig,'manifest',lambda self:original(replace(self,bge_path=(get_runtime_settings().model_root/'s4-deliberately-absent').as_posix())))
         error('MODEL_UNAVAILABLE',lambda:restore(c,4,rebuild=True))
     assert all(not values for values in rows(idx.ingestion.database).values())
     save('negative-preflight',{'status':'PASS','corrupt_archive_denied':True,'missing_model_denied':True,'target_empty':True})
@@ -280,7 +281,7 @@ def test_ingestion_failures_on_actual_source(recovery_context,honeywell_views,fa
     c=recovery_context;ing=c['index'].ingestion;source=honeywell_views['scan'];code='MODEL_UNAVAILABLE'
     request=replace(c['request'],document_id='honeywell-s4-negative-'+uuid.uuid4().hex[:8])
     with monkeypatch.context() as patch:
-        if failure=='model':patch.setattr(ing,'config',replace(ing.config,model_dir='D:/models/s4-absent-ocr'))
+        if failure=='model':patch.setattr(ing,'config',replace(ing.config,model_dir=(get_runtime_settings().model_root/'s4-absent-ocr').as_posix()))
         elif failure=='cuda':patch.setenv('CUDA_VISIBLE_DEVICES','-1')
         elif failure=='limit':source=PDF.read_bytes();patch.setattr(ing,'config',replace(ing.config,max_pages=1));code='RESOURCE_LIMIT'
         elif failure=='invalid':source=PDF.read_bytes()[:32];code='INVALID_PDF'

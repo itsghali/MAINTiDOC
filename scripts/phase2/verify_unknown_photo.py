@@ -4,6 +4,11 @@ The crop contains genuine source pixels but is a controlled test view, not an
 unmodified field photo. The original registered image is never changed.
 """
 from pathlib import Path
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from datetime import datetime,timezone
 import hashlib
 import json
@@ -42,7 +47,7 @@ def main():
         revision=index._active(SUBJECT,job['index_id'])[0]['policy_revision']
         authorize_packet(index,SUBJECT,job['index_id'],revision,job['generation_id'],manual['sha256'],evidence)
         from filelock import FileLock
-        with app.gpu_session(index),FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60):
+        with app.gpu_session(index),FileLock(str(MODEL_ROOT / "locks/maintidoc-gpu.lock"),timeout=60):
             app.ensure_ollama()
             try:
                 try:

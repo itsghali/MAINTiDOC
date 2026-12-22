@@ -6,6 +6,11 @@ Never modifies active indexes, model weights, or ACLs. Uses the pinned qwen3.5:4
 from __future__ import annotations
 
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from hashlib import sha256
 import json
 import os
@@ -173,7 +178,7 @@ def run_live(output: Path, only: list[str] | None, *, skip_retrieval: bool = Fal
 
     output.mkdir(parents=True, exist_ok=True)
     os.environ["MAINTIDOC_VLM_DIGEST"] = PINNED_DIGEST
-    os.environ.setdefault("MAINTIDOC_MODEL_ROOT", "D:/models")
+    os.environ.setdefault("MAINTIDOC_MODEL_ROOT", str(MODEL_ROOT))
     os.environ.setdefault("MAINTIDOC_ASSISTANT_RUNTIME", "optimized")
     os.environ.setdefault("MAINTIDOC_CPU_THREADS", "4")
     os.environ.setdefault("MAINTIDOC_CPU_INTEROP_THREADS", "1")

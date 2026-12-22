@@ -289,7 +289,7 @@ The PDF lists possible technical choices (*choix possibles*) (*FROM PDF §3, P.2
 
 Text Retrieval Strategy: **VALIDATED / CLOSED**. The hybrid strategy improved nDCG@5 on the current MAINTiDOC benchmark; no universal superiority claim. Existing BGE-M3 (1024d, Cosine, GPU ONLY), BGE-v2-m3 pretrained/adaptation baseline (GPU ONLY), multilingual CLIP (512d, Cosine, GPU ONLY), Qdrant and separate text/visual collections remain selected. Final adapted reranker and integrated GPU coexistence remain open.
 
-Models/caches remain physically under **D:\models**; CHG-0046 relocated approximately 4.79 GB, verified GPU loading from D:, and retained old C: paths only as links. No large model weights in this repository.
+Models/caches are under **C:\models** (owner instruction 2026-12-22, CHG-0401/CHG-0402), resolved through `maintidoc.config` (`MAINTIDOC_MODEL_ROOT`). Historically, CHG-0046 relocated approximately 4.79 GB to `D:\models` and verified GPU loading from D:. No large model weights in this repository.
 
 **Retrieval Strategy closed CHG-0047. Physical design subsequently selected CHG-0048 / ADR-018; current summary below.** This local architecture closure does not approve the entire Step 14 or advance the formal active gate (`01_requirements`). No benchmark, VLM work, training, application modification, commit or push in this task.
 

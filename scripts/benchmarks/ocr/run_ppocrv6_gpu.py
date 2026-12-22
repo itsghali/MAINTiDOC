@@ -3,7 +3,7 @@
 scripts/benchmarks/ocr/run_ppocrv6_gpu.py
 
 Executes PP-OCRv6 Medium / PaddleOCR 2.9.1 on GPU (NVIDIA RTX 3070 8GB) across all 44 MAINTiDOC samples in isolated Docker container.
-Model weights are loaded from and cached in: D:\\models\\ocr\\ppocrv6 (/root/.paddleocr in container).
+Model weights are loaded from and cached in: <model root>\\ocr\\ppocrv6 (maintidoc.config, MAINTIDOC_MODEL_ROOT) (/root/.paddleocr in container).
 Captures:
 - Extracted text
 - Bounding boxes and confidence scores

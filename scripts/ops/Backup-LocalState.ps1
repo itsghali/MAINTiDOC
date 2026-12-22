@@ -1,12 +1,12 @@
 <#
 .SYNOPSIS
-    Read-only backup of docs/, data/, MAINTiDOC Docker volumes, and D:\models to a second drive with SHA-256 verification.
+    Read-only backup of docs/, data/, MAINTiDOC Docker volumes, and the configured model root (MAINTIDOC_MODEL_ROOT / maintidoc.config) to a second drive with SHA-256 verification.
 .DESCRIPTION
     Backs up in strict order:
       1. docs/
       2. data/
       3. Docker volumes (stopping running MAINTiDOC Compose projects first and restarting them in finally{})
-      4. D:\models (skipped when -SkipModels is specified)
+      4. Model root (skipped when -SkipModels is specified)
 
     Checks total estimated source size against destination free space before copying, lists discovered Docker
     volumes for interactive confirmation (unless -Force), supports -WhatIf and -DryRun, verifies every copied
@@ -23,7 +23,8 @@ param(
     [ValidatePattern('^[A-Za-z]:$')]
     [string]$DestinationDrive,
 
-    [string]$ModelsPath = 'D:\models',
+    # Empty: resolved like the Python workers (MAINTIDOC_MODEL_ROOT, else maintidoc.config).
+    [string]$ModelsPath = '',
 
     [string[]]$DockerVolumes = @(),
 
@@ -52,6 +53,10 @@ if (-not (Test-Path -LiteralPath $driveRoot)) {
 }
 
 $repoRoot = (Resolve-Path (Join-Path $PSScriptRoot '..\..')).Path
+if ([string]::IsNullOrWhiteSpace($ModelsPath)) {
+    . (Join-Path $PSScriptRoot 'Resolve-ModelRoot.ps1')
+    $ModelsPath = Resolve-MaintidocModelRoot -RepoRoot $repoRoot
+}
 $backupRoot = Join-Path $driveRoot "MAINTiDOC-Backup-$Stamp"
 $isSimulation = [bool]($DryRun -or $WhatIfPreference)
 
@@ -186,9 +191,9 @@ Write-Host ("  1. docs/          : {0,8} GiB ({1})" -f (Format-GiB $docsBytes), 
 Write-Host ("  2. data/          : {0,8} GiB ({1})" -f (Format-GiB $dataBytes), $dataDir)
 Write-Host ("  3. Docker volumes : {0,8} GiB ({1} volume(s))" -f (Format-GiB $volTotalBytes), $DockerVolumes.Count)
 if ($SkipModels) {
-    Write-Host "  4. D:\models      :  SKIPPED (-SkipModels)"
+    Write-Host "  4. Model root    :  SKIPPED (-SkipModels)"
 } else {
-    Write-Host ("  4. D:\models      : {0,8} GiB ({1})" -f (Format-GiB $modelsBytes), $ModelsPath)
+    Write-Host ("  4. Model root    : {0,8} GiB ({1})" -f (Format-GiB $modelsBytes), $ModelsPath)
 }
 Write-Host ("  Total + 10% margin: {0,8} GiB" -f (Format-GiB $requiredWithMargin))
 Write-Host ("  Free on {0}       : {1,8} GiB" -f $DestinationDrive, (Format-GiB $destFreeBytes))
@@ -321,7 +326,7 @@ if ($isSimulation) {
     }
 }
 
-# 4. D:\models (unless -SkipModels)
+# 4. Model root (unless -SkipModels)
 if (-not $SkipModels) {
     $results.trees += Copy-AndVerifyTree -SourceDir $ModelsPath -DestDir (Join-Path $backupRoot 'models') -ManifestPath (Join-Path $backupRoot 'models-sha256.tsv')
 }

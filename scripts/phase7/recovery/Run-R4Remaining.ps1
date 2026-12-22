@@ -9,6 +9,8 @@ param(
 )
 $ErrorActionPreference = 'Stop'
 $root = (Resolve-Path (Join-Path $PSScriptRoot '../../..')).Path
+. (Join-Path $root 'scripts/ops/Resolve-ModelRoot.ps1')
+$modelRoot = Resolve-MaintidocModelRoot -RepoRoot $root
 $python = Join-Path $root '.venv/Scripts/python.exe'
 $checks = Join-Path $PSScriptRoot 'r4_checks.py'
 $runner = Join-Path $PSScriptRoot 'Run-R1BValidation.ps1'
@@ -35,8 +37,8 @@ try {
     if ($PlanOnly) { return }
     foreach ($file in @($source, (Join-Path $fixture 'private/credentials.json'),
         (Join-Path $root 'frontend/node_modules/.bin/playwright.cmd'),
-        'D:/models/embeddings/bge-m3/model.safetensors',
-        'D:/models/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e/model.safetensors')) {
+        (Join-Path $modelRoot 'embeddings/bge-m3/model.safetensors'),
+        (Join-Path $modelRoot 'huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e/model.safetensors'))) {
         $null = Get-Item -LiteralPath $file -ErrorAction Stop
     }
     if ((Get-Content $source -Raw | ConvertFrom-Json).MAINTIDOC_WEB_ORIGIN -ne 'http://127.0.0.1:18506') {

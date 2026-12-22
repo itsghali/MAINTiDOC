@@ -104,7 +104,7 @@ puis consulter **Manuel actif** : la préparation démarre automatiquement aprè
 Le premier traitement peut prendre plusieurs minutes. Les anciennes campagnes
 ne sont pas relancées. Un document déjà traité reste consultable tant que les
 magasins sont démarrés ; relancer le bouton retrouve les mêmes générations/points.
-Aucun poids n’est téléchargé. Les chemins explicites D:/models et les workers
+Aucun poids n’est téléchargé. La racine de modèles configurée (`C:\models`, `MAINTIDOC_MODEL_ROOT`) et les workers
 locaux de phase1 sont réutilisés. Une installation vierge requiert les services,
 images Docker épinglées, secrets locaux .env.s1 et environnement phase1 existants ;
 aucun de ces éléments n’est inventé par cette page.

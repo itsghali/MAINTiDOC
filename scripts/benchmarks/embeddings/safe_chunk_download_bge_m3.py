@@ -1,11 +1,16 @@
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import time
 import urllib.request
 from concurrent.futures import ThreadPoolExecutor, as_completed
 
 URL = "https://huggingface.co/BAAI/bge-m3/resolve/main/pytorch_model.bin"
-TARGET_DIR = r"D:\models\embeddings\bge-m3"
+TARGET_DIR = str(MODEL_ROOT / "embeddings/bge-m3")
 FINAL_FILE = os.path.join(TARGET_DIR, "pytorch_model.bin")
 TOTAL_SIZE = 2271145830
 NUM_WORKERS = 16

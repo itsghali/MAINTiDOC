@@ -4,6 +4,11 @@ Existing dense/BGE-v2-m3 scores remain immutable and are checked against GPU anc
 No parameter optimization, training, production implementation or model download.
 """
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import hashlib
 import json
 import math
@@ -15,9 +20,9 @@ from pathlib import Path
 
 import numpy as np
 
-os.environ["HF_HOME"] = r"D:\models\huggingface"
-os.environ["HF_HUB_CACHE"] = r"D:\models\huggingface\hub"
-os.environ["SENTENCE_TRANSFORMERS_HOME"] = r"D:\models\sentence-transformers"
+os.environ["HF_HOME"] = str(MODEL_ROOT / "huggingface")
+os.environ["HF_HUB_CACHE"] = str(MODEL_ROOT / "huggingface/hub")
+os.environ["SENTENCE_TRANSFORMERS_HOME"] = str(MODEL_ROOT / "sentence-transformers")
 
 from screen_retrieval_strategy import ROOT, DATA, read_jsonl, sha, write_csv, load_functions
 
@@ -25,13 +30,13 @@ from screen_retrieval_strategy import ROOT, DATA, read_jsonl, sha, write_csv, lo
 def main():
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("--screening-dir", required=True)
-    parser.add_argument("--model-path", default=r"D:\models\huggingface\hub\models--BAAI--bge-reranker-v2-m3\snapshots\953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e")
+    parser.add_argument("--model-path", default=str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"))
     parser.add_argument("--output-dir", required=True)
     args = parser.parse_args()
     screening, modelpath, out = Path(args.screening_dir).resolve(), Path(args.model_path).resolve(), Path(args.output_dir).resolve()
-    model_root = Path(r"D:\models").resolve()
+    model_root = MODEL_ROOT.resolve()
     if not Path(args.model_path).absolute().is_relative_to(model_root) or not modelpath.is_relative_to(model_root):
-        parser.error("Model files must be addressed and physically stored under D:\\models")
+        parser.error(f"Model files must be addressed and physically stored under {model_root}")
     if out.exists():
         parser.error("Use a new output directory")
     if not modelpath.is_dir():

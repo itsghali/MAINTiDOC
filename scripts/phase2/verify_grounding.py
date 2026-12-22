@@ -4,6 +4,11 @@ Controlled conflict/false-claim inputs are NOT manufacturer sources or a new
 manual. They are injected only at the VLM verification seam and never published.
 """
 from copy import deepcopy
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from datetime import datetime,timezone
 from io import BytesIO
 from pathlib import Path
@@ -80,7 +85,7 @@ def model_controls(folder,manual):
                      job['generation_id'],manual['sha256'],evidence)
     result={}
     from filelock import FileLock
-    with app.gpu_session(index),FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60):
+    with app.gpu_session(index),FileLock(str(MODEL_ROOT / "locks/maintidoc-gpu.lock"),timeout=60):
         app.ensure_ollama()
         try:
             # Actual VLM contradiction test, explicitly test-only injected data.

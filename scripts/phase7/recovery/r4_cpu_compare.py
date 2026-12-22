@@ -1,9 +1,14 @@
 """R4 isolated CPU comparison: fixed synthetic inputs, approved weights, bounded arms.
 
-Requires authorized D:/models access and an idle MAINTiDOC host. No downloads,
+Requires authorized model-root access (maintidoc.config) and an idle MAINTiDOC host. No downloads,
 model changes, Qwen calls, document access, or global settings changes.
 """
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from hashlib import sha256
 import json
 import math
@@ -134,7 +139,7 @@ def main():
         result = dict(status='BLOCKED', arms=[])
         try:
             root = get_runtime_settings().model_root
-            if root != Path('D:/models').resolve():
+            if root != MODEL_ROOT.resolve():
                 raise ValueError('INVALID_MODEL_ROOT')
             paths, hashes = approved_assets(root)
             result['assets'] = hashes

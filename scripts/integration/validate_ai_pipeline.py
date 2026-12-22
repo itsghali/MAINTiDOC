@@ -5,6 +5,11 @@ use CUDA. Existing benchmark inputs are read-only; each run needs a new director
 Qdrant must be an isolated validation server (default localhost:6335).
 """
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import base64
 import gc
 import hashlib
@@ -20,16 +25,16 @@ import urllib.request
 import uuid
 
 ROOT = Path(__file__).resolve().parents[2]
-os.environ.update(HF_HOME=r'D:\models\huggingface', HF_HUB_CACHE=r'D:\models\huggingface\hub',
-                  TORCH_HOME=r'D:\models\ocr\doctr', HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
-                  DOCTR_CACHE_DIR=r'D:\models\ocr\doctr',
-                  SENTENCE_TRANSFORMERS_HOME=r'D:\models\sentence-transformers')
+os.environ.update(HF_HOME=str(MODEL_ROOT / "huggingface"), HF_HUB_CACHE=str(MODEL_ROOT / "huggingface/hub"),
+                  TORCH_HOME=str(MODEL_ROOT / "ocr/doctr"), HF_HUB_OFFLINE='1', TRANSFORMERS_OFFLINE='1',
+                  DOCTR_CACHE_DIR=str(MODEL_ROOT / "ocr/doctr"),
+                  SENTENCE_TRANSFORMERS_HOME=str(MODEL_ROOT / "sentence-transformers"))
 MODEL = 'qwen3.5:4b-q8_0'
 PATHS = {
-    'bge': r'D:\models\embeddings\bge-m3',
-    'clip_text': r'D:\models\huggingface\hub\models--sentence-transformers--clip-ViT-B-32-multilingual-v1\snapshots\58edf8cada9e398793dca955574a48cbb7f18be2',
-    'clip_vision': r'D:\models\visual_encoders\clip-vit-base-patch32',
-    'reranker': r'D:\models\huggingface\hub\models--BAAI--bge-reranker-v2-m3\snapshots\953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e',
+    'bge': str(MODEL_ROOT / "embeddings/bge-m3"),
+    'clip_text': str(MODEL_ROOT / "huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2"),
+    'clip_vision': str(MODEL_ROOT / "visual_encoders/clip-vit-base-patch32"),
+    'reranker': str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"),
 }
 
 
@@ -109,6 +114,7 @@ def main():
         assert meta['qdrant']['version'] == '1.20.0'
         assert meta['ollama']['version'] == '0.40.2'
         if a.cached_python_packages:
+            # Python code-dependency caches (not model weights) still live in the old D: cache tree.
             assert a.cached_python_packages.resolve().is_relative_to(Path('D:/models').resolve())
             # Explicit Python ABI validation; skip CPU torch and editable applications.
             for folder in a.cached_python_packages.iterdir():
@@ -170,7 +176,7 @@ def main():
         ocr = ocr_predictor(det_arch='db_resnet50', reco_arch='crnn_vgg16_bn', pretrained=False, pretrained_backbone=False).cuda()
         for net, name in [(ocr.det_predictor.model, 'db_resnet50-79bd7d70.pt'),
                           (ocr.reco_predictor.model, 'crnn_vgg16_bn-0417f351.pt')]:
-            weight = Path('D:/models/ocr/doctr') / name
+            weight = (MODEL_ROOT / "ocr/doctr") / name
             assert sha(weight).startswith(name.rsplit('-',1)[1].split('.')[0])
             net.load_state_dict(torch.load(weight, map_location='cuda', weights_only=True))
         del net

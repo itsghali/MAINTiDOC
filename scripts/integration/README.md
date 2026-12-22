@@ -6,7 +6,7 @@ authentication deployment, MCP calls, training, commits or pushes.
 `validate_ai_pipeline.py --output NEW_DIRECTORY` requires the selected local CUDA
 models, docTR 1.1.0, SentenceTransformers, Transformers, PyMuPDF, Pillow, an isolated
 Qdrant 1.20.0 server at port 6335 and Ollama 0.40.2 at port 11435. No model download
-is authorized. All non-VLM weights/cache paths are explicit under `D:\models`.
+is authorized. All non-VLM weights/cache paths resolve under the configured model root (`maintidoc.config`, `MAINTIDOC_MODEL_ROOT`; `C:\models` since 2026-12-22).
 The optional package-cache arguments concern Python code dependencies only.
 
 The existing Honeywell PDF, image manifest and frozen VLM cases remain read-only.

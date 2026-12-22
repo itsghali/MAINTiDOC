@@ -190,9 +190,10 @@ def protocol_failure(operation, exception_class='IngestionError', code='ENCODING
 def worker_paths(configured_paths, versions):
     """Use the configured model-runtime libraries, excluding unrelated app packages.
 
-    Keep D:/models library roots and the first configured distribution for each
-    pinned runtime version. Libraries (e.g. torchvision) may live on C:, weights
-    still use explicit D: paths. Do not rewrite historical environment metadata.
+    Keep the configured library roots and the first configured distribution for each
+    pinned runtime version. Libraries may live outside the model root; weights
+    resolve under the configured model root (maintidoc.config). Do not rewrite
+    historical environment metadata.
     """
     paths = list(dict.fromkeys(configured_paths.split(os.pathsep)))
     from maintidoc.config import get_runtime_settings

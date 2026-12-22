@@ -28,6 +28,8 @@ param(
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = (Resolve-Path (Join-Path $PSScriptRoot "..\..\..")).Path
+. (Join-Path $RepoRoot "scripts\ops\Resolve-ModelRoot.ps1")
+$ModelRoot = Resolve-MaintidocModelRoot -RepoRoot $RepoRoot
 Set-Location $RepoRoot
 
 if (-not $RunId) {
@@ -59,7 +61,8 @@ $preEnv = [ordered]@{
     ram_total_gb = [math]::Round($os.TotalVisibleMemorySize / 1MB, 2)
     commit_free_gb = [math]::Round($os.FreeVirtualMemory / 1MB, 2)
     commit_total_gb = [math]::Round($os.TotalVirtualMemorySize / 1MB, 2)
-    d_models_reachable = [bool](Test-Path "D:\models")
+    model_root = $ModelRoot
+    model_root_reachable = [bool](Test-Path -LiteralPath $ModelRoot)
     gpu = $gpu
     origin = $Origin
     cases_file = $CasesFile

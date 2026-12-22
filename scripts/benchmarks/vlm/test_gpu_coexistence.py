@@ -3,7 +3,12 @@
 No model changes, training, retrieval selection or CPU inference fallback.
 """
 import os
-os.environ.update(HF_HOME=r'D:\models\huggingface',HF_HUB_CACHE=r'D:\models\huggingface\hub',SENTENCE_TRANSFORMERS_HOME=r'D:\models\sentence-transformers',HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
+os.environ.update(HF_HOME=str(MODEL_ROOT / "huggingface"),HF_HUB_CACHE=str(MODEL_ROOT / "huggingface/hub"),SENTENCE_TRANSFORMERS_HOME=str(MODEL_ROOT / "sentence-transformers"),HF_HUB_OFFLINE='1',TRANSFORMERS_OFFLINE='1')
 from pathlib import Path
 import argparse
 import gc
@@ -29,10 +34,10 @@ def api(path,body=None):
     return json.load(urllib.request.urlopen(r,timeout=180))
 def gpu():return subprocess.check_output(['nvidia-smi','--query-gpu=memory.used,utilization.gpu','--format=csv,noheader,nounits'],text=True).strip()
 paths={
- 'bge':r'D:\models\embeddings\bge-m3',
- 'clip_text':r'D:\models\huggingface\hub\models--sentence-transformers--clip-ViT-B-32-multilingual-v1\snapshots\58edf8cada9e398793dca955574a48cbb7f18be2',
- 'clip_vision':r'D:\models\visual_encoders\clip-vit-base-patch32',
- 'reranker':r'D:\models\huggingface\hub\models--BAAI--bge-reranker-v2-m3\snapshots\953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e'}
+ 'bge':str(MODEL_ROOT / "embeddings/bge-m3"),
+ 'clip_text':str(MODEL_ROOT / "huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2"),
+ 'clip_vision':str(MODEL_ROOT / "visual_encoders/clip-vit-base-patch32"),
+ 'reranker':str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e")}
 report={'versions':{'torch':torch.__version__},'paths':paths,'gpu':torch.cuda.get_device_name(),'policy':'GPU inference only; float32 historical defaults; one retrieval stage at a time','vlm':a.vlm,'baseline_gpu':gpu(),'probes':[]}
 cases=[json.loads(line) for line in (ROOT/'data/benchmarks/vlm/cases.jsonl').read_text(encoding='utf-8').splitlines()]
 vlm_case=next(c for c in cases if c['id']=='M01')
