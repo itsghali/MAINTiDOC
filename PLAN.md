@@ -11,7 +11,7 @@
   - R8 : `PARTIALLY VERIFIED — TARGETS STILL UNMET`, rapporteur `NOT_QUALIFIED` (CHG-0389).
   - R9 VALIDÉ (CHG-0393, `qwen3.5:4b-q8_0` conservé) ; R9-B clôturé en l'état (CHG-0392).
   - R10 : correctifs latence/exactitude, corpus B promu, médiane Web chaude 12,15 s non figée (CHG-0394/0395) ; reranker CUDA fp16 conservé par décision « Keep CUDA reranker » (CHG-0396). Qualification figée encore ouverte ; P50 ≤ 7 s non atteint. CHG-0394..0396 figurent dans la copie de travail principale, pas encore commités.
-- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie proposée de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — `PROPOSED`, en attente de l'accord « Approve Phase 7 completion plan ».
+- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — **APPROUVÉE** par le propriétaire (CHG-0399, « Approve plan ») comme feuille de route ; aucun sprint ouvert par cet accord, chaque sprint reste à ouvrir explicitement ; questions Q1–Q10 encore ouvertes.
 - Hors périmètre maintenu : aucun pilotage machine, aucune intervention autonome, aucun diagnostic garanti (*FROM PDF §1, §2, P.1–2*).
 
 ## Cadrage Phase 7 (CHG-0203 / CHG-0342) et ouverture P7-S1 — 2026-12-19
@@ -404,7 +404,7 @@ Périmètre produit à détailler avant implémentation :
 - Intégration des contrôles Phase 5 et des composants/limites évalués en Phase 6 ; aucune réimplémentation parallèle du raisonnement documentaire ou des droits côté client.
 - Packaging, permissions micro/caméra, identité et reprise par plateforme ; matrice de builds/appareils réellement testés, cas de panne, retour au texte et limites publiées.
 
-**État courant — CHG-0397 (synthèse) :** Phase 7 OUVERTE (CHG-0342) ; P7-S1 VALIDÉ / CLÔTURÉ (CHG-0345) ; P7-S2 OUVERT (CHG-0347), non clôturé ; P7-S3 et suivants NON OUVERTS. Cartographie proposée du travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) (`PROPOSED`).
+**État courant — CHG-0397 (synthèse) :** Phase 7 OUVERTE (CHG-0342) ; P7-S1 VALIDÉ / CLÔTURÉ (CHG-0345) ; P7-S2 OUVERT (CHG-0347), non clôturé ; P7-S3 et suivants NON OUVERTS. Cartographie du travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md), approuvée comme feuille de route (CHG-0399) ; sprints non ouverts par cet accord.
 
 *Historique (avant CHG-0342) :* La Phase 7 reste **NON OUVERTE** : rattachement de planning confirmé, pas autorisation de commencer. Découpage en sprints et périmètres détaillés soumis aux prérequis, tests, démonstrations et validations humaines séquentielles. [Dossier d’intégration et documents concernés](scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md).
 

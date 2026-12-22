@@ -11,7 +11,7 @@
   - R8 : `PARTIALLY VERIFIED — TARGETS STILL UNMET`, rapporteur `NOT_QUALIFIED` (CHG-0389).
   - R9 VALIDÉ (CHG-0393, `qwen3.5:4b-q8_0` conservé) ; R9-B clôturé en l'état (CHG-0392).
   - R10 : correctifs latence/exactitude, corpus B promu, médiane Web chaude 12,15 s non figée (CHG-0394/0395) ; reranker CUDA fp16 conservé par décision « Keep CUDA reranker » (CHG-0396). Qualification figée encore ouverte ; P50 ≤ 7 s non atteint. CHG-0394..0396 figurent dans la copie de travail principale, pas encore commités.
-- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie proposée de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — `PROPOSED`, en attente de l'accord « Approve Phase 7 completion plan ».
+- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — **APPROUVÉE** par le propriétaire (CHG-0399, « Approve plan ») comme feuille de route ; aucun sprint ouvert par cet accord, chaque sprint reste à ouvrir explicitement ; questions Q1–Q10 encore ouvertes.
 - Hors périmètre maintenu : aucun pilotage machine, aucune intervention autonome, aucun diagnostic garanti (*FROM PDF §1, §2, P.1–2*).
 
 The [P6-S4 recovery record](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery) describes the current generic documentary candidate. It records separate citation support and answer coverage, deterministic arithmetic over two cited operands, review of bound images and full reactive readiness checks. These paths are under qualification.

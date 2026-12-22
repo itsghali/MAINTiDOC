@@ -5519,3 +5519,15 @@ Rectification par ajout (CHG-0397 n'est pas réécrite). Une autre session P00 a
 - `scripts/phase7/PHASE7_COMPLETION_PLAN.md` §7 corrigé en conséquence. Règle des nouvelles entrées inchangée.
 - **Risque de collision** : une session P00 en double existe ; si elle a aussi pris CHG-0397, la seconde branche fusionnée ajoute une entrée de rectification.
 - Code applicatif modifié : NON. `docs/` non touché. Push/PR/fusion : NON.
+
+## CHG-0399 — Accord propriétaire sur le plan de complétion Phase 7 — 2026-12-22
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact du propriétaire : « Approve plan », en réponse à « Approve the Phase 7 completion plan from commit 0fe7f27? ».
+
+- **Approuvé :** `scripts/phase7/PHASE7_COMPLETION_PLAN.md` (CHG-0397, rectifié par CHG-0398) comme feuille de route Phase 7 : sprints P7-S2..P7-S9 et livraison étendue Phase 5, ordre `P7-S2 → (P7-S3 ∥ P7-S4, parallélisme seulement sur accord explicite) → P7-S5 → P7-S6 → P7-S7 → P7-S8 → livraison étendue Phase 5 → P7-S9`.
+- **Enregistrement :** `data/phase7/completion-plan-approval.json` (local, hors Git), lié par SHA-256 au plan, à `PLAN.md`, `README.md`, `ARCHITECTURE.md` et `CHANGELOG.md` à `f35fa2c`.
+- **Non impliqué par cet accord :** aucun sprint ouvert ou clôturé (P7-S2 reste OUVERT, non clôturé ; P7-S3..P7-S9 NON OUVERTS, chacun à ouvrir explicitement) ; critères par sprint toujours `PROPOSED`, à revoir à chaque ouverture ; aucune modification GitHub Project (Q7) ; `AGENTS.md` inchangé (Q8) ; aucune décision de livraison étendue Phase 5 ; aucun ticket approuvé.
+- **Questions Q1–Q10 encore ouvertes**, dont Q9 (inclusion Telegram/mobile P7-S8 ; CHG-0342 les classe en travaux futurs) et Q10 (placement de la livraison étendue Phase 5, après la Phase 7 selon CHG-0341 sauf décision contraire).
+- Lignes d'état courant mises à jour dans `PLAN.md`, `README.md`, `ARCHITECTURE.md` et en-tête/§9 du plan.
+- **Note de fusion :** cette branche ne contient toujours pas CHG-0393..0396 (copie principale, non commités) ; CHG-0397..0399 doivent rester après CHG-0396.
+- Code applicatif modifié : NON. `docs/` non touché. Tests/modèles relancés : NON. Push/PR/fusion : NON.

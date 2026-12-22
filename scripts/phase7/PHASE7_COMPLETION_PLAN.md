@@ -1,6 +1,6 @@
 # MAINTiDOC — Plan de complétion Phase 7 (cartographie des sprints restants)
 
-**Statut : `PROPOSED` — en attente de l'accord propriétaire exact « Approve Phase 7 completion plan ».** Rien dans ce document n'ouvre un sprint, ne clôt une issue ni n'approuve un ticket. Chaque sprint ci-dessous reste soumis aux règles AGENTS.md 8–9 : ouverture explicite, tests, démonstration, `Awaiting Validation`, puis accord humain distinct.
+**Statut : APPROUVÉ comme feuille de route — CHG-0399 (2026-12-22), accord propriétaire exact « Approve plan »** (réponse à « Approve the Phase 7 completion plan from commit 0fe7f27? » ; enregistrement local `data/phase7/completion-plan-approval.json`, empreinte du présent document à `f35fa2c`). L'accord porte sur la cartographie et l'ordre des sprints ; les critères par sprint marqués `PROPOSED` restent à revoir à l'ouverture de chaque sprint. Questions Q1–Q10 (§5) encore ouvertes. *Statut initial (CHG-0397) : `PROPOSED`.* Rien dans ce document n'ouvre un sprint, ne clôt une issue ni n'approuve un ticket. Chaque sprint ci-dessous reste soumis aux règles AGENTS.md 8–9 : ouverture explicite, tests, démonstration, `Awaiting Validation`, puis accord humain distinct.
 
 - **Enregistré par :** CHG-0397 (2026-12-22), prompt P00 du pack de complétion.
 - **Source primaire :** `Projet IA Générative Multi Modale V2.pdf` (SHA-256 `961370e0…c496`). Les renvois §/page reprennent la base d'exigences approuvée (CHG-0215 ; `docs/transversal/requirements/`, privé, lu en lecture seule).
@@ -232,3 +232,5 @@ Aucun statut **Done** ni fermeture ne sera appliqué par un agent sans accord pr
 ## 9. Décision demandée
 
 « **Approve Phase 7 completion plan** », avec les réponses aux questions Q1–Q10. Sans cet accord, ce document reste `PROPOSED` et aucun sprint au-delà de P7-S2 n'est ouvert.
+
+**Décision enregistrée — CHG-0399 (2026-12-22) :** accord exact « Approve plan ». Cartographie approuvée ; aucun sprint ouvert ou clôturé ; aucune synchronisation GitHub appliquée (Q7) ; `AGENTS.md` inchangé (Q8). Réponses Q1–Q10 toujours attendues ; Q9 (inclusion P7-S8) et Q10 (placement de la livraison étendue Phase 5) restent des décisions de périmètre distinctes.
