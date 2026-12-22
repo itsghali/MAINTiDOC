@@ -1,10 +1,24 @@
 # MAINTiDOC Architecture
 
+## État courant consolidé — CHG-0397 — 2026-12-22
+
+**Synthèse documentaire (aucune décision nouvelle).** Cette section remplace, pour l'état courant uniquement, les mentions d'attente, de pause ou de non-ouverture des sections datées ci-dessous, qui restent historiques et inchangées. Seuls les accords enregistrés au `CHANGELOG.md` sont repris.
+
+- **Phases 1–6 : VALIDÉES / LIVRÉES** dans leurs portées documentées (CHG-0090, CHG-0110, CHG-0166, CHG-0184, CHG-0199, CHG-0330).
+- **Extension Phase 5 :** P5-S5 VALIDÉ (CHG-0336) ; P5-S6 VALIDÉ (CHG-0339) ; P5-S7 mis en pause (CHG-0341), puis repris après la clôture de P7-S1 (CHG-0346) et **VALIDÉ** (CHG-0347, « Accept P5-S7 … », `data/phase5/s7/closure-approval.json`), avec les risques résiduels RR-01..RR-08 conservés. **Livraison étendue Phase 5 : NON DÉCIDÉE** (décision distincte à venir). Issue `#30` encore ouverte sur GitHub (écart de synchronisation, voir le plan de complétion).
+- **Phase 7 : OUVERTE** (CHG-0342, « J'ouvre la Phase 7 avec ce périmètre »). **P7-S1 VALIDÉ / CLÔTURÉ** (CHG-0345, portée Web). **P7-S2 (Latence & Qualité) OUVERT** (autorisé par CHG-0347), **non clôturé** :
+  - R2, R3, R4, R5 et R6 acceptés (CHG-0371, CHG-0373, CHG-0381, CHG-0383, CHG-0386) ; R7 implémenté (CHG-0387/0388), sans acceptation enregistrée.
+  - R8 : `PARTIALLY VERIFIED — TARGETS STILL UNMET`, rapporteur `NOT_QUALIFIED` (CHG-0389).
+  - R9 VALIDÉ (CHG-0393, `qwen3.5:4b-q8_0` conservé) ; R9-B clôturé en l'état (CHG-0392).
+  - R10 : correctifs latence/exactitude, corpus B promu, médiane Web chaude 12,15 s non figée (CHG-0394/0395) ; reranker CUDA fp16 conservé par décision « Keep CUDA reranker » (CHG-0396). Qualification figée encore ouverte ; P50 ≤ 7 s non atteint. CHG-0394..0396 figurent dans la copie de travail principale, pas encore commités.
+- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie proposée de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — `PROPOSED`, en attente de l'accord « Approve Phase 7 completion plan ».
+- Hors périmètre maintenu : aucun pilotage machine, aucune intervention autonome, aucun diagnostic garanti (*FROM PDF §1, §2, P.1–2*).
+
 The [P6-S4 recovery record](scripts/phase6/S4_MASTER_RECOVERY.md#current-p6-s4-recovery) describes the current generic documentary candidate. It records separate citation support and answer coverage, deterministic arithmetic over two cited operands, review of bound images and full reactive readiness checks. These paths are under qualification.
 
 ## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
 
-**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Séquence après clôture P6-S4 et livraison Phase 6 : ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine (`P5-S5 -> S6 -> S7 -> extended Phase 5 delivery -> Phase 7 scoping`). Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
+**OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. Extension P5-S5–S7 en Backlog (historique ; état courant : S5 VALIDÉ CHG-0336, S6 VALIDÉ CHG-0339, S7 VALIDÉ CHG-0347, livraison étendue NON DÉCIDÉE) ; aucune implémentation, certification réglementaire, formalité CNDP ou acceptation nouvelle déduite. Séquence après clôture P6-S4 et livraison Phase 6 : ouverture explicite de P5-S5, puis S6 et S7 séquentiellement avec tests, démonstration et validation humaine (`P5-S5 -> S6 -> S7 -> extended Phase 5 delivery -> Phase 7 scoping`). Avant Phase 7: livraison étendue Phase 5 acceptée séparément et réévaluation des preuves P6 affectées, puis accord de cadrage Phase 7. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md).
 
 ## Clôture humaine P5-S4 — CHG-0198 — 2026-11-20
 

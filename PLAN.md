@@ -1,5 +1,19 @@
 # MAINTiDOC — Roadmap unique selon les phases du professeur
 
+## État courant consolidé — CHG-0397 — 2026-12-22
+
+**Synthèse documentaire (aucune décision nouvelle).** Cette section remplace, pour l'état courant uniquement, les mentions d'attente, de pause ou de non-ouverture des sections datées ci-dessous, qui restent historiques et inchangées. Seuls les accords enregistrés au `CHANGELOG.md` sont repris.
+
+- **Phases 1–6 : VALIDÉES / LIVRÉES** dans leurs portées documentées (CHG-0090, CHG-0110, CHG-0166, CHG-0184, CHG-0199, CHG-0330).
+- **Extension Phase 5 :** P5-S5 VALIDÉ (CHG-0336) ; P5-S6 VALIDÉ (CHG-0339) ; P5-S7 mis en pause (CHG-0341), puis repris après la clôture de P7-S1 (CHG-0346) et **VALIDÉ** (CHG-0347, « Accept P5-S7 … », `data/phase5/s7/closure-approval.json`), avec les risques résiduels RR-01..RR-08 conservés. **Livraison étendue Phase 5 : NON DÉCIDÉE** (décision distincte à venir). Issue `#30` encore ouverte sur GitHub (écart de synchronisation, voir le plan de complétion).
+- **Phase 7 : OUVERTE** (CHG-0342, « J'ouvre la Phase 7 avec ce périmètre »). **P7-S1 VALIDÉ / CLÔTURÉ** (CHG-0345, portée Web). **P7-S2 (Latence & Qualité) OUVERT** (autorisé par CHG-0347), **non clôturé** :
+  - R2, R3, R4, R5 et R6 acceptés (CHG-0371, CHG-0373, CHG-0381, CHG-0383, CHG-0386) ; R7 implémenté (CHG-0387/0388), sans acceptation enregistrée.
+  - R8 : `PARTIALLY VERIFIED — TARGETS STILL UNMET`, rapporteur `NOT_QUALIFIED` (CHG-0389).
+  - R9 VALIDÉ (CHG-0393, `qwen3.5:4b-q8_0` conservé) ; R9-B clôturé en l'état (CHG-0392).
+  - R10 : correctifs latence/exactitude, corpus B promu, médiane Web chaude 12,15 s non figée (CHG-0394/0395) ; reranker CUDA fp16 conservé par décision « Keep CUDA reranker » (CHG-0396). Qualification figée encore ouverte ; P50 ≤ 7 s non atteint. CHG-0394..0396 figurent dans la copie de travail principale, pas encore commités.
+- **P7-S3 et sprints suivants : NON OUVERTS.** Cartographie proposée de tout le travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) — `PROPOSED`, en attente de l'accord « Approve Phase 7 completion plan ».
+- Hors périmètre maintenu : aucun pilotage machine, aucune intervention autonome, aucun diagnostic garanti (*FROM PDF §1, §2, P.1–2*).
+
 ## Cadrage Phase 7 (CHG-0203 / CHG-0342) et ouverture P7-S1 — 2026-12-19
 
 **OWNER INSTRUCTION / MANDATORY.** Accord exact : « J'ouvre la Phase 7 avec ce périmètre » (`data/phase7/scoping-approval.json`), dispensant le dossier de cadrage séparé (Prompt 7.0). **Phase 7 OUVERTE ; P7-S1 actif sur `feat/p7-s1-app` (depuis `main` `b0c77c0`).**
@@ -201,9 +215,9 @@ Les dossiers `docs/` ci-dessous sont privés, disponibles seulement dans le work
 | **2** | Améliorer la recherche | `02_retrieval/` | VALIDÉE / LIVRÉE CHG-0110 dans le périmètre testé ; S1–S4 validés ; réserves conservées ; plafond60s retiré localement |
 | **3** | Ajouter l’orchestration agentique | `03_agentic_orchestration/` | VALIDÉE / LIVRÉE CHG-0166 ; S1–S4 et compléments dans leurs portées documentées ; limites conservées |
 | **4** | Connecter MCP | `04_mcp/` | VALIDÉE / LIVRÉE CHG-0184, S1–S4 et compléments CHG-0181/0183 dans leurs portées publiées |
-| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 livrés CHG-0199 ; extension S5–S7 en Backlog, livraison étendue à accepter |
-| **6** | Évaluation et fine-tuning ciblé | `06_evaluation_finetuning/` | NON VALIDÉE ; preuves partielles possibles |
-| **7** | Déploiement et produit final | `07_deployment_product/` | NON VALIDÉE ; preuves partielles possibles |
+| **5** | Sécurité et gouvernance | `05_security_governance/` | S1–S4 livrés CHG-0199 ; extension : S5 VALIDÉ CHG-0336, S6 VALIDÉ CHG-0339, S7 en pause CHG-0341 puis VALIDÉ CHG-0347 ; livraison étendue Phase 5 NON DÉCIDÉE |
+| **6** | Évaluation et fine-tuning ciblé | `06_evaluation_finetuning/` | VALIDÉE / LIVRÉE CHG-0330 ; P6-S1..S4 clôturés (CHG-0214/0230/0240/0329) ; reranker original retenu ; limites publiées conservées |
+| **7** | Déploiement et produit final | `07_deployment_product/` | OUVERTE CHG-0342 ; P7-S1 VALIDÉ CHG-0345 ; P7-S2 OUVERT (CHG-0347), non clôturé — R9 VALIDÉ CHG-0393, reranker CUDA conservé CHG-0396, R8 NOT QUALIFIED CHG-0389 ; P7-S3+ NON OUVERTS ; NON LIVRÉE |
 
 ## 4. Cycle de travail et validation
 
@@ -304,6 +318,8 @@ Critères locaux proposés pour la revue :
 
 #### Extension Phase 5 — sprints supplémentaires (Backlog)
 
+**Statut courant — CHG-0397 (synthèse) :** P5-S5 VALIDÉ (CHG-0336), P5-S6 VALIDÉ (CHG-0339), P5-S7 VALIDÉ (CHG-0347, après pause CHG-0341 et reprise CHG-0346). Livraison étendue Phase 5 NON DÉCIDÉE. Le libellé « Backlog » et la séquence ci-dessous sont historiques.
+
 | Sprint | Périmètre | Issue |
 |---|---|---|
 | P5-S5 | Vie privée, RGPD/loi 09-08/CNDP, droits, rétention, incidents, données média | [#28](https://github.com/itsghali/MAINTiDOC/issues/28) |
@@ -316,7 +332,9 @@ Séquence proposée pour préserver le sprint actif : clôture P6-S4 → ouvertu
 
 **Rattachement PDF :** §5 P.4 ; §10 P.7–8.
 
-**État courant — CHG-0214.** P6-S1 est validé et clôturé par le propriétaire après les 611 réussites de la régression locale CHG-0213. P6-S2 est autorisé et en cours. La [revue de faisabilité CHG-0207](scripts/phase6/S1_REVIEW.md) couvre trois familles constructeur candidates, trois triplets pilotes et le protocole. Les droits et le volume de triplets restent à établir dans le [plan de travail P6-S2](scripts/phase6/S2_WORKING_PLAN.md).
+**État courant — CHG-0330.** Phase 6 VALIDÉE / LIVRÉE ; P6-S1 (CHG-0214), P6-S2 (CHG-0230), P6-S3 (CHG-0240) et P6-S4 (CHG-0329) clôturés ; reranker original retenu ; limites publiées conservées.
+
+**État historique — CHG-0214.** P6-S1 est validé et clôturé par le propriétaire après les 611 réussites de la régression locale CHG-0213. P6-S2 est autorisé et en cours. La [revue de faisabilité CHG-0207](scripts/phase6/S1_REVIEW.md) couvre trois familles constructeur candidates, trois triplets pilotes et le protocole. Les droits et le volume de triplets restent à établir dans le [plan de travail P6-S2](scripts/phase6/S2_WORKING_PLAN.md).
 
 ### Synchronisation GitHub Project — pilote en lecture seule (2026-11-27)
 
@@ -386,7 +404,9 @@ Périmètre produit à détailler avant implémentation :
 - Intégration des contrôles Phase 5 et des composants/limites évalués en Phase 6 ; aucune réimplémentation parallèle du raisonnement documentaire ou des droits côté client.
 - Packaging, permissions micro/caméra, identité et reprise par plateforme ; matrice de builds/appareils réellement testés, cas de panne, retour au texte et limites publiées.
 
-La Phase 7 reste **NON OUVERTE** : rattachement de planning confirmé, pas autorisation de commencer. Découpage en sprints et périmètres détaillés soumis aux prérequis, tests, démonstrations et validations humaines séquentielles. [Dossier d’intégration et documents concernés](scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md).
+**État courant — CHG-0397 (synthèse) :** Phase 7 OUVERTE (CHG-0342) ; P7-S1 VALIDÉ / CLÔTURÉ (CHG-0345) ; P7-S2 OUVERT (CHG-0347), non clôturé ; P7-S3 et suivants NON OUVERTS. Cartographie proposée du travail restant : [plan de complétion Phase 7](scripts/phase7/PHASE7_COMPLETION_PLAN.md) (`PROPOSED`).
+
+*Historique (avant CHG-0342) :* La Phase 7 reste **NON OUVERTE** : rattachement de planning confirmé, pas autorisation de commencer. Découpage en sprints et périmètres détaillés soumis aux prérequis, tests, démonstrations et validations humaines séquentielles. [Dossier d’intégration et documents concernés](scripts/phase7/INTERACTION_INTEGRATION_REVIEW.md).
 
 **Instruction propriétaire / MANDATORY — CHG-0203.** La Phase 7 commence par une discussion de cadrage avec le propriétaire. L’implémentation exige son accord explicite sur le périmètre convenu. Pour l’appel vidéo, cette discussion couvre notamment l’hébergement local ou externe des médias, la confidentialité, les appareils disponibles et le délai de réponse acceptable.
 
