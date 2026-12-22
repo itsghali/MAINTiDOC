@@ -5546,7 +5546,9 @@ The owner gave the exact answer « Keep CUDA reranker » after the placement con
 
 This supersedes the « not adopted » placement statement of CHG-0392 for production. The R9-B experiment record itself stays historical and unchanged. The decision is recorded in `data/phase7/s2/recovery/r10-decision.json`. No code change, commit, push or merge.
 
-### CHG-0397 - P7-S2 P01 regression freeze and live-stack skip marker - 2026-12-22
+### CHG-0400 - P7-S2 P01 regression freeze and live-stack skip marker - 2026-12-22
+
+Numbering note: first committed as CHG-0397 on `claude/practical-brahmagupta-epqyft`. P00 (`claude/p7-governance-map-18e283`) had already used CHG-0397..0399, so this entry takes CHG-0400 and must merge after CHG-0399.
 
 R10 work (CHG-0394..0396) committed as `1a668e5`. P01 fixes are test-side only; no application code changed. Root cause first:
 
