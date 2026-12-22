@@ -5712,3 +5712,10 @@ Sprint P7-S2 (OPEN), item P02 « frozen R8 qualification », branch `feat/p7-s2-
 - `scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md` (P02 section: gap table, per-cohort table, findings), `RECOVERY_STATUS.md`, `LIMITATIONS.md` updated with measured values only.
 - **Owner instruction, exact words:** « why having it. u must work on the main folder », then « Finish run, then switch (Recommended) ». The `MAINTiDOC-p02` worktree (created by the launching session) was removed after the last qual run: its directory junctions were unlinked first (308 links, targets checked intact), worktree-only data kept as evidence in `data/phase7/s2/p02/worktree-data/`, the `.env.s1` copy deleted, and the main folder switched to `feat/p7-s2-r8-qualification`. Untracked files of the main folder untouched. `git worktree prune` also removed the stale record of `Temp\maintidoc-r3-r2-fda2aef` (already flagged prunable). The empty `MAINTiDOC-p02` folder could not be deleted (held open by a process).
 - Application code modified in CHG-0417/0418: NO. No push, PR, merge, sprint closure or P7-S3. **P02 Awaiting Validation.**
+
+### CHG-0419 - P7-S2 kept open by the owner after the P02 report - 2026-12-22
+
+**OWNER INSTRUCTION / MANDATORY.** Exact words: « Garder P7-S2 ouvert », in answer to « Garder P7-S2 ouvert ? » after the P02 report (CHG-0417/0418).
+
+- **P7-S2 stays OPEN.** R8 remains `NOT_QUALIFIED`; the measured gaps stand (warm P50 14.57 s on corpus B against 7 s; 62/108 semantic accuracy on the Phase 6 cohorts; one false abstention on the owner set).
+- Not implied: no acceptance of P02, no sprint closure, no P7-S3. Application code modified: NO. No push, PR or merge. **P02 Awaiting Validation.**

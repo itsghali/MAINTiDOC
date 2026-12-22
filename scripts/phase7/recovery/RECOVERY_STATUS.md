@@ -9,7 +9,7 @@
 
 ## P02 frozen R8 qualification - CHG-0410..0418 (2026-12-22)
 
-**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification` (frozen code `4f2477b`), now checked out in the main folder.
+**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 kept open by the owner (« Garder P7-S2 ouvert », CHG-0419); no P7-S3.** Branch `feat/p7-s2-r8-qualification` (frozen code `4f2477b`), now checked out in the main folder.
 - Fixed test-first: RAID short-query false abstention (documented-absence rescue), Q19_proc procedure split across chunks (5/5 steps), O2p_orange TB1/2 cross-document detail; reranker loss is now explicit (`retrieval_degraded`, `ranking_insufficient`). R9 replay 18/21 correct, 0 regressions. Regression 1748 passed, 0 failed.
 - **Corpus B, owner set (n = 12):** semantic 11/12, citations 13/14, warm P50 14.57 s (P95 17.19 s), first turn 73.15 s; 1 false abstention (equipment-less orange question).
 - **Isolated qual index (17 docs, n = 108 valid turns):** semantic 62/108, citations 81/88, warm P50 31.75 s; cross-document mis-binding; photo path answered only with a generic clarification.
