@@ -5507,3 +5507,15 @@ Prompt P00 du pack de complétion, documentation seule. Aucune décision propri�
 - **Hygiène (lecture seule)** : `_to_delete/` (3 fichiers, ~27 Ko : README de justification, sauvegarde `.bak` RT08, sortie `git diff` égarée) et `_RUN_P7S1_CHECKS.cmd` (script de vérification P7-S1) listés ; ni supprimés ni commités ; décision propriétaire demandée.
 - **GitHub Project #5 (lecture seule)** : `#30` (P5-S7) et `#6` (cadrage Phase 7) encore ouvertes en Backlog malgré CHG-0347/CHG-0342 ; aucune issue P7-S1/P7-S2 ; milestone Phase 6 encore ouvert. Aperçu des changements dans le plan, rien appliqué.
 - **Code applicatif modifié : NON.** `docs/` non touché. Tests/modèles relancés : NON. Commit local sur `claude/p7-governance-map-18e283` ; push/PR/fusion : NON. Statut : **Awaiting Validation** — décision attendue « Approve Phase 7 completion plan ».
+
+## CHG-0398 — Rectification de l'audit des identifiants de CHG-0397 — 2026-12-22
+
+Rectification par ajout (CHG-0397 n'est pas réécrite). Une autre session P00 a relu l'audit en lecture seule ; ses constats ont été revérifiés sur le `CHANGELOG.md` de la copie de travail principale.
+
+- **CHG-0043 n'est pas un doublon** : la ligne 2402 est la sous-section « ### 1. Rectification explicite de CHG-0043 ». Doublons réels : CHG-0016 (lignes 575/693), CHG-0017 (623/735), CHG-0206 (4245/4249).
+- **CHG-0306 n'est pas un trou** : l'entrée existe ligne 4797, mal formée (séquences littérales `\n\n## CHG-0306 — …` sur une seule ligne, aucun titre reconnu). Seul trou réel : CHG-0321, cité dans `scripts/phase6/S4_MASTER_RECOVERY.md:271` mais absent du journal.
+- **Hors ordre réels** : lignes 693 (0017→0016) et 5513 (0394→0393) ; la ligne 2402 était un faux positif.
+- **Format** : séparateurs mélangés (`—` 296, `-` 92, `·` 5) ; quatre titres avec l'identifiant en fin de ligne (CHG-0101, 0108, 0109, 0110).
+- `scripts/phase7/PHASE7_COMPLETION_PLAN.md` §7 corrigé en conséquence. Règle des nouvelles entrées inchangée.
+- **Risque de collision** : une session P00 en double existe ; si elle a aussi pris CHG-0397, la seconde branche fusionnée ajoute une entrée de rectification.
+- Code applicatif modifié : NON. `docs/` non touché. Push/PR/fusion : NON.

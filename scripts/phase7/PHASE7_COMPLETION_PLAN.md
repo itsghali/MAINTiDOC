@@ -188,12 +188,14 @@ Objectifs propriétaire distincts du PDF, conservés comme tels : P50 ≤ 7 s et
 
 Contrôle scripté des titres contenant `CHG-NNNN` dans `CHANGELOG.md` de la copie principale (incluant CHG-0394..0396 non commités) :
 
-- 398 titres ; plus grand identifiant CHG-0396 → prochain identifiant libre **CHG-0397**.
-- **Doublons :** CHG-0016, CHG-0017, CHG-0043, CHG-0206.
-- **Trous :** CHG-0306, CHG-0321.
-- **Hors ordre** (ligne, précédent → courant) : 693 (0017 → 0016) ; 2402 (0044 → 0043) ; 5513 (0394 → 0393, renumérotation documentée dans CHG-0393).
-- **Niveaux de titre mélangés :** 354 en `##`, 44 en `###` (à partir de CHG-0362).
-- Aucune renumérotation ni réécriture effectuée.
+- Plus grand identifiant CHG-0396 → prochain identifiant libre **CHG-0397** (utilisé par l'entrée P00).
+- **Doublons réels :** CHG-0016 (lignes 575 et 693), CHG-0017 (623 et 735), CHG-0206 (4245 et 4249).
+- **Trou réel :** CHG-0321, absent du `CHANGELOG.md` mais cité dans `scripts/phase6/S4_MASTER_RECOVERY.md:271` (« Current verification — CHG-0321 »).
+- **Entrée mal formée (pas un trou) :** CHG-0306 existe ligne 4797, mais sur une seule ligne avec des séquences littérales `\n\n## CHG-0306 — …` ; aucun titre n'est donc reconnu.
+- **Hors ordre réels** (ligne, précédent → courant) : 693 (0017 → 0016) ; 5513 (0394 → 0393, renumérotation documentée dans CHG-0393).
+- **Faux positif écarté :** ligne 2402, « ### 1. Rectification explicite de CHG-0043 », est une sous-section, pas une seconde entrée CHG-0043.
+- **Format mélangé :** niveaux de titre (354 `##` / 44 `###`, à partir de CHG-0362) ; séparateurs `—` (296), `-` (92), `·` (5) ; quatre titres placent l'identifiant en fin de ligne (CHG-0101 l.3370, CHG-0108 l.3417, CHG-0109 l.3474, CHG-0110 l.3481).
+- Aucune renumérotation ni réécriture effectuée. Première version de cet audit (CHG-0397) rectifiée par CHG-0398 après relecture par une autre session P00 ; numéros de ligne issus de la copie de travail principale.
 
 **Règle pour les nouvelles entrées (à partir de CHG-0397) :** ajout en fin de fichier uniquement ; identifiant = plus grand identifiant présent dans la copie principale + 1, vérifié juste avant l'écriture ; titre de niveau `##` au format `## CHG-NNNN — Titre — AAAA-MM-JJ` ; si deux branches ont pris le même identifiant, la seconde fusionnée ajoute une entrée de rectification au lieu de renuméroter.
 
