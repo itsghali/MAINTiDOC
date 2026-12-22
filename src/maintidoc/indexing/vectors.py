@@ -94,3 +94,29 @@ class VectorStore:
                     time.sleep(0.05)
             result.extend(points)
             if offset is None:return result
+
+    def set_payload(self,kind,payload,filter_):
+        """Idempotent filtered payload update for an access projection.
+
+        qdrant-client reports an HTTP timeout as ResponseHandlingException
+        wrapping httpx.ReadTimeout, while Qdrant may still apply the write: a
+        filtered wait=True update was observed to complete in 18.2 s against
+        the 15 s client timeout. The same payload is sent once more; any other
+        error, or a second failure, propagates as a genuine store failure.
+        Callers re-verify the stored payloads before relying on them.
+        """
+        name,_=COLLECTIONS[kind]
+        for attempt in (0, 1):
+            try:
+                return self.client.set_payload(name,payload,points=filter_,wait=True)
+            except Exception as error:
+                if attempt or not _transport_failure(error):
+                    raise
+                time.sleep(0.05)
+
+
+def _transport_failure(error):
+    from qdrant_client.http.exceptions import ResponseHandlingException
+    if isinstance(error,ResponseHandlingException):
+        error=getattr(error,'source',None)
+    return isinstance(error,(httpx.TransportError,OSError))

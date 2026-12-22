@@ -210,9 +210,9 @@ class IndexService:
                 verified_objects=set()
                 for run in runs:
                     manifest=dict(run['manifest'],authorized_groups=groups)
-                    for kind,(name,_) in COLLECTIONS.items():
+                    for kind in COLLECTIONS:
                         filt=models.Filter(must=[models.FieldCondition(key='index_id',match=models.MatchValue(value=run['index_id']))])
-                        self.vectors.client.set_payload(name,{'authorized_groups':groups},points=filt,wait=True)
+                        self.vectors.set_payload(kind,{'authorized_groups':groups},filt)
                     if run['status'] in ('ACTIVE','RETIRED'):
                         report={'elements':self.ingestion.database.elements(run['extraction_generation'])}
                         for kind,(name,_) in COLLECTIONS.items():
