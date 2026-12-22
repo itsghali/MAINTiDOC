@@ -5632,3 +5632,12 @@ Owner task: find why `tests/test_s3_honeywell.py::test_acl_aba_context_rejected`
   - Stores down, `pytest tests/ --ignore=tests/test_s4_contracts.py`: **1721 passed, 90 skipped, 0 failed, 0 errors**, 238.82 s (`pytest-full-stores-down-aba-fix.xml`, `8e1d6cdd…751fc1`).
 - **Not verified:** a live run where the resend actually fired (Qdrant latency stayed low; container logs after the Docker restart are not retrievable). The same unretried pattern remains in `recovery/service.py` (S4 restore `set_payload`) and in `VectorStore.read`, whose retry catches `httpx.TransportError` only and so never fires on qdrant-client timeouts; both left unchanged (outside this case, owner decision). S4 volumes untouched.
 - Containers stopped afterwards; volumes kept. Earlier JUnit/log files unchanged. Application code modified: YES (`src/maintidoc/indexing/vectors.py`, `src/maintidoc/indexing/service.py`). No push, PR or merge. **P01 Awaiting Validation.**
+
+### CHG-0405 - P7-S2 P01 accepted by the owner - 2026-12-22
+
+**OWNER INSTRUCTION / MANDATORY.** Exact words: « Accepter P01 », in answer to « Accepter P01 (régression P7-S2) ? » after the CHG-0404 report.
+
+- **P01 ACCEPTED** in the scope of CHG-0400 to CHG-0404: stores-down regression 1721 passed, 90 skipped, 0 failed, 0 errors; live S1/S2/S3 65 passed (S1 29/29, S2 20/20, S3 16/16); A→B→A failure traced to a Qdrant client timeout and fixed by an idempotent resend (commit `a2abbfd`).
+- Accepted limits kept: resend path not yet observed firing in a live run; `recovery/service.py` `set_payload` and the `VectorStore.read` retry left unchanged (owner decision pending); cause of the 18.24 s Qdrant latency not established; S4 live tests (opt-in) not run and the S4 MinIO volume ownership not fixed.
+- Decision bound to code and evidence hashes in `data/phase7/s2/p01/acceptance-approval.json` (local, git-ignored), reviewed commit `a2abbfd1`.
+- Not implied: no P7-S2 sprint closure, no next item or sprint opened. Application code modified: NO. Tests/models re-run for this acceptance: NO. No push, PR or merge.
