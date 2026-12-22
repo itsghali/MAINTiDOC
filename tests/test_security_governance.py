@@ -70,7 +70,7 @@ def test_minimization_and_known_secret_refusal():
 
 
 def test_worker_environment_is_explicit_and_contains_no_credentials():
-    values={'PATH':'runtime','PYTHONPATH':'D:/models/libs','SystemRoot':'C:/Windows',
+    values={'PATH':'runtime','PYTHONPATH':(get_runtime_settings().model_root/'libs').as_posix(),'SystemRoot':'C:/Windows',
             'MAINTIDOC_OIDC_CLIENT_SECRET':'CANARY','MAINTIDOC_WEB_ENCRYPTION_KEY':'CANARY',
             'POSTGRES_PASSWORD':'CANARY','MINIO_ROOT_PASSWORD':'CANARY','HF_TOKEN':'CANARY',
             'GITHUB_TOKEN':'CANARY','HTTP_PROXY':'CANARY','CUSTOM_UNDECLARED':'CANARY'}

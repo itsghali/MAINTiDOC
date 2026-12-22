@@ -11,7 +11,7 @@ from s4_runtime import service
 from maintidoc.indexing.vectors import COLLECTIONS
 import test_s2_honeywell as s2
 
-pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
+pytestmark = [pytest.mark.requires_local_assets(kind="live_stack", services=("s4_harness",)), pytest.mark.live_stack]
 
 
 def test_preserved_qdrant_outage_case_after_readiness_fix():

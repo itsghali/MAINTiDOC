@@ -16,7 +16,7 @@ from maintidoc.indexing.model import IndexConfig
 from maintidoc.indexing.vectors import COLLECTIONS
 from test_s2_honeywell import context,baseline,error,PDF,OUT,SHA
 
-pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
+pytestmark = [pytest.mark.requires_local_assets(kind="live_stack", services=("postgres", "minio", "qdrant")), pytest.mark.live_stack]
 
 
 @pytest.fixture(scope='session',autouse=True)

@@ -85,8 +85,10 @@ def test_worker_diagnostic_survives_graph_error_as_operator_metadata(runtime, mo
     )
 
     class FailedClient:
+        # WorkerManager client contract (P7-S2 residency events): profile + process.poll().
         def __init__(self, profile):
-            pass
+            self.profile = profile
+            self.process = SimpleNamespace(poll=lambda: None)
 
         def call(self, payload):
             return dict(error='ENCODING_FAILED', diagnostic=dict(

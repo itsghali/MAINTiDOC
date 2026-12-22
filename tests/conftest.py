@@ -2,7 +2,11 @@
 from __future__ import annotations
 
 import os
+import shutil
+import socket
+import subprocess
 from pathlib import Path
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -19,8 +23,12 @@ def _models_root() -> Path:
     override = os.environ.get("MAINTIDOC_MODELS_DIR", "").strip()
     if override:
         return Path(override)
-    # Models moved to C:/models (owner, 2026-12-21); follow MAINTIDOC_MODEL_ROOT.
-    return Path(os.environ.get("MAINTIDOC_MODEL_ROOT", "").strip() or "C:/models")
+    # Same root the workers use: maintidoc.config (MAINTIDOC_MODEL_ROOT or its default).
+    try:
+        from maintidoc.config import RuntimeSettings
+        return RuntimeSettings.from_environment().model_root
+    except (ImportError, ValueError):
+        return Path(os.environ.get("MAINTIDOC_MODEL_ROOT", "").strip() or ".")
 
 
 def _check_local_assets(kind: str) -> tuple[bool, str]:
@@ -75,8 +83,62 @@ def _check_local_assets(kind: str) -> tuple[bool, str]:
     return False, f"requires local assets under {assets}"
 
 
+def _tcp_open(address: str, timeout: float = 1.5) -> bool:
+    host, _, port = address.rpartition(":")
+    try:
+        with socket.create_connection((host or "127.0.0.1", int(port)), timeout=timeout):
+            return True
+    except (OSError, ValueError):
+        return False
+
+
+def _phase1_store_addresses() -> dict[str, str]:
+    """Same defaults/overrides as tests/test_s1_ingestion.py and tests/test_s2_honeywell.py."""
+    qdrant = urlsplit(os.environ.get("MAINTIDOC_PHASE1_QDRANT", "http://127.0.0.1:6337"))
+    return {
+        "postgres": "127.0.0.1:" + os.environ.get("MAINTIDOC_PHASE1_PG_PORT", "55431"),
+        "minio": os.environ.get("MAINTIDOC_PHASE1_MINIO", "127.0.0.1:59001"),
+        "qdrant": f"{qdrant.hostname or '127.0.0.1'}:{qdrant.port or 6333}",
+    }
+
+
+def _check_live_service(service: str) -> tuple[bool, str]:
+    """Live-stack reachability probe (P7-S2 P01): skip, never ERROR, when stores are down."""
+    if service in ("postgres", "minio", "qdrant"):
+        address = _phase1_store_addresses()[service]
+        if _tcp_open(address):
+            return True, ""
+        return False, f"live_stack: {service} store unreachable at {address} (Docker stores not running)"
+    if service == "docker":
+        if shutil.which("docker") is None:
+            return False, "live_stack: docker CLI not found"
+        try:
+            probe = subprocess.run(["docker", "info", "--format", "{{.ServerVersion}}"],
+                                   capture_output=True, text=True, timeout=20)
+        except (OSError, subprocess.TimeoutExpired):
+            return False, "live_stack: Docker daemon did not answer within 20 s"
+        if probe.returncode == 0 and probe.stdout.strip():
+            return True, ""
+        return False, "live_stack: Docker daemon unreachable"
+    if service == "s4_containers":
+        # The S4 recovery suite starts its own dedicated Docker projects (instances 0..8)
+        # and writes store backups: never started implicitly by a default regression run.
+        if os.environ.get("MAINTIDOC_S4_LIVE", "").strip() == "1":
+            return _check_live_service("docker")
+        return False, ("live_stack: S4 suite starts dedicated Docker projects; "
+                       "set MAINTIDOC_S4_LIVE=1 or MAINTIDOC_REQUIRE_LIVE_STACK=1 to run it")
+    if service == "s4_harness":
+        if os.environ.get("MAINTIDOC_S4_OUTPUT", "").strip():
+            return True, ""
+        return False, "live_stack: runs only inside the S4 harness (MAINTIDOC_S4_OUTPUT not set)"
+    return False, f"live_stack: unknown service probe {service!r}"
+
+
 def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item]) -> None:
     cache: dict[str, tuple[bool, str]] = {}
+    services_cache: dict[str, tuple[bool, str]] = {}
+    # MAINTIDOC_REQUIRE_LIVE_STACK=1: probes never skip; unreachable stores surface as errors.
+    strict_live = os.environ.get("MAINTIDOC_REQUIRE_LIVE_STACK", "").strip() == "1"
     for item in items:
         marker = item.get_closest_marker("requires_local_assets")
         if marker is None:
@@ -85,6 +147,13 @@ def pytest_collection_modifyitems(config: pytest.Config, items: list[pytest.Item
         if kind not in cache:
             cache[kind] = _check_local_assets(kind)
         available, reason = cache[kind]
+        if available and kind == "live_stack" and not strict_live:
+            for service in marker.kwargs.get("services") or ():
+                if service not in services_cache:
+                    services_cache[service] = _check_live_service(service)
+                available, reason = services_cache[service]
+                if not available:
+                    break
         if not available:
             explicit = marker.kwargs.get("reason")
             skip_reason = f"{explicit} ({reason})" if explicit else reason

@@ -20,7 +20,7 @@ import pytest
 ROOT=Path(__file__).resolve().parents[1]
 sys.path.insert(0,str(ROOT/'scripts/phase1'))
 
-pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
+pytestmark = [pytest.mark.requires_local_assets(kind="live_stack", services=("s4_containers",)), pytest.mark.live_stack]
 from s4_runtime import start,service,spec,compose,environment
 from maintidoc.ingestion import Request,Config,IngestionError
 from maintidoc.ingestion.model import canonical
