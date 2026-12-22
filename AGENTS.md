@@ -264,7 +264,7 @@ The reference architecture is defined by the PDF flow (*FROM PDF §3, P.2*):
 
 ## Local Model Storage Policy
 
-- **Owner instruction — 2026-12-22 / MANDATORY (CHG-0401, CHG-0402):** « Models are in C disk. » All model weights and caches are under `C:\models`. Code, tests and launchers resolve the root through `maintidoc.config` (`MAINTIDOC_MODEL_ROOT`, default `DEFAULT_MODEL_ROOT`); PowerShell uses `scripts/ops/Resolve-ModelRoot.ps1`. Never hardcode a drive letter outside `maintidoc.config`. No model download, duplicate cache or fallback outside the configured root. Hugging Face cache: `<model root>\huggingface\hub`. This supersedes the `D:\models` instructions below, which stay as history.
+- **Owner instruction — 2026-12-22 / MANDATORY (CHG-0401, CHG-0402):** « Models are in C disk. » All model weights and caches are under `C:\models`. Code, tests and launchers resolve the root through `maintidoc.config` (`MAINTIDOC_MODEL_ROOT`, default `DEFAULT_MODEL_ROOT`); PowerShell uses `scripts/ops/Resolve-ModelRoot.ps1`. Never hardcode a drive letter outside `maintidoc.config`. No model download, duplicate cache or fallback outside the configured root. Hugging Face cache: `<model root>\huggingface\hub`. Python code-dependency caches for the model worker: `<model root>\cache` (`uv-maintidoc`, `e2e-python312`; copied from `D:` by CHG-0403, `D:` copy kept). This supersedes the `D:\models` instructions below, which stay as history.
 
 - **Owner exception — 2026-11-02 / USER INSTRUCTION:** VLM weights may reside outside `D:\models`. This exception applies only to VLMs; embedding, visual-encoder and reranker storage/execution policies remain unchanged. Existing VLM locations need not be moved.
 

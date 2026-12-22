@@ -49,7 +49,8 @@ Phases: `--phase trace`, `--phase targeted`, isolated `--phase refine` with
 semantic review is required before regression. New run folders only; source
 artifacts and failed attempts remain read-only. Actual final run:20261102_09.
 
-Use existing Python3.12 benchmark runtime/code caches and the isolated selected
+Use existing Python3.12 benchmark runtime/code caches (`<model root>/cache`,
+CHG-0403) and the isolated selected
 Qdrant/Ollama helpers. The optional `--source-run` selects retained diagnostic
 artifacts. Final executed scripts are snapshotted in run09/code; source hashes
 and full stage inputs/outputs are retained. `audit_corrective_revalidation.py RUN`

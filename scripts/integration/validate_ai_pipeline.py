@@ -114,8 +114,8 @@ def main():
         assert meta['qdrant']['version'] == '1.20.0'
         assert meta['ollama']['version'] == '0.40.2'
         if a.cached_python_packages:
-            # Python code-dependency caches (not model weights) still live in the old D: cache tree.
-            assert a.cached_python_packages.resolve().is_relative_to(Path('D:/models').resolve())
+            # Python code-dependency caches live under the configured model root (CHG-0403).
+            assert a.cached_python_packages.resolve().is_relative_to(MODEL_ROOT.resolve())
             # Explicit Python ABI validation; skip CPU torch and editable applications.
             for folder in a.cached_python_packages.iterdir():
                 infos = list(folder.glob('*.dist-info'))

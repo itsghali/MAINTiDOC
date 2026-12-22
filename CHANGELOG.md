@@ -5601,3 +5601,18 @@ Owner instruction, exact words: « Update anecessary files to replacd the old pa
   - `Backup-LocalState.ps1` destination guard (`C:`/`D:` refused) unchanged.
 - **Verification:** all changed Python files compile. Full regression `.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_s4_contracts.py`: **1717 passed, 90 skipped, 0 failed, 0 errors** (186.96 s); `data/phase7/s2/p01/pytest-full-model-root.xml`, SHA-256 `36722458…1823e4a6`. Benchmark scripts were not executed (they load models).
 - Application code (`src/`) modified: NO. No push, PR or merge.
+
+### CHG-0403 - Python code caches copied to C:\models\cache - 2026-12-22
+
+Owner decision, exact words: « Copy caches to C: », then « Copy anyway » after being told it would leave about 3.6 GB free on `C:`.
+
+- **Copy (robocopy, copy only; `D:` source kept untouched):**
+  - `D:\models\cache\uv-maintidoc` → `C:\models\cache\uv-maintidoc`: 46,264 files, 4,364,811,594 bytes.
+  - `D:\models\cache\e2e-python312` → `C:\models\cache\e2e-python312`: 1,699 files, 159,909,058 bytes.
+  - robocopy: 0 failed, 0 mismatch. File counts and byte totals identical on both drives. SHA-256 of 548 files (25 largest + 250 random per cache) identical, 0 mismatch.
+  - `C:` free space after copy: 3.61 GB.
+- **Runtime config:** `data/phase1/s1/environment.json` (git-ignored) `worker_pythonpath` now points to `C:/models/cache` (113 paths, all present). The previous file is kept unchanged as `data/phase1/s1/environment.pre-CHG-0403.json`. `scripts/phase1/manual_processing.py` hashes this file, so sessions saved before this change need regeneration.
+- **Scripts:** `scripts/phase1/prepare_s1.py`, `scripts/integration/e2e_corrective_revalidation.py` and the cache assertion in `scripts/integration/validate_ai_pipeline.py` resolve the caches under `maintidoc.config` model root instead of `D:`. In `prepare_s1.py`, the "skip torch from the user uv cache" rule no longer keys on the `C:` drive letter (which would now also exclude the project cache); it uses an explicit project-cache flag. No `D:\models` path remains in `src/`, `scripts/` or `tests/` code.
+- **Docs:** `AGENTS.md` model storage policy names `<model root>\cache` for code caches; `scripts/integration/README.md` updated. Historical entries unchanged.
+- **Verification:** the worker interpreter, with the new `worker_pythonpath` and `-I`, imports torch 2.14.1+cu132 (CUDA available), torchvision, sentence_transformers, doctr and transformers, all from `C:\models\cache`. Full regression `pytest tests/ --ignore=tests/test_s4_contracts.py` with `PYTHONPATH=src;.;scripts/phase1`: **1717 passed, 90 skipped, 0 failed, 0 errors** (155.46 s); `data/phase7/s2/p01/pytest-full-code-caches-run2.xml`, SHA-256 `5f1feb23…eb9da71e`. A first attempt without `PYTHONPATH` stopped at collection (4 `No module named 'maintidoc'` errors, environment only); its file `pytest-full-code-caches.xml` is kept. No model inference, benchmark or live-stack run was executed for this change.
+- **Not changed:** older benchmark candidate models present only on `D:` (`rerankers/`, `sentence-transformers/`, `easyocr/`, …) were not copied (no room on `C:`). Application code (`src/`) modified: NO. No push, PR or merge.

@@ -1,6 +1,7 @@
 """Create synthetic, owned fixtures and resolve existing code-only GPU packages.
 
-No weights downloaded; code caches may be outside D:/models, model caches may not.
+No weights downloaded. Project code caches live under the configured model root
+(MAINTIDOC_MODEL_ROOT, default C:/models; CHG-0403).
 """
 import hashlib
 import json
@@ -9,25 +10,30 @@ import pymupdf
 
 ROOT=Path(__file__).resolve().parents[2]
 OUT=ROOT/'data/phase1/s1'
+import sys as _sys
+_sys.path.insert(0, str(ROOT / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 
 
 def main():
     OUT.mkdir(parents=True,exist_ok=True)
     paths=[]
-    for cache in ['D:/models/cache/uv-maintidoc/archive-v0',str(Path.home()/'AppData/Local/uv/cache/archive-v0')]:
+    # (cache, is_project_cache): torch is taken only from the project cache, never the user uv cache.
+    for cache,project_cache in [(MODEL_ROOT/'cache/uv-maintidoc/archive-v0',True),(Path.home()/'AppData/Local/uv/cache/archive-v0',False)]:
         for folder in Path(cache).iterdir():
             infos=list(folder.glob('*.dist-info'))
             if not infos:continue
             name=infos[0].name
             if name.startswith('maintidoc-') or '+cpu' in name:continue
-            if cache.startswith('C:') and name.startswith('torch-'):continue
+            if not project_cache and name.startswith('torch-'):continue
             if name.startswith('torchvision-') and name!='torchvision-0.29.2+cu132.dist-info':continue
             wheel=infos[0]/'WHEEL'
             if wheel.exists():
                 tags=[x[5:] for x in wheel.read_text().splitlines() if x.startswith('Tag: ')]
                 if tags and not any('none-' in t or 'cp312' in t or 'abi3' in t for t in tags):continue
             paths.append(str(folder))
-    paths.insert(0,'D:/models/cache/e2e-python312')
+    paths.insert(0,(MODEL_ROOT/'cache/e2e-python312').as_posix())
     primary=Path.home()/'.cache/codex-runtimes/codex-primary-runtime/dependencies/python/python.exe'
     (OUT/'environment.json').write_text(json.dumps({'worker_python':str(primary),'worker_pythonpath':';'.join(paths)},indent=2))
     fixtures=OUT/'fixtures';fixtures.mkdir(exist_ok=True)
