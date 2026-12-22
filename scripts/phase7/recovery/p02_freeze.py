@@ -37,6 +37,13 @@ def fingerprint():
 
 
 def main():
+    import argparse
+    global OUT
+    parser = argparse.ArgumentParser()
+    parser.add_argument("--out", type=Path, default=OUT)
+    parser.add_argument("--mappings", type=Path, default=ROOT / "scripts/phase7/recovery/p02_frozen_web_cases.json")
+    args = parser.parse_args()
+    OUT = args.out
     dirty = [line for line in git("status", "--porcelain", "--untracked-files=no").splitlines() if line]
     if dirty:
         raise SystemExit(f"tracked tree is dirty ({len(dirty)} entries): commit before freezing")
@@ -45,9 +52,10 @@ def main():
                                            "MAINTIDOC_STARTUP_PREWARM": "1"}, default="interactive")
     source_fp, files = fingerprint()
     frozen = json.loads((ROOT / "scripts/phase7/recovery/r8_frozen_sources_v1.json").read_text(encoding="utf-8"))
-    mappings = json.loads((ROOT / "scripts/phase7/recovery/p02_frozen_web_cases.json").read_text(encoding="utf-8"))
+    mappings = json.loads(args.mappings.read_text(encoding="utf-8"))
     receipt_path = ROOT / "data/phase7/s2/p02/qual-store/build-receipt.json"
     record = dict(
+        mappings_file=str(args.mappings.relative_to(ROOT)) if args.mappings.is_relative_to(ROOT) else str(args.mappings),
         head=git("rev-parse", "HEAD"), branch=git("branch", "--show-current"), tracked_dirty_entries=0,
         source_fingerprint=source_fp, source_files=files, trees=TREES,
         frozen_sources=[dict(id=s["id"], sha256=s["sha256"], verified=sha(ROOT / s["path"]) == s["sha256"])

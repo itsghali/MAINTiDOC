@@ -1,5 +1,7 @@
 from contextlib import contextmanager
 from contextvars import ContextVar
+import os
+import threading
 import time
 import io
 import psycopg
@@ -40,6 +42,77 @@ CREATE TABLE IF NOT EXISTS s1_elements (
 """
 
 
+_REQUEST_CONNECTIONS = ContextVar('maintidoc_request_pg_connections', default=None)
+
+
+class _RequestConnections:
+    """P02b (CHG-0468): read-only connections reused within one request.
+
+    One connection per (Postgres adapter, thread). Each use is its own READ
+    COMMITTED READ ONLY transaction, rolled back at the end: every statement still
+    reads current authority; no row, policy or result is retained. Writes, locks
+    and schema changes never use this pool. Closed when the request ends.
+    """
+
+    def __init__(self):
+        self.lock = threading.Lock()
+        self.items = {}
+        self.closed = False
+
+    def acquire(self, owner, connect):
+        key = (id(owner), threading.get_ident())
+        with self.lock:
+            if self.closed:
+                return None, None
+            connection = self.items.get(key)
+        if connection is not None and (connection.closed or connection.broken
+                                       or connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE):
+            self.discard(key)
+            connection = None
+        if connection is None:
+            connection = connect()
+            with self.lock:
+                if self.closed:
+                    connection.close()
+                    return None, None
+                self.items[key] = connection
+        return key, connection
+
+    def discard(self, key):
+        with self.lock:
+            connection = self.items.pop(key, None)
+        if connection is not None:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+    def close(self):
+        with self.lock:
+            self.closed = True
+            items, self.items = list(self.items.values()), {}
+        for connection in items:
+            try:
+                connection.close()
+            except Exception:
+                pass
+
+
+@contextmanager
+def request_connection_scope():
+    """Reuse read connections for one request (``MAINTIDOC_REQUEST_DB_REUSE``, default on)."""
+    if os.environ.get('MAINTIDOC_REQUEST_DB_REUSE', '1') != '1' or _REQUEST_CONNECTIONS.get() is not None:
+        yield
+        return
+    scope = _RequestConnections()
+    token = _REQUEST_CONNECTIONS.set(scope)
+    try:
+        yield
+    finally:
+        _REQUEST_CONNECTIONS.reset(token)
+        scope.close()
+
+
 class Postgres:
     def __init__(self, dsn):
         self._dsn = dsn
@@ -59,8 +132,52 @@ class Postgres:
                 time.sleep(0.05)
 
     @contextmanager
+    def _pooled_read(self):
+        """Yield a request-pooled connection inside a read-only transaction, or None."""
+        scope = _REQUEST_CONNECTIONS.get()
+        if scope is None:
+            yield None
+            return
+        try:
+            key, connection = scope.acquire(self, self.connection)
+        except psycopg.Error:
+            raise IngestionError('STORAGE_UNAVAILABLE') from None
+        if connection is None:
+            yield None
+            return
+        try:
+            connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY')
+        except psycopg.Error:
+            scope.discard(key)
+            raise IngestionError('STORAGE_UNAVAILABLE') from None
+        try:
+            yield connection
+        except psycopg.Error:
+            scope.discard(key)
+            raise IngestionError('STORAGE_UNAVAILABLE') from None
+        finally:
+            if not connection.closed:
+                try:
+                    connection.rollback()
+                except psycopg.Error:
+                    scope.discard(key)
+
+    @contextmanager
     def read_transaction(self):
         """Reuse a connection for one verification, with a fresh snapshot per query."""
+        if self._read_transaction.get() is not None:
+            # Nested verification of the same adapter: READ COMMITTED gives each
+            # statement a fresh snapshot, as a new transaction would.
+            yield
+            return
+        with self._pooled_read() as pooled:
+            if pooled is not None:
+                token = self._read_transaction.set(pooled)
+                try:
+                    yield
+                finally:
+                    self._read_transaction.reset(token)
+                return
         try:
             with self.connection() as connection:
                 connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY')
@@ -77,9 +194,13 @@ class Postgres:
         current = self._read_transaction.get()
         if current is not None:
             yield current
-        else:
-            with self.connection() as connection:
-                yield connection
+            return
+        with self._pooled_read() as pooled:
+            if pooled is not None:
+                yield pooled
+                return
+        with self.connection() as connection:
+            yield connection
 
     def initialize(self):
         with self.connection() as c:

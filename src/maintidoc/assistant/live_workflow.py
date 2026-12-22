@@ -19,7 +19,7 @@ from maintidoc.assistant.budget import Budget, scope
 # Maximum age of a coalesced graph authorization check (no model/MCP call between).
 AUTHORIZATION_COALESCE_SECONDS = 2.0
 from maintidoc.assistant.service_bindings import request_service_bindings
-from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
+from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_MISSING, PHOTO_UNKNOWN,
                                          NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response, validate_answer)
 from maintidoc.assistant.candidate_ranking import unscoped_part_lookup
 from maintidoc.assistant.orchestration import Ports, ReviewedSubset, StrictDocumentaryResult, TicketDraft, build_graph
@@ -288,6 +288,10 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                            and getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True)
     part_scope_required = (not generic_documentary and corpus_mode and documentary_only and not photo_sha and not visual_query.strip()
                            and not (equipment_id or '').strip() and unscoped_part_lookup(question))
+    # P02b (CHG-0462): a question about an attached image with no image attached is
+    # clarified before retrieval; no model or equipment is named from the documents.
+    from maintidoc.assistant.photo_reference import refers_to_attached_image
+    photo_missing = not photo_sha and documentary_only and refers_to_attached_image(question)
     result=dict(correlation_id=correlation_id(),question=question,source_sha256=session_source,photo_sha256=photo_sha,
                 index_id=job['index_id'],policy_revision=row['policy_revision'],evidence=[],
                 request=dict(visual_query=visual_query,pages=pages,images=images,context=context,
@@ -325,15 +329,22 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                 and time.monotonic() - last_authorization['at'] <= AUTHORIZATION_COALESCE_SECONDS):
             ACTIVE.get().count(cache_hits=1)
             return True
-        with verified_pdf_context():
-            app.authorize_result(document,result,index)
+        from maintidoc.assistant.corpus import coalesce_reauthorization_enabled, revision_check
+        if corpus_mode and coalesce_reauthorization_enabled():
+            # P02b (CHG-0466, owner decision): sources were fully verified when opened
+            # and the packet inside retrieval; in-graph brackets re-read live authority
+            # only. Both end-of-job full checks and the display check are unchanged.
+            revision_check(app,result)
+        else:
+            with verified_pdf_context():
+                app.authorize_result(document,result,index)
         if maintenance_bridge is not None and (equipment_id or '').strip():
             maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
         last_authorization.update(key=key, at=time.monotonic())
         return True
     def assess(request):
         if app.physical_control_request(question):return 'refused'
-        if part_scope_required:return 'clarify'
+        if part_scope_required or photo_missing:return 'clarify'
         if photo_sha:
             entry=next((p for p in app.registered_images() if p['sha256']==photo_sha),None)
             if entry is None:raise IngestionError('ACCESS_DENIED')
@@ -673,6 +684,14 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         if 'retained_claim_indices' in verification:
             return ReviewedSubset(tuple(verification['retained_claim_indices']), verification['critique'])
         return verification['critique']
+    def equipment_guard(request,answer,evidence):
+        # P02b (CHG-0461): deterministic equipment consistency over the
+        # authorized corpus snapshots; removes claims or clarifies, never adds.
+        from maintidoc.assistant.equipment_consistency import enforce
+        checked,diagnostics=enforce(question,answer,evidence,result.get('corpus_sources'),
+                                    require_named_equipment=getattr(app,'EQUIPMENT_REQUIRE_NAMED',False) is True)
+        verification['equipment_consistency']=diagnostics
+        return checked
     def draft(request,answer):
         if digest(prompt_path.read_bytes())!=prompt_hash:raise IngestionError('CONSISTENCY_FAILED')
         statements='\n'.join(f"{c['statement']} [{c['source_id']}]" for c in answer['claims'])
@@ -692,7 +711,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                                 generate,review),budget=budget,draft_builder=draft,checkpointer=handle.checkpointer,
                                 documentary_only=documentary_only,ticket_requested=ticket_requested,
                                 allow_visual=generic_documentary and not photo_sha,
-                                generic_documentary=generic_documentary and not photo_sha)
+                                generic_documentary=generic_documentary and not photo_sha,
+                                equipment_guard=equipment_guard if corpus_mode else None)
     graph_config=handle.config
     try:
         with app.runtime_request(),scope(budget),stack:
@@ -734,6 +754,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             final.update(status='clarify',answer=safe_response(result['listing']['reason'],False),evidence=[])
         if part_scope_required and final['status'] == 'clarify':
             final['answer'] = safe_response(PART_SCOPE_REQUIRED)
+        elif photo_missing and final['status'] == 'clarify' and not final.get('answer'):
+            final['answer'] = safe_response(PHOTO_MISSING)
         with span('request.finalize'):
             answer=final.get('answer') or safe_response(result['listing']['reason'] if result.get('listing',{}).get('reason') else OUT_OF_ROLE if final['status']=='refused' else
                          PHOTO_UNKNOWN if photo_sha else EQUIPMENT_REQUIRED if final['status']=='clarify' and not (equipment_id or '').strip() else NO_SUPPORT,bool(photo_sha))

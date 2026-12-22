@@ -151,6 +151,55 @@ def authorize(app,result):
         return _authorize(app,result)
 
 
+def coalesce_reauthorization_enabled():
+    """P02b (CHG-0466, owner decision): in-turn graph re-checks use a revision query."""
+    return os.environ.get('MAINTIDOC_COALESCE_REAUTHORIZATION', '1') == '1'
+
+
+@observed('request.corpus_revision_check')
+def revision_check(app,result):
+    """Light in-turn authority check (owner decision CHG-0466, Phase 5 control changed).
+
+    For every searched source: still catalogued, same INDEXED job/index/generation,
+    and one live authority query (active index, policy revision, groups) equal to
+    the turn snapshot. It does not re-read the PDF, profile or packet elements: the
+    full ``authorize`` runs when sources are opened, inside retrieval (before
+    ranking and on the packed evidence) and twice at the end of the job, before the
+    result is persisted and displayed; display re-authorizes again. A revocation
+    landing mid-turn is caught by the next check and never displayed.
+    """
+    from maintidoc.security.documents import authorization_phase
+    from manual_processing import documents
+    with authorization_phase(app):
+        catalog={d['sha256']:d for d in (app.documents() if hasattr(app,'documents') else documents())}
+        snapshots=result.get('corpus_sources')
+        if result.get('source_sha256')!=CORPUS_SHA or not isinstance(snapshots,list) or not snapshots:
+            raise IngestionError('CONSISTENCY_FAILED')
+        seen=set()
+        checks=[]
+        for snap in snapshots:
+            sha=snap['source_sha256']
+            if sha in seen or sha not in catalog:raise IngestionError('ACCESS_DENIED')
+            seen.add(sha)
+            document=catalog[sha];job=app.state(document)
+            if (not job or job.get('status')!='INDEXED' or job['index_id']!=snap['index_id']
+                    or job['generation_id']!=snap['generation_id']):
+                raise IngestionError('ACCESS_DENIED')
+            checks.append((snap,app.service(document)))
+
+        def verify(check):
+            snap,index=check
+            with index.ingestion.database.read_transaction(), span('request.revision_active'):
+                row,principal=index._active(app.SUBJECT,snap['index_id'])
+            if row['policy_revision']!=snap['policy_revision'] or sorted(principal.groups)!=snap['groups']:
+                raise IngestionError('ACCESS_DENIED')
+            return True
+        ordered_source_reads(app,verify,checks)
+        for e in result.get('evidence') or []:
+            if e.get('source_sha256') not in seen:raise IngestionError('CONSISTENCY_FAILED')
+    return True
+
+
 def _authorize(app,result):
     from manual_processing import documents
     catalog={d['sha256']:d for d in (app.documents() if hasattr(app,'documents') else documents())}

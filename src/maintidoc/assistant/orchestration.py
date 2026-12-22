@@ -93,12 +93,27 @@ class Ports:
     review: Callable[[Request, dict, list], dict | ReviewedSubset | StrictDocumentaryResult]
 
 
-def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None, approval_handler=None, documentary_only=False, ticket_requested=True, *, allow_visual=False, generic_documentary=False):
+def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None, approval_handler=None, documentary_only=False, ticket_requested=True, *, allow_visual=False, generic_documentary=False, equipment_guard=None):
     """Build a fresh server-private graph. No resume/create operation in S1.
 
     Counter bounds cover ports in this graph only. S2 must meter actual nested
     model/tool invocations when wiring production adapters.
+
+    ``equipment_guard(request, answer, evidence) -> answer`` (P02b, CHG-0461) is a
+    trusted deterministic gate run on every verified answer; it may only remove
+    claims or substitute a fixed clarification.
     """
+    def guarded(request, answer, evidence):
+        if equipment_guard is None:
+            return answer
+        checked_answer = equipment_guard(request, answer, evidence)
+        validate_answer(checked_answer, evidence, request.has_photo, allow_visual=allow_visual and documentary_only,
+                        generic_documentary=generic_documentary and documentary_only)
+        if (checked_answer['claims'] and not {c['source_id'] for c in checked_answer['claims']}
+                <= {c['source_id'] for c in answer['claims']}):
+            raise IngestionError('CONSISTENCY_FAILED')
+        return checked_answer
+
     def checked(state):
         request = Request.model_validate(state['request'])
         if ports.authorize(request) is not True:
@@ -191,6 +206,7 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
             answer = dedupe_claims(validate_answer(review.answer, state['evidence'],
                                      allow_visual=allow_visual and documentary_only,
                                      generic_documentary=generic_documentary and documentary_only))
+            answer = guarded(request, answer, state['evidence'])
             return dict(answer=answer, model_calls=state['model_calls'] + 1,
                         status='ready' if answer['decision'] == 'answer' else answer['decision'])
         subset_used = isinstance(review, ReviewedSubset)
@@ -213,6 +229,7 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
             evidence = [e for e in state['evidence'] if e['evidence_id'] in cited_ids]
         validate_answer(answer, evidence, request.has_photo,allow_visual=allow_visual and documentary_only,
                         generic_documentary=generic_documentary and documentary_only)
+        answer = guarded(request, answer, evidence)
         result = dict(answer=answer, model_calls=state['model_calls'] + 1,
                       status='ready' if answer['decision'] == 'answer' else answer['decision'])
         if subset_used and evidence is not state['evidence']:

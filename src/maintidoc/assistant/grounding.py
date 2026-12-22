@@ -25,8 +25,16 @@ PART_SCOPE_REQUIRED='Précise le modèle de l’équipement, le manuel ou la pag
 LIST_SCOPE='Précise dans ta question le manuel ou l’équipement dont tu souhaites lister les problèmes.'
 LIST_NO_TABLE='Aucun tableau de problèmes exploitable n’a été identifié pour cette demande. Précise le manuel ou une page.'
 CITATION_REJECTED='La réponse proposée n’a pas pu être validée par ses citations. Reformule une question plus précise ; aucune réponse non vérifiée n’est affichée.'
-CLARIFICATIONS=[EQUIPMENT_REQUIRED,PART_SCOPE_REQUIRED,'',NO_SUPPORT,PHOTO_UNKNOWN,CONFLICT,OUT_OF_ROLE,
-                LIST_SCOPE,LIST_NO_TABLE,CITATION_REJECTED,NO_DOCUMENTED_FACT,MORE_CONTEXT_REQUIRED]
+# P02b (CHG-0461/0462): deterministic equipment-consistency and missing-photo gates.
+EQUIPMENT_MISMATCH='Les passages retrouvés concernent un autre équipement que celui de la question. Précise le modèle ou le manuel à consulter.'
+EQUIPMENT_AMBIGUOUS='Les passages retrouvés concernent plusieurs équipements différents. Précise le modèle ou le manuel à consulter.'
+EQUIPMENT_UNNAMED='Plusieurs équipements sont documentés. Précise le modèle ou le manuel concerné.'
+PHOTO_MISSING='Aucune image n’est jointe à cette question. Joins une photo nette de l’équipement et de sa plaque signalétique.'
+# The model's output schema keeps the original list; the P02b texts are emitted
+# only by deterministic server gates, never offered to the model.
+MODEL_CLARIFICATIONS=[EQUIPMENT_REQUIRED,PART_SCOPE_REQUIRED,'',NO_SUPPORT,PHOTO_UNKNOWN,CONFLICT,OUT_OF_ROLE,
+                      LIST_SCOPE,LIST_NO_TABLE,CITATION_REJECTED,NO_DOCUMENTED_FACT,MORE_CONTEXT_REQUIRED]
+CLARIFICATIONS=[*MODEL_CLARIFICATIONS,EQUIPMENT_MISMATCH,EQUIPMENT_AMBIGUOUS,EQUIPMENT_UNNAMED,PHOTO_MISSING]
 CLARIFICATION_PREFIXES=(MORE_CONTEXT_REQUIRED,CONFLICT)
 
 
@@ -322,7 +330,8 @@ def verified_visual_bindings(result):
 
 def safe_response(reason=NO_SUPPORT,has_photo=False,unreadable=False):
     return dict(decision='clarify' if (reason in {PHOTO_UNKNOWN,CONFLICT,EQUIPMENT_REQUIRED,PART_SCOPE_REQUIRED,
-                    LIST_SCOPE,LIST_NO_TABLE,MORE_CONTEXT_REQUIRED}
+                    LIST_SCOPE,LIST_NO_TABLE,MORE_CONTEXT_REQUIRED,EQUIPMENT_MISMATCH,EQUIPMENT_AMBIGUOUS,
+                    EQUIPMENT_UNNAMED,PHOTO_MISSING}
                     or any(reason.startswith(f'{p} — ') for p in CLARIFICATION_PREFIXES)) else 'abstain',
         claims=[],observations=[],hypotheses=[],clarification=reason,
         photo_status=('unreadable' if unreadable else 'readable_unknown') if has_photo else 'not_provided')

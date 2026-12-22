@@ -40,7 +40,7 @@ NAMES = frozenset({
     'graph.synthese_reponse', 'graph.verification_references',
     'graph.preparer_brouillon_ticket', 'graph.initialiser', 'graph.stage', 'graph.appel_mcp_historique', 'graph.preparation_ticket',
     'graph.interruption_approbation_humaine',
-    'request.sources', 'request.integrity', 'request.authorization', 'request.corpus_reauthorization', 'request.finalize',
+    'request.sources', 'request.integrity', 'request.authorization', 'request.corpus_reauthorization', 'request.corpus_revision_check', 'request.revision_active', 'request.finalize',
     'request.runtime_stamp', 'request.session_start', 'request.prompt_config',
     'request.graph_setup', 'request.graph_invoke', 'request.session_finish',
     'request.artifacts', 'request.session_cleanup', 'request.service_binding',

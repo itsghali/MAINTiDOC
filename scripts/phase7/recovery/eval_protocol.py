@@ -240,16 +240,24 @@ def evaluate_turn(
     for requirement in case.get('required_sources') or []:
         hints = [_fold(h) for h in requirement.get('document_id_contains') or []]
         pages = {int(p) for p in requirement.get('pages') or []}
+        # P02b (CHG-0464): versioned case files resolve name hints to source SHA-256 through
+        # the corpus metadata; a cited ui-<sha> id then matches exactly.
+        shas = {str(s).lower() for s in requirement.get('document_sha256') or []}
         cited = [ev_by_id.get(str(c.get('source_id') or '')) for c in claims if isinstance(c, dict)]
         cited = [e for e in cited if isinstance(e, dict)]
+
+        def _sha_match(e):
+            doc = str(e.get('document_id') or e.get('source_sha256') or '').lower()
+            return doc.removeprefix('ui-') in shas or str(e.get('source_sha256') or '').lower() in shas
         # document_id is an opaque content hash (ui-<sha>) in the UI corpus: document hints are
         # matched against the id OR the cited evidence text (e.g. a page header 'SAN-MAN-001').
         matched = any((not pages or int(e.get('page') or -1) in pages)
-                      and (not hints or any(h in _fold(str(e.get('document_id') or '')) or h in _fold(str(e.get('text') or ''))
-                                            for h in hints))
+                      and ((not hints and not shas) or (shas and _sha_match(e))
+                           or any(h in _fold(str(e.get('document_id') or '')) or h in _fold(str(e.get('text') or ''))
+                                  for h in hints))
                       for e in cited)
         advisory = bool(requirement.get('advisory'))
-        source_checks.append(dict(pages=sorted(pages), hints=hints, matched=matched, advisory=advisory,
+        source_checks.append(dict(pages=sorted(pages), hints=hints, sha256=sorted(shas), matched=matched, advisory=advisory,
                                   cited_pages=sorted({int(e.get('page') or -1) for e in cited})))
         if completed_ok and decision == 'answer' and not matched and not advisory:
             failures.append('MISSING_REQUIRED_SOURCE')

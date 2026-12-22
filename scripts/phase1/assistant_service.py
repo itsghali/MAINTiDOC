@@ -49,7 +49,7 @@ from maintidoc.assistant.a3_quality import (
     may_retry_generation, validate_distance_citations, validate_frequency_answer,
 )
 from maintidoc.assistant.grounding import (NO_SUPPORT, NO_DOCUMENTED_FACT, MORE_CONTEXT_REQUIRED,
-    PHOTO_UNKNOWN, CONFLICT, OUT_OF_ROLE, CLARIFICATIONS, MAX_CLAIMS, MAX_STATEMENT_LEN, MAX_QUOTE_SCHEMA_LEN,
+    PHOTO_UNKNOWN, CONFLICT, OUT_OF_ROLE, CLARIFICATIONS, MODEL_CLARIFICATIONS, MAX_CLAIMS, MAX_STATEMENT_LEN, MAX_QUOTE_SCHEMA_LEN,
     normalized, validate_packet, validate_answer, safe_response, review_schema, apply_review, decision_category,
     parse_message, receipt, check_receipt, authorize_packet, one_pixel_photo, physical_control_request, load_prompts,
     visual_attachment_hashes, require_visual_attachments)
@@ -738,7 +738,7 @@ def schema(evidence,has_photo=False,*,visual_ids=(),allow_calculation=False):
             'quote':{'type':'string','minLength':0 if visual_ids else 12,'maxLength':MAX_QUOTE_SCHEMA_LEN}},'required':['statement','source_id','quote'],'additionalProperties':False}},
         'observations':{'type':'array','maxItems':3 if has_photo else 0,'items':{'type':'string','maxLength':MAX_STATEMENT_LEN}},
         'hypotheses':{'type':'array','maxItems':3,'items':{'type':'string','maxLength':MAX_STATEMENT_LEN}},
-        'clarification':{'type':'string','enum':CLARIFICATIONS},
+        'clarification':{'type':'string','enum':MODEL_CLARIFICATIONS},
         'photo_status':{'type':'string','enum':['readable_identified','readable_unknown','unreadable'] if has_photo else ['not_provided']}},
         'required':['decision','claims','observations','hypotheses','clarification','photo_status'],'additionalProperties':False}
     if visual_ids:

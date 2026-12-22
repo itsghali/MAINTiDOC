@@ -2,7 +2,7 @@
 from contextvars import ContextVar
 from functools import wraps
 import os
-from threading import RLock
+from threading import Lock, RLock
 
 from maintidoc.ingestion.model import IngestionError
 
@@ -17,6 +17,7 @@ class _Bindings:
         self.signature = None
         self.entries = {}
         self.manifests = {}
+        self.key_locks = {}
 
     def verified_manifest(self, config, expected, resolver):
         from maintidoc.ingestion.model import canonical, digest
@@ -34,6 +35,8 @@ class _Bindings:
     def resolve(self, key, document_signature, signature, factory):
         # Only constructed adapters are retained. Do not put rows, ACL results,
         # reports, verified bytes, or evidence in this scope.
+        if os.environ.get('MAINTIDOC_PARALLEL_ADAPTER_CONSTRUCTION', '1') == '1':
+            return self._resolve_parallel(key, document_signature, signature, factory)
         with self.lock:
             if self.closed:
                 raise IngestionError('ACCESS_DENIED')
@@ -58,6 +61,48 @@ class _Bindings:
                 self.close()
                 raise
 
+    def _resolve_parallel(self, key, document_signature, signature, factory):
+        """P02b (CHG-0467): construct different documents' adapters concurrently.
+
+        Same guarantees as the serial path: the configuration signature is read
+        before and after construction and must equal the scope signature; a
+        document signature mismatch or any failure closes the scope. Only the
+        construction of one key runs outside the scope lock, under that key's lock.
+        """
+        try:
+            with self.lock:
+                if self.closed:
+                    raise IngestionError('ACCESS_DENIED')
+                current = signature()
+                if self.signature is not None and current != self.signature:
+                    raise IngestionError('ACCESS_DENIED')
+                if key in self.entries:
+                    prior, adapter = self.entries[key]
+                    if document_signature != prior:
+                        raise IngestionError('ACCESS_DENIED')
+                    return adapter, True
+                key_lock = self.key_locks.setdefault(key, Lock())
+            with key_lock:
+                with self.lock:
+                    if self.closed:
+                        raise IngestionError('ACCESS_DENIED')
+                    if key in self.entries:
+                        prior, adapter = self.entries[key]
+                        if document_signature != prior:
+                            raise IngestionError('ACCESS_DENIED')
+                        return adapter, True
+                adapter = factory()
+                with self.lock:
+                    if self.closed or signature() != current or (
+                            self.signature is not None and self.signature != current):
+                        raise IngestionError('ACCESS_DENIED')
+                    self.signature = current
+                    self.entries[key] = (document_signature, adapter)
+                    return adapter, False
+        except BaseException:
+            self.close()
+            raise
+
     def close(self):
         with self.lock:
             self.closed = True
@@ -71,21 +116,27 @@ from contextlib import contextmanager
 
 @contextmanager
 def request_service_scope(app):
-    """Share one guarded service-binding scope across a multi-step call (e.g. conversation reload)."""
-    if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE', '1') != '1' or app is None:
-        yield
-        return
-    existing = _SCOPE.get()
-    if existing is not None and existing.owner is app and not existing.closed:
-        yield
-        return
-    scope = _Bindings(app)
-    token = _SCOPE.set(scope)
-    try:
-        yield
-    finally:
-        scope.close()
-        _SCOPE.reset(token)
+    """Share one guarded service-binding scope across a multi-step call (e.g. conversation reload).
+
+    P02b (CHG-0468): the same request also reuses its read-only database
+    connections (``request_connection_scope``; ``MAINTIDOC_REQUEST_DB_REUSE``).
+    """
+    from maintidoc.ingestion.storage import request_connection_scope
+    with request_connection_scope():
+        if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE', '1') != '1' or app is None:
+            yield
+            return
+        existing = _SCOPE.get()
+        if existing is not None and existing.owner is app and not existing.closed:
+            yield
+            return
+        scope = _Bindings(app)
+        token = _SCOPE.set(scope)
+        try:
+            yield
+        finally:
+            scope.close()
+            _SCOPE.reset(token)
 
 
 def request_service_bindings(fn):
