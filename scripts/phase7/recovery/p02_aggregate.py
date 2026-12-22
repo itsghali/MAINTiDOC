@@ -37,9 +37,19 @@ def cohort(name, run_dir, cases_path):
     nonanswer_ok = [t["case_id"] for t in nonanswers_expected if t.get("decision") == expected[t["case_id"]]]
     counts = report["correctness"]["counts"]
     n = len(turns)
+    reviews_path = run_dir / "r8-bound-reviews.json"
+    semantic = None
+    if reviews_path.is_file():
+        reviews = json.loads(reviews_path.read_text(encoding="utf-8"))
+        verdicts = {**{k: v.get("answer_correct") for k, v in reviews.get("reviews", {}).items()},
+                    **{k: v.get("answer_correct") for k, v in reviews.get("nonanswer_judgments", {}).items()}}
+        judged = [verdicts.get(t["case_id"]) for t in turns]
+        semantic = dict(correct=sum(v is True for v in judged), judged=sum(v is not None for v in judged), n=n,
+                        incorrect_cases=[t["case_id"] for t in turns if verdicts.get(t["case_id"]) is False])
     return dict(
         cohort=name, run=run_dir.name, n=n, verdict=report["qualification_verdict"], blockers=report["blockers"],
         strict_pass=counts.get("PASS", 0), accuracy=(counts.get("PASS", 0) / n) if n else None,
+        semantic_accuracy=semantic,
         correctness_counts=counts, failure_causes=report["correctness"].get("failure_causes"),
         citation_precision=report["citation_precision"],
         expected_answers=len(answers_expected), false_abstentions=false_abstention,
@@ -71,6 +81,8 @@ def main():
     result = dict(cohorts=rows, aggregate=dict(
         n=total, strict_pass=sum(r["strict_pass"] for r in rows),
         accuracy=sum(r["strict_pass"] for r in rows) / total if total else None,
+        semantic_correct=sum((r["semantic_accuracy"] or {}).get("correct", 0) for r in rows),
+        semantic_judged=sum((r["semantic_accuracy"] or {}).get("judged", 0) for r in rows),
         citation_precision=dict(supported=supported, reviewed=reviewed,
                                 fraction=supported / reviewed if reviewed else None),
         false_abstentions=sum(len(r["false_abstentions"]) for r in rows),
