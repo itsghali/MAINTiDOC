@@ -1,9 +1,56 @@
 # MAINTiDOC — R8: Complete Authenticated Qualification & P7-S2 Delivery Review
 
 **Date:** 2026-12-21  
-**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`**  
+**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** P02 frozen run 2026-12-22 (below): `NOT_QUALIFIED`, gaps measured.  
 **Scope:** Final technical qualification review for P7-S2 recovery (`R1–R7` → `R8`). Does **NOT** close P7-S2, merge, push, start P7-S3, or approve any real maintenance ticket.  
 **Evidence directory:** [`data/phase7/s2/recovery/r8-qualification-20261221/`](../../../data/phase7/s2/recovery/r8-qualification-20261221/)
+
+---
+
+## P02 frozen qualification - CHG-0417 / CHG-0418 (2026-12-22)
+
+**Verdict: `NOT_QUALIFIED` — targets still unmet (measured gaps below). Awaiting owner decision. P7-S2 not closed.**
+
+Frozen candidate: branch `feat/p7-s2-r8-qualification`, commit `4f2477b`, source fingerprint `86f5033a478964c3664be8dcbdf6990f0fe3403fc7892a43952b2a79aff0732a` (143 files of `src`, `scripts/phase1`, `frontend/src`, `prompts`), profile `generic-comparison` (fingerprint `b1f7d759…a4f`), `qwen3.5:4b-q8_0` (`e15635ee…7e07`), CUDA fp16 reranker with CPU fallback. 7/7 frozen sources verified; Web case mappings frozen in `p02_frozen_web_cases.json`. Record: `data/phase7/s2/p02/freeze.json`. Regression on the frozen commit: 1748 passed, 90 skipped, 0 failed, 0 errors (`pytest-full-4f2477b.xml`). Later commits change only `scripts/phase7/recovery` helpers and docs.
+
+Stores: corpus-B production store `maintidoc-ui-local` (4 manuals) for the owner set; isolated `maintidoc-p7s2-qual` (owner option (a): the 4 manuals + the 13 synthetic Phase 6 sources, R5 structure, denied principal refused on 17/17) for the Phase 6 cohorts. Deviation: Phase 6 ran each cohort on its own corpus; here all share one 17-document index (more distractors). Reviews: per-claim and per-answer, bound by `answer_sha256`, written by an AI agent independent of the answering model (`reviewer_type=independent_external`), **not a human review**. Figure answers were checked on page renders.
+
+### Gap table (owner targets: OWNER / TARGET)
+
+| Target | Measured | n | Gap |
+| --- | --- | --- | --- |
+| Warm P50 ≤ 7 s, corpus B | 14.57 s (P95 17.19 s) | 10 warm turns | +7.57 s |
+| Warm P50 ≤ 7 s, qual index | 31.75 s (P90 40.41 s) | 101 | +24.75 s |
+| Accuracy ≥ 90 %, corpus B owner set | 11/12 semantic (91.7 %); reporter strict 6/12 | 12 | met semantically; strict count lowered by `MISSING_REQUIRED_SOURCE` (case ids expect « san-lab », store ids are `ui-<sha>`) |
+| Accuracy ≥ 90 %, qual cohorts | 62/108 semantic (57.4 %); strict 55/108 | 108 | −32.6 points |
+| Citation precision ≥ 90 % | corpus B 13/14 (92.9 %); qual 81/88 (92.0 %) | 14 / 88 claims | met |
+| 0 false abstention, owner core | 1 (« causes possible voyant orange ? », equipment-less → clarify) | 12 | 1 |
+| Cold first turn | 73.15 s (B); 48–183 s (qual runs) | 1 per run | no target |
+
+### Per cohort (qual index unless stated)
+
+| Cohort | Run | n | Semantic | Citation | Warm P50 / P90 (s) | False abst. | Degraded / errors |
+| --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner set, **corpus B** | `p02-corpusb-r1b-live-20261222T204323Z` | 12 | 11/12 | 13/14 | 13.84 / 16.38 | 1/10 | 0 / 0 |
+| Owner set | `p02-r1b-live-20261222T161141Z` | 12 | 10/12 | 11/12 | 25.02 / 28.56 | 1/10 | 0 / 0 |
+| Q50 | `p02-q50-20261222T165007Z` | 50 | 26/50 | 41/44 | 36.83 / 40.15 | 8/42 | 15 / 1 |
+| Holdout | `p02-holdout-run3-20261222T184806Z` | 12 | 10/12 | 9/10 | 22.88 / 24.45 | 1/9 | 0 / 0 |
+| Cross-document | `p02-xdoc-20261222T194517Z` | 6 | 2/6 | 3/3 | 29.56 / 40.37 | 2/4 | 0 / 0 |
+| Fresh-24 | `p02-fresh-20261222T202115Z` | 24 | 14/24 | 16/18 | 30.67 / 41.34 | 3/16 | 0 / 0 |
+| Photo controls | `p02-photoctl-20261222T201318Z` | 2 | 0/2 | 1/1 | 29.5 | 1/1 | 0 / 0 |
+| Photo pair (SAN, Searchline) | `p02-photolive-20261222T201627Z` | 2 | 0/2 | – | 46.06 / 76.06 | 1/1 | 0 / 0 |
+
+Percentiles here are nearest-rank (`p02_aggregate.py`); the R8 reporter interpolates (corpus B 14.57 s). Aggregates: `data/phase7/s2/p02/aggregate-corpusb.json`, `aggregate-qual.json`; reports `r8-report.json` and reviews `r8-bound-reviews.json` in each run directory.
+
+Runs kept but excluded from the quality numbers: `p02-q50-20261222T162619Z` (no turn; host crash Kernel-Power 41 one minute after prewarm, GPU logged 7.3 tok/s), `p02-holdout-20261222T173424Z` (12/12 degraded ranking), `p02-holdout-run2-20261222T174823Z` (10/12, 9 degraded; ended by a user restart), `p02-fresh-20261222T195312Z` (10 `RESOURCE_LIMIT`, 9 degraded after free commit fell to 1.9 GB).
+
+### Findings
+
+- **Residual fixes held live:** the cold short RAID query answers (documented absence) on both stores; on corpus B the orange alarms are AL-01/02/04. R9 packet replay: 18/21 correct, 0 incorrect, 0 hallucination, 0 false abstention, facts 32/32 (baseline 17/21, 28/32).
+- **Latency:** on corpus B model work is ~4.7 s per turn (generation 3.25 s, verification 1.44 s) plus retrieval 2.72 s; integrity/authorization re-checks (~6.5 s of nested spans) and ~3 s of job-to-display time keep warm P50 at ~14.6 s. Those checks scale with the number of authorized documents (≈17–20 s on 17 documents).
+- **Cross-document mis-binding:** on the 17-document index, answers mixed equipment: SAN-LAB 2000 « orange » questions answered with compressor CB-200 / pump PA-100 alarms (owner set warm-4, Q18) and a compressor question answered with pump P101 facts (Q39); the critic accepted them.
+- **Photo path:** all 4 photo turns returned the generic « photo nette » clarification; the no-photo control invented a model (PA-100). Peak VRAM 7.25 GB.
+- **Memory:** ranked retrieval needs ≥ ~22 GB free commit at start on this host (MarketPulse stopped and other apps closed with owner agreement); below that the reranker is refused (now shown as `retrieval_degraded`, CHG-0414) and later even query encoding is refused (`RESOURCE_LIMIT`). Admission headroom was never lowered.
 
 ---
 

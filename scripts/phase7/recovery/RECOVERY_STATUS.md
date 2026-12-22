@@ -7,6 +7,15 @@
 **R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
 **Evidence** — [R9 model comparison](R9_MODEL_COMPARISON.md), [R8 qualification review](R8_QUALIFICATION_REVIEW.md), [R7 grounded generation](R7_GROUNDED_GENERATION.md), [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
 
+## P02 frozen R8 qualification - CHG-0410..0418 (2026-12-22)
+
+**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification` (frozen code `4f2477b`), now checked out in the main folder.
+- Fixed test-first: RAID short-query false abstention (documented-absence rescue), Q19_proc procedure split across chunks (5/5 steps), O2p_orange TB1/2 cross-document detail; reranker loss is now explicit (`retrieval_degraded`, `ranking_insufficient`). R9 replay 18/21 correct, 0 regressions. Regression 1748 passed, 0 failed.
+- **Corpus B, owner set (n = 12):** semantic 11/12, citations 13/14, warm P50 14.57 s (P95 17.19 s), first turn 73.15 s; 1 false abstention (equipment-less orange question).
+- **Isolated qual index (17 docs, n = 108 valid turns):** semantic 62/108, citations 81/88, warm P50 31.75 s; cross-document mis-binding; photo path answered only with a generic clarification.
+- Host: one crash (Kernel-Power 41) during a run, two user restarts; ranked runs need ≈ 22 GB free commit (MarketPulse stopped and apps closed with owner agreement, MarketPulse restarted afterwards).
+- [R8 review, P02 section](R8_QUALIFICATION_REVIEW.md#p02-frozen-qualification---chg-0417--chg-0418-2026-12-22).
+
 ## R9-B closure - CHG-0392 (2026-12-21)
 
 Owner decision « Close R9-B, profile later ». R9-B closed as is (incomplete): CUDA fp16 reranker **not adopted**, production CPU fp32 reranker and `qwen3.5:4b-q8_0` unchanged. Interim findings retained (score diff `0.00105`, cold rerank `6.07 s` → `0.26 s`, +2.1 GB host commit, host commit blocks warm runs for both arms). Open: production CPU path loses its reranker under host memory pressure with Qwen resident. Authenticated Web latency profile deferred, not started (needs a free host: `marketpulse-p4s4-review-*` containers stopped with owner agreement, ~3 GB commit freed). Closure bound in [r9-decision.json](../../../data/phase7/s2/recovery/r9-decision.json). P7-S2 remains open; no P7-S3.

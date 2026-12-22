@@ -1,5 +1,17 @@
 # Fiche de Limites — MAINTiDOC
 
+## Limites mesurées P7-S2 P02 (qualification R8 gelée) — CHG-0418
+
+Mesures du 2026-12-22, code gelé `4f2477b`, `qwen3.5:4b-q8_0`, RTX 3070 Laptop 8 Go, Web authentifié. Revue sémantique par un agent IA indépendant du modèle de réponse, **pas une revue humaine**. Cibles du propriétaire (OWNER / TARGET, pas PDF).
+
+- **Corpus B de production (4 manuels), 12 questions du propriétaire :** exactitude sémantique 11/12, précision des citations 13/14 affirmations, P50 chaud 14,57 s (n = 10, P95 17,19 s), premier tour 73,15 s. Une fausse abstention : « causes possible voyant orange ? » sans équipement → clarification (le cas gelé attend AL-01/02/04). **P50 ≤ 7 s non atteint (écart ≈ 7,6 s).** Médianes par tour : génération 3,25 s, vérification 1,44 s, recherche 2,72 s, contrôles d’intégrité/autorisation ≈ 6,5 s (spans imbriqués), affichage ≈ 3 s.
+- **Index de qualification isolé (17 documents : B + 13 synthétiques Phase 6), 108 tours valides :** exactitude sémantique 62/108 (57 %), précision des citations 81/88 (92 %), P50 chaud 31,75 s (n = 101, P90 40,41 s), 17 fausses abstentions sur 83 réponses attendues. Le surcoût par tour croît avec le nombre de documents autorisés (intégrité/autorisation ≈ 17–20 s cumulés).
+- **Mélange interdocumentaire :** sur l’index à 17 documents, des questions SAN-LAB 2000 « voyant orange » ont reçu les alarmes du compresseur CB-200 / de la pompe PA-100, et une question compresseur des faits de la pompe ; le critique les a acceptées. Non observé sur le corpus B seul.
+- **Photo :** les 4 tours photo (images rendues depuis des manuels autorisés, TEST_ONLY) ont reçu une clarification générique « photo nette » ; sans photo, une question « modèle visible sur l’image » a reçu un modèle inventé (PA-100). Pic VRAM 7,25 Go / 8.
+- **Mémoire hôte :** le classement neuronal est perdu quand il reste < ~4,5 Go de commit après préchauffage (≈ 22 Go libres requis au départ ; l’hôte en utilise ≈ 26 Go hors MAINTiDOC). Le marqueur `retrieval_degraded` / `ranking_insufficient` l’affiche désormais. Une exécution a coïncidé avec un arrêt brutal de l’hôte (Kernel-Power 41, cause non établie).
+
+[Revue R8](scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md#p02-frozen-qualification---chg-0417--chg-0418-2026-12-22)
+
 ## Limites mesurées P6-S4 — I13
 
 - Exactitude stricte de 39/50 sur Candidate-50 et 3/6 sur les questions interdocumentaires. L’indépendant I12 reste à 27/40. Les comparaisons, la complétude sur plusieurs passages et l’attribution des faits restent sensibles au contexte.
