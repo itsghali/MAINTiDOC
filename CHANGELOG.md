@@ -5566,3 +5566,19 @@ R10 work (CHG-0394..0396) committed as `1a668e5`. P01 fixes are test-side only; 
   - Containers stopped afterwards; volumes not modified.
 - **Frontend:** `npm --prefix frontend run build` OK (758 ms). `tsc -b --noEmit` exit 0.
 - **Open:** live-stack results need a MinIO volume ownership fix, which needs owner authorization. The model root policy is unresolved: AGENTS.md says `D:\models`, config and host use `C:\models`. R10 graph-authorization coalescing (≤2 s, no model/MCP call between checks) stays recorded as a bounded window. **P01 Awaiting Validation. No push, PR, merge or P7-S3.**
+
+### CHG-0401 - P7-S2 P01 owner decisions, MinIO volume ownership fix and stores-up live run - 2026-12-22
+
+Owner instructions, exact words: « Models are in C disk. change the ownership of the MinIO store volume to 1000:1000 so the stores-up run can happen. Accept P01 regression after the MinIO fix and a stores-up run ».
+
+- **Model root (completion plan Q1):** the owner states the models are on `C:`. The runtime default stays `maintidoc.config.DEFAULT_MODEL_ROOT` (`C:/models`), overridable with `MAINTIDOC_MODEL_ROOT`; tests resolve it from config. AGENTS.md "Local Model Storage Policy" (`D:\models`) is not amended here: that amendment needs a separate owner instruction.
+- **MinIO volume `maintidoc-s1_objects`:** before, 8224/8224 entries owned `0:0`, 673.6 MB. Ran `chown -R 1000:1000` in a throwaway container from the pinned local postgres image (`--pull never`). After: 0 entries not `1000:1000`, 8224 entries, 673.6 MB. Ownership only; no object deleted or rewritten. MinIO then started under `user: "1000:1000"`. The S4 dev01 MinIO volume has the same fault and was not touched.
+- **Stores-up live run** (`-m live_stack`, `maintidoc-s1` Postgres/MinIO/Qdrant up): **64 passed, 1 failed, 24 skipped** in 1198.99 s.
+  - Passed: S1 29/29, S2 20/20, S3 15/16.
+  - Skipped: 22 S4 (opt-in `MAINTIDOC_S4_LIVE=1`) and 2 S4-harness-only.
+  - Evidence: `data/phase7/s2/p01/pytest-live-stack-stores-up-run2.xml`, SHA-256 `62fed23c…846eaa`. The earlier blocked run file is unchanged.
+- **FAILED:** `tests/test_s3_honeywell.py::test_acl_aba_context_rejected`. Expected `ACCESS_DENIED`, got `STORAGE_UNAVAILABLE`. The ACL changes A→B→A during a read. The read was still refused (fail-closed; no records returned to the reader), but with the wrong code.
+  - Mechanism: `IndexService.read` maps any non-`IngestionError` to `STORAGE_UNAVAILABLE`. An exception raised while the policy changed mid-read pre-empted the `policy_revision` comparison.
+  - Exact root cause not established; not reproduced in isolation (one 20-minute real-model run). The test passed in P1-S3 (CHG-0066) on an earlier revision. No assertion changed.
+- **P01 acceptance not recorded.** The owner's condition was a MinIO fix plus a stores-up run, and that run is not clean (1 failure). The stores-down result (CHG-0400) is unchanged: 1717 passed, 0 failed, 0 errors.
+- Containers stopped after the run; volumes kept. Application code modified: NO. No push, PR or merge. **P01 Awaiting Validation.**
