@@ -16,6 +16,8 @@ import yaml
 
 from maintidoc.observability import observed, span, correlation_id, track_passages, ACTIVE
 from maintidoc.assistant.budget import Budget, scope
+# Maximum age of a coalesced graph authorization check (no model/MCP call between).
+AUTHORIZATION_COALESCE_SECONDS = 2.0
 from maintidoc.assistant.service_bindings import request_service_bindings
 from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
                                          NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response, validate_answer)
@@ -306,14 +308,28 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     write_bytes(folder/prompt_path.name,prompt_bytes)
     template=PromptTemplate.from_template(config['description_template'])
     parser=PydanticOutputParser(pydantic_object=TicketDraft)
+    last_authorization = {'key': None, 'at': 0.0}
     @observed('request.authorization')
     def authorize(request):
         from maintidoc.assistant.grounding import verified_pdf_context
         if request.user_id!=app.SUBJECT or set(request.groups)!=set(principal.groups):return False
+        # R10: the graph checks authority before and after every node. A node's
+        # post-check and the next node's pre-check are back to back: when no
+        # model/MCP call ran and the evidence packet is unchanged since the last
+        # full check (bounded age), that check still holds. Checks bracketing
+        # every model call, retrieval and persistence remain full live checks.
+        key = (budget.model, budget.mcp, len(result.get('evidence') or ()),
+               tuple(e.get('evidence_id') for e in result.get('evidence') or ()),
+               bool(maintenance_bridge is not None and (equipment_id or '').strip()))
+        if (key == last_authorization['key']
+                and time.monotonic() - last_authorization['at'] <= AUTHORIZATION_COALESCE_SECONDS):
+            ACTIVE.get().count(cache_hits=1)
+            return True
         with verified_pdf_context():
             app.authorize_result(document,result,index)
         if maintenance_bridge is not None and (equipment_id or '').strip():
             maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
+        last_authorization.update(key=key, at=time.monotonic())
         return True
     def assess(request):
         if app.physical_control_request(question):return 'refused'

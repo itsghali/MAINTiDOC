@@ -1143,9 +1143,27 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, tex
             from contextvars import copy_context
 
             reauthorize = lambda: index._active(SUBJECT, job['index_id'])
+            # R10: Ollama start + Qwen preload (~27 s) and the cold CPU model load
+            # (~57-69 s) used to run strictly one after the other. When the measured
+            # plan fits Qwen AND every wanted CPU component together, overlap them.
+            # Each CPU load still passes its own live commit admission.
+            overlap_plan = None
+            if (memory_plan and QWEN_FIRST and full_cpu and not cpu_first
+                    and os.environ.get('MAINTIDOC_PREWARM_OVERLAP', '1') == '1'):
+                from maintidoc.assistant.memory_admission import plan_residency, read_system_memory
+                wanted = text_cpu_components() if text_only else CPU_COMPONENTS
+                early = plan_residency(read_system_memory(), (*wanted, 'qwen_runner'),
+                                       residents=cpu_worker_residents())
+                if early.mode == 'full':
+                    overlap_plan = early
+            overlap_pool = ThreadPoolExecutor(max_workers=1) if overlap_plan is not None else None
+            overlapped_qwen = None
             with ExitStack() as preflight:
                 qwen = None
-                if QWEN_FIRST and full_cpu and not cpu_first:
+                if overlap_pool is not None:
+                    overlapped_qwen = overlap_pool.submit(copy_context().run, prime_qwen_before_cpu, 4096,
+                                                          reauthorize=reauthorize, keep_alive='12m')
+                elif QWEN_FIRST and full_cpu and not cpu_first:
                     # Only VLM residency and read-only manifest verification overlap.
                     # CPU model allocation waits for both checks to complete.
                     pool = preflight.enter_context(ThreadPoolExecutor(max_workers=1))
@@ -1164,7 +1182,7 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, tex
                     index._assistant_cached_models = models if enabled else None
                 if qwen is not None:
                     qwen.result()
-                elif QWEN_FIRST and not cpu_first:
+                elif QWEN_FIRST and not cpu_first and overlapped_qwen is None:
                     prime_qwen_before_cpu(4096, reauthorize=reauthorize)
             phases = cpu_prewarm_phases(
                 generic=globals().get('CANDIDATE_GENERIC_RANKING') is True,
@@ -1179,8 +1197,12 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, tex
                 # commit is already accounted for. The worker rechecks each load.
                 import sys, json
                 from maintidoc.assistant.memory_admission import plan_residency, read_system_memory
-                plan = plan_residency(read_system_memory(), text_cpu_components() if text_only else CPU_COMPONENTS, residents=cpu_worker_residents())
-                print('MAINTIDOC_PREWARM_PLAN ' + json.dumps(plan.public()), file=sys.stderr, flush=True)
+                if overlap_plan is not None:
+                    # Qwen is still loading: use the plan that already reserved its commit.
+                    plan = overlap_plan
+                else:
+                    plan = plan_residency(read_system_memory(), text_cpu_components() if text_only else CPU_COMPONENTS, residents=cpu_worker_residents())
+                print('MAINTIDOC_PREWARM_PLAN ' + json.dumps(dict(plan.public(), overlapped_qwen=overlap_plan is not None)), file=sys.stderr, flush=True)
                 phases = memory_planned_phases(plan)
             refused = []
             for phase, values in phases:
@@ -1194,6 +1216,9 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, tex
                     # Keep the resident query encoder; ranking uses its degraded route.
                     refused.append('reranker')
                 observe_commit('after_cpu_' + phase)
+            if overlapped_qwen is not None:
+                overlapped_qwen.result()
+                overlap_pool.shutdown(wait=True)
             observe_commit('before_qwen')
             # A slow cold CPU startup can outlast native Ollama idle retention.
             # Readiness is only reported after verifying both sides again.
@@ -1202,6 +1227,8 @@ def prewarm_local(*, verify_corpus=False, full_cpu=False, memory_plan=False, tex
             observe_commit('after_qwen')
             gpu_rate = gpu_rate_probe(4096)
         except BaseException:
+            if 'overlap_pool' in locals() and overlap_pool is not None:
+                overlap_pool.shutdown(wait=True)
             CPU_MANAGER.release()
             raise
     seconds = time.perf_counter() - started

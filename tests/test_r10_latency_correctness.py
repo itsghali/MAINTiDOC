@@ -172,3 +172,37 @@ def test_extractive_steps_are_exact_substrings_of_the_cited_source():
     assert extractive_step_claims("Quelle tension ?", answer, evidence) == []
     abstain = dict(answer, decision="abstain")
     assert extractive_step_claims("Quelles sont les étapes ?", abstain, evidence) == []
+
+
+def test_verbatim_duplicate_claims_are_dropped_once():
+    from maintidoc.assistant.orchestration import dedupe_claims
+    claim = dict(statement="Il faut vérifier la version.", source_id="S1", quote="firmware version check")
+    answer = dict(decision="answer", claims=[claim, dict(claim, statement="Il faut  vérifier la version. "),
+                                             dict(claim, source_id="S2")])
+    assert [c["source_id"] for c in dedupe_claims(answer)["claims"]] == ["S1", "S2"]
+    calc = dict(answer, calculation={"op": "sum"})
+    assert dedupe_claims(calc) is calc
+
+
+def test_retry_prewarm_keeps_admitting_a_degraded_runtime():
+    from maintidoc.security.readiness import RuntimeReadiness
+    now = [0.0]
+    readiness = RuntimeReadiness(prewarm_enabled=True, clock=lambda: now[0], wait_seconds=5)
+    assert readiness.begin_prewarm() is True
+    readiness.end_prewarm('degraded', reason='MEMORY_HEADROOM_STAGED')
+    now[0] += 3600
+    assert readiness.begin_prewarm(retry=True) is True
+    # The retry does not flip the runtime to 'warming': requests are admitted at once.
+    assert readiness.status == 'degraded'
+    admission, waited = readiness.wait_until_admissible()
+    assert admission == 'degraded' and waited == 0
+    readiness.release()
+    readiness.end_prewarm('ready')
+    assert readiness.status == 'ready'
+
+
+def test_startup_prewarm_still_blocks_until_ready():
+    from maintidoc.security.readiness import RuntimeReadiness
+    readiness = RuntimeReadiness(prewarm_enabled=True, wait_seconds=5)
+    assert readiness.begin_prewarm() is True
+    assert readiness.status == 'warming'

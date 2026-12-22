@@ -1,6 +1,6 @@
 # R10 — Latency and correctness fixes (P7-S2)
 
-**Status:** **Implemented and tested offline. Live Web qualification pending on the owner host** (`CHG-0392`, 2026-12-21). P7-S2 stays open and P7-S3 has not started. Nothing has been committed, pushed or merged.
+**Status:** **Implemented and tested offline. Live Web qualification pending on the owner host** (`CHG-0394`, 2026-12-21). P7-S2 stays open and P7-S3 has not started. Nothing has been committed, pushed or merged.
 
 ## Owner decisions (2026-12-21, this session)
 
@@ -50,7 +50,7 @@ Models now live under `C:\models` (owner). `MAINTIDOC_MODEL_ROOT` defaults to `C
 ## Offline verification
 
 - `tests/test_r10_latency_correctness.py`: 10 passed.
-- Full regression: see `data/phase7/s2/recovery/r10/pytest-full.xml` (CHG-0392 records the counts).
+- Full regression (`data/phase7/s2/recovery/r10/pytest-full.xml`): **1,711 passed, 5 failed, 1 skipped, 87 errors**. The errors and 2 of the failures are live-stack tests run without stores; they are now collected because `C:\models` is readable. The other 3 failures predate R10.
 - **Reranker parity on the 17 frozen R9 inputs, through the production `predict_rerank_scores` path** (`data/phase7/s2/recovery/r10/rerank-parity.json`):
 
   | Metric | Result |
@@ -89,4 +89,4 @@ Accept the result only if all of the following hold:
 - On hosts with commit pressure (WSL/Docker/IDE, CHG-0391), the GPU reranker can be refused admission and fall back to the CPU. The trace shows the fallback through `rerank_device`.
 - The photo turn (CLIP on GPU beside Qwen and the reranker) has not been tested live. VRAM is tight, about 7.5 GB of 8.
 - Depth 40 and generic-profile promotion change the evidence selection, so live requalification is required.
-- Four failures remain from earlier changes in the working tree, unrelated to R10: `test_live_workflow` diagnostic code, `test_request_service_bindings`, `test_runtime_integration`, `test_s4_asset_recovery`.
+- Three failures remain from earlier changes in the working tree, unrelated to R10: `test_live_workflow` diagnostic code, `test_request_service_bindings`, `test_runtime_integration`. The live-stack tests (87 errors, 2 failures) need the Docker stores.

@@ -87,7 +87,17 @@ function Invoke-GpuExclusivity {
     # dropped Qwen from about 53 to about 8 tokens/s in the R6 Web run.
     # Set MAINTIDOC_GPU_EXCLUSIVE=0 to only warn.
     $enforce = $env:MAINTIDOC_GPU_EXCLUSIVE -ne '0'
-    $stray = @(Get-Process -Name 'ollama app', 'ollama', 'llama-server' -ErrorAction SilentlyContinue)
+    # Keep the project's own Ollama (127.0.0.1:11435, C:\models store) and its runner:
+    # reusing it skips the ~15 s server start and ~12 s Qwen load on restart.
+    $keep = @()
+    $listener = Get-NetTCPConnection -LocalAddress '127.0.0.1' -LocalPort 11435 -State Listen -ErrorAction SilentlyContinue | Select-Object -First 1
+    if ($listener) {
+        $keep += [int]$listener.OwningProcess
+        $keep += @(Get-CimInstance Win32_Process -Filter "ParentProcessId=$($listener.OwningProcess)" -ErrorAction SilentlyContinue |
+            ForEach-Object { [int]$_.ProcessId })
+    }
+    $stray = @(Get-Process -Name 'ollama app', 'ollama', 'llama-server' -ErrorAction SilentlyContinue |
+        Where-Object { $keep -notcontains $_.Id })
     foreach ($proc in $stray) {
         if ($enforce) {
             Write-Host "GPU exclusivity: stopping stray $($proc.ProcessName) (PID $($proc.Id)) not owned by MAINTiDOC."
@@ -113,6 +123,10 @@ function Invoke-GpuExclusivity {
     $limit = 2048
     if (-not [string]::IsNullOrWhiteSpace($env:MAINTIDOC_GPU_FOREIGN_LIMIT_MIB)) {
         $limit = [int]$env:MAINTIDOC_GPU_FOREIGN_LIMIT_MIB
+    }
+    if ($listener) {
+        # The kept project runner may already hold Qwen (about 4.7 GB) in VRAM.
+        $limit += 5120
     }
     if ($gpu.UsedMiB -gt $limit) {
         $message = "Other programs already use $($gpu.UsedMiB) MiB of GPU memory (limit $limit MiB). Close GPU-heavy applications and retry."

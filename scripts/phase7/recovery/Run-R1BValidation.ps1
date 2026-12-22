@@ -145,10 +145,19 @@ finally {
         }
     }
     if (-not $R4Scenario -and $ServerProc -and -not $ServerProc.HasExited) {
-        Stop-Process -Id $ServerProc.Id -Force -ErrorAction SilentlyContinue
-        # Model workers are children of the server; stop only those we started.
-        Get-CimInstance Win32_Process -Filter "ParentProcessId=$($ServerProc.Id)" -ErrorAction SilentlyContinue |
-            ForEach-Object { Stop-Process -Id $_.ProcessId -Force -ErrorAction SilentlyContinue }
+        # R10: the venv python.exe is a shim, so serve_s2, its model workers and the
+        # project Ollama (ollama.exe -> llama-server.exe) are grandchildren or deeper.
+        # Collect the whole tree we started BEFORE stopping anything, then stop it.
+        $all = @(Get-CimInstance Win32_Process -ErrorAction SilentlyContinue)
+        $tree = @($ServerProc.Id); $frontier = @($ServerProc.Id)
+        while ($frontier.Count -gt 0) {
+            $next = @($all | Where-Object { $frontier -contains $_.ParentProcessId } | ForEach-Object { [int]$_.ProcessId })
+            $next = @($next | Where-Object { $tree -notcontains $_ })
+            $tree += $next; $frontier = $next
+        }
+        [array]::Reverse($tree)
+        foreach ($procId in $tree) { Stop-Process -Id $procId -Force -ErrorAction SilentlyContinue }
+        "stopped_tree=" + ($tree -join ',') | Out-File -FilePath (Join-Path $OutDir 'stopped-processes.txt') -Encoding ascii
     }
     Start-Sleep -Seconds 6
     New-Item -ItemType File -Path $StopFile -Force | Out-Null

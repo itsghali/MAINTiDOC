@@ -1,6 +1,6 @@
 # MAINTiDOC — Recovery Status (P7-S2)
 
-**Current stage** - R9 closed: baseline Qwen retained (CHG-0391), **R9-B closed as is, CUDA reranker not adopted** (CHG-0392, 2026-12-21); authenticated Web latency profile deferred. R8 remains **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** (CHG-0389).\
+**Current stage** - R9 closed: baseline Qwen retained (CHG-0391), **R9-B closed as is** (CHG-0392, 2026-12-21); **CUDA fp16 reranker adopted in production by owner decision « Keep CUDA reranker »** (CHG-0396, supersedes the CHG-0392 placement statement); R10 live: corpus B active, warm Web median 12.2 s (CHG-0395); authenticated Web latency profile deferred. R8 remains **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** (CHG-0389).\
 **Status** - **R9: Awaiting Validation — retain `qwen3.5:4b-q8_0`, no model adoption recommended.** On 21 frozen identical evidence packets Qwen3.5 4B Q8 scored 17 correct / 0 hallucination / 28 of 32 facts (deterministic 21/21); Llama 3.2 3B Q4_K_M (only other local LLM) 6 correct / 1 injection hallucination / 11 of 32 facts. CUDA fp16 reranker beside Qwen measured ×21–35 faster with identical ranking (separate decision; not applied). **R8: PARTIALLY VERIFIED — TARGETS STILL UNMET.** Candidate frozen (`ddbe55b9...`), 7/7 frozen manifests verified (104 unique questions), frontend build PASS (`tsc=0`, `vite build` 542 ms), full Python regression **1,696 passed / 7 failed / 91 skipped / 1 warning** (`pytest-full.xml`). Live R8 isolated runs safely blocked by owner's running `serve_s2.py` + `model_worker` + `llama-server.exe` (6,114.9 MiB free commit; R1-B `commit_admission` PASS). Phase 6 synthetic fixture docs (`pump`/`compressor`) absent from A/B for `holdout`/`fresh-24`/`cross-document-6`. P7-S2 remains open; P7-S3 not started.\
 **Sprint branch** — `feat/p7-s2-latency-quality` (`1b0693e`).\
 **R4 working checkout** - descendant `claude/practical-brahmagupta-epqyft` (`58ca57d`), with existing local changes.\
@@ -14,6 +14,32 @@ Owner decision « Close R9-B, profile later ». R9-B closed as is (incomplete): 
 ## R9 owner decision and R9-B interim - CHG-0391 (2026-12-21)
 
 Owner decision « Retain Qwen baseline and authorize cuda reranker test since a faster CUDA fp16 reranker was measured but not applied » recorded in [r9-decision.json](../../../data/phase7/s2/recovery/r9-decision.json) (12 bound digests): `qwen3.5:4b-q8_0` retained; R9-B authorized as test only. R9-B harness (`r9b_cuda_reranker.py` + experiment CUDA fp16 server `r9b_rerank_server.py`) runs the real pipeline with only rerank calls routed. Measured: score max diff `0.00105` vs production CPU; cold `O1_raid` packet identical and correct, rerank `6.07 s` CPU vs `0.26 s` CUDA; lean server host commit `4.6 GB` (WDDM charges VRAM to commit) vs `2.5 GB` CPU reranker cost. **Blocked:** at the current host free commit (`16.3–17.4 GB`; WSL 5.9 GB, IDE language server 2.8 GB, other owner apps) turns 2+ fail admission — CUDA arm cannot reload BGE (safe `RESOURCE_LIMIT`), and the production CPU arm loses its reranker (5 false abstentions, wrong `Q19_proc` procedure). Admission headroom not lowered. Resume after freeing about 3 GB of commit. [R9 report §16](R9_MODEL_COMPARISON.md#16-owner-decision-and-r9-b-interim-chg-0391-2026-12-21). No production change.
+
+## R9 owner validation - CHG-0393 (2026-12-22)
+
+Owner decision « validate R9 ». R9 VALIDATED in the CHG-0390 scope (retain `qwen3.5:4b-q8_0`). [Record](../../../data/phase7/s2/recovery/r9-acceptance.json). R8 still NOT QUALIFIED; P7-S2 open.
+
+## R10 live results - CHG-0395 (2026-12-21)
+
+- **Corpus B promoted** (4/4 manuals, rollback available).
+- **Live Web on B:** warm median **12.2 s** (A: about 41 s), first turn 39.8 s when memory is available.
+- **Correctness:** R6 cases 5/5 correct (A: 2/5); 12-case set 11/12, with one RAID short-query false abstention.
+- **Overhead fixes:** auth coalescing, non-blocking retry prewarm, duplicate-claim filter.
+- **Startup fixes:** keep the project Ollama between restarts; optional overlap when commit allows.
+- **Not met:** ≤7 s P50. Not a frozen qualification.
+- **Placement conflict for owner reconciliation:** CHG-0392 (another session) closed R9-B with the CUDA reranker « not adopted ». R10 (this session, owner answer « CUDA fp16 + depth 40 (Recommended) ») enables it in the `interactive`/`generic-comparison` profiles. Revert with `MAINTIDOC_RERANK_DEVICE=cpu_fp32`.
+
+## R10 latency and correctness fixes - CHG-0394 (2026-12-21)
+
+**Implemented, offline-verified; live qualification pending on owner host.**
+- GPU exclusivity enforced by the launcher, with a VLM token-rate guard.
+- Reranker moved to CUDA fp16, with a commit-aware CPU fallback. Parity on the frozen R9 inputs: top-1 17/17, 0.119 s vs 2.471 s.
+- Rerank depth 40, and the launcher now defaults to the `generic-comparison` route that carries the R6/R7 fixes.
+- Corpus-B promotion script with rollback (not yet run).
+- Extractive completion of numbered procedures.
+- Regression: 1,711 passed, 3 known pre-R10 failures, live-stack tests errored without stores.
+
+[R10 report](R10_LATENCY_CORRECTNESS.md).
 
 ## R9 controlled model comparison and inference optimization - CHG-0390 (2026-12-21)
 

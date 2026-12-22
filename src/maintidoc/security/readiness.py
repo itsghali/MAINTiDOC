@@ -115,6 +115,12 @@ class RuntimeReadiness:
             self._prewarm_running = True
             self._last_attempt = now
             self.prewarm_attempts += 1
+            if retry and self._status == 'degraded':
+                # R10: a retry only adds optional residents to a working
+                # (degraded/staged) runtime. Keep admitting requests instead of
+                # blocking them behind it; worker calls serialize per worker.
+                self._condition.notify_all()
+                return True
             self._status = 'warming'
             self._detail = {}
             self._condition.notify_all()

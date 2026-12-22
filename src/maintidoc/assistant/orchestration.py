@@ -66,6 +66,22 @@ class StrictDocumentaryResult:
     answer: dict
 
 
+def dedupe_claims(answer):
+    """R10: drop verbatim repeated claims (same statement and source) after review.
+
+    Index-bound calculations are left untouched.
+    """
+    if 'calculation' in answer:
+        return answer
+    seen, claims = set(), []
+    for claim in answer.get('claims', []):
+        key = (' '.join(str(claim.get('statement', '')).split()).casefold(), claim.get('source_id'))
+        if key not in seen:
+            seen.add(key)
+            claims.append(claim)
+    return answer if len(claims) == len(answer.get('claims', [])) else dict(answer, claims=claims)
+
+
 @dataclass(frozen=True)
 class Ports:
     # These are trusted implementations, not functions selected by model output.
@@ -172,9 +188,9 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
                     or review.answer['observations']
                     or review.answer['hypotheses']):
                 raise IngestionError('INVALID_RESPONSE')
-            answer = validate_answer(review.answer, state['evidence'],
+            answer = dedupe_claims(validate_answer(review.answer, state['evidence'],
                                      allow_visual=allow_visual and documentary_only,
-                                     generic_documentary=generic_documentary and documentary_only)
+                                     generic_documentary=generic_documentary and documentary_only))
             return dict(answer=answer, model_calls=state['model_calls'] + 1,
                         status='ready' if answer['decision'] == 'answer' else answer['decision'])
         subset_used = isinstance(review, ReviewedSubset)
@@ -190,7 +206,7 @@ def build_graph(ports: Ports, budget=None, draft_builder=None, checkpointer=None
                 raise IngestionError('INVALID_RESPONSE')
             candidate = dict(candidate, claims=[candidate['claims'][i] for i in review.indices])
             review = review.critique
-        answer = apply_review(candidate, review, request.has_photo)
+        answer = dedupe_claims(apply_review(candidate, review, request.has_photo))
         evidence = state['evidence']
         if subset_used and answer['claims'] and not review.get('contradiction'):
             cited_ids = {c['source_id'] for c in answer['claims']}

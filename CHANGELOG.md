@@ -5493,3 +5493,55 @@ Owner exact decision: **« Retain Qwen baseline and authorize cuda reranker test
 ### CHG-0392 - P7-S2 R9-B closed as is; Web latency profile deferred - 2026-12-21
 
 Owner exact decision: **« Close R9-B, profile later »**. R9-B closed without a warm comparison (incomplete): the CUDA fp16 reranker is **not adopted**; production CPU fp32 reranker and `qwen3.5:4b-q8_0` unchanged. CHG-0391 interim findings retained (score max diff `0.00105`, cold rerank `6.07 s` CPU vs `0.26 s` CUDA, +2.1 GB host commit for the CUDA server, warm runs blocked by host free commit). Open item for a separate decision: the production CPU path loses its reranker under host memory pressure with Qwen resident (unscored fallback, 5 false abstentions and a wrong `Q19_proc` procedure in the smoke run). The authenticated Web latency profile relayed from the owner's side chat is deferred and not started (preconditions: free host with the `marketpulse-p4s4-review-*` containers stopped by owner agreement, about 3 GB of commit freed, owner services stopped). Closure appended to `data/phase7/s2/recovery/r9-decision.json` with bound digests. No code, configuration, model, index or security change; no P7-S3, commit, push or merge.
+
+### CHG-0394 - P7-S2 R10 latency and correctness fixes (offline-verified, live qualification pending) - 2026-12-21
+
+Owner decisions (this session): « Yes, enforce (Recommended) » GPU exclusivity; « CUDA fp16 + depth 40 (Recommended) »; « Switch active to B (Recommended) »; « Keep critic always (Recommended) ». Models now under `C:\models`.
+
+- **Diagnosis from existing traces:** R6 Web Qwen decoded at 7.8 tok/s against 52.8 tok/s in R4 (generation median 19.9 s, verify 7.3 s), with a non-owned Ollama present while `size_vram` still reported full residency. The CPU reranker median was 12.17 s per warm Web turn in R4. The R6/R7/R9 correctness evidence used the `generic-comparison` route on corpus B, whereas the launcher served `interactive` on A.
+- **GPU exclusivity:** `start_maintidoc.ps1` now stops stray `ollama app`/`ollama`/`llama-server` processes, warns when the laptop is on battery, logs the pstate and clocks, and refuses to start if foreign VRAM exceeds 2048 MiB. `MAINTIDOC_GPU_EXCLUSIVE=0` only warns. `timed_chat` records `eval_tokens_per_second`; below 25 tok/s it emits `gpu_degraded`. The prewarm runs a 64-token rate probe.
+- **Reranker:** new setting `MAINTIDOC_RERANK_DEVICE` (`cpu_fp32`|`cuda_fp16`), stamped only when not the default. The cross-encoder runs as `worker.LeanCudaReranker` (R9-B lean fp16 loader) inside the persistent text worker; the encoders stay on CPU FP32. The GPU copy loads only when ≥1.5 GiB VRAM is free and the new `reranker_cuda` commit cost (3200/256/256 MiB) is admitted. Otherwise the validated CPU copy loads, with `rerank_fallback_cpu`.
+- **Profiles:** `interactive` gains `RERANK_DEVICE=cuda_fp16` and `R2_RERANK_DEPTH=40`. `generic-comparison` gains `RERANK_DEVICE=cuda_fp16` and `GENERIC_RERANK_DEPTH=40` (deep route only; fast, narrow and normal bounds unchanged). The launcher now defaults to `generic-comparison`; revert with `MAINTIDOC_DOCUMENTARY_PROFILE=interactive`.
+- **Corpus B:** `manual_processing.structural_extraction()` (`MAINTIDOC_STRUCTURAL_EXTRACTION`, default 1) builds new generations with the exact R5 arm-B config. New script `scripts/phase7/recovery/promote_structural.py` (`--dry-run` / promote / `--rollback`) rebuilds the UI-store manuals as new verified generations, checks denied-principal refusal and records the pointers. Nothing is deleted. **Not yet run.**
+- **Procedure completion:** after a failed bounded regeneration, missing numbered steps are appended as byte-exact extractive claims. They come from the single cited source that backs a critic-supported claim; ambiguous lists are skipped. `validate_answer` rechecks the quotes and no model call is added.
+- **Hygiene:** `ingestion/worker.extract` reads `schema_revision` lazily, fixing 2 S6 security tests. `tests/conftest.py` and two tests now follow the configured model root instead of `D:/models`. The R2 profile tests were updated for the owner-decided depth defaults.
+- **Verification:** reranker parity on the 17 frozen R9 inputs through `predict_rerank_scores` gave top-1 17/17, max score difference 0.00091, median 0.119 s CUDA fp16 against 2.471 s CPU fp32, and 40 long pairs in 0.567 s, at 1,083 MiB allocated (`data/phase7/s2/recovery/r10/rerank-parity.json`). New `tests/test_r10_latency_correctness.py`: 10 passed. Full regression: **1,711 passed, 5 failed, 1 skipped, 87 errors** (`r10/pytest-full.xml`).
+  - The 87 errors and 2 of the failures are live-stack tests. They are now collected because `C:\models` is readable (previously skipped on a denied `D:`), and the Docker stores were not running. Test-started `maintidoc-s4-dev01-0` containers were stopped afterwards.
+  - The 3 remaining failures predate R10: `test_live_workflow` diagnostic code, `test_request_service_bindings`, `test_runtime_integration`.
+- **Open:** live authenticated Web qualification on the owner host (promote B, then the R1-B launcher with the r1b-live and R7 18+4 manifests); photo-turn VRAM co-residency; commit pressure on hosts with WSL/IDE load (CHG-0391). The projected warm turn of about 9–12 s is not a measurement. Report: `scripts/phase7/recovery/R10_LATENCY_CORRECTNESS.md`. **No commit, push, merge or P7-S3.**
+
+### CHG-0393 - P7-S2 R9 owner validation - 2026-12-22
+
+Owner decision « validate R9 »: R9 (CHG-0390) VALIDATED in its documented scope. Note: the R10 entry above was first numbered CHG-0392, colliding with the R9-B closure; it is renumbered CHG-0394. `qwen3.5:4b-q8_0` retained for generation and verification, no model adoption, all R9 limitations retained. The CUDA fp16 reranker optimisation proposed by R9 is implemented separately in R10 (CHG-0394), whose live qualification stays open. Hash-bound record: `data/phase7/s2/recovery/r9-acceptance.json`. R8 remains NOT QUALIFIED; P7-S2 open; no P7-S3, commit, push or merge.
+
+### CHG-0395 - P7-S2 R10 corpus B promotion, live Web runs, overhead and startup fixes - 2026-12-21
+
+Owner instructions this session: « Promote B + live test », then « fix the 4s overhead and first-turn startup ».
+
+- **Corpus B promoted:** `promote_structural.py` rebuilt the 4 UI-store manuals as `r5-structure-v1` generations. All 4 active pointers changed, and the denied principal is refused on every new index (`data/phase7/s2/recovery/promote-b/{before,after}.json`). Corpus A indexes are retained; `--rollback` restores them.
+- **Live authenticated Web, R6 manifest (5 cases), `r10-web-b-r6cases-2`:** warm `job.execute` 12.8–16.3 s, against 35–48 s on A in R6. Qwen 50–55 tok/s, GPU rerank 0.23–0.58 s.
+  - Correctness: Q02 770018, Q13 770016, Q18 3/3, Q19 5/5 steps and Q27 are correct, against 2/5 fully correct on A.
+  - Q27 showed a repeated statement.
+- **Live 12-case R1-B manifest, `r10-web-b-r1bcases`:** 11/12 behaved as expected.
+  - Correct: voltage ×3, Installation Failed ×2, orange 3/3, warm RAID ×2 (documented absence), the orange-cause clarification, the unanswerable abstention and the physical-action refusal.
+  - One false abstention, on the short first query « niveau de raid san 2000 ? ».
+  - Warm turns 13.2–17.9 s.
+  - The evaluator reported runtime drift because code was edited during the run, so the run is not a frozen qualification.
+- **Overhead fixes:**
+  - (1) Graph authorization checks are coalesced only when no model/MCP call ran, the evidence packet is unchanged and the previous full check is ≤2 s old. Checks bracketing model calls, retrieval and persistence remain full. 20/50 were coalesced in the rerun.
+  - (2) A retry prewarm on an already working (degraded) runtime no longer flips the status to `warming`, so requests are not blocked behind optional loads. This had cost 4.5 s on a warm turn.
+  - (3) Verbatim duplicate claims (same statement and source) are dropped after review.
+- **Startup fixes:**
+  - (1) Optional overlap of the CPU model load with Ollama start + Qwen preload, only when the measured plan fits Qwen and all CPU components together (`MAINTIDOC_PREWARM_OVERLAP`). It did not trigger on this host: about 19 GB of free commit is needed and 11.9 GB was free.
+  - (2) The launcher's GPU exclusivity now keeps the project's own Ollama on 127.0.0.1:11435 and its runner, so restarts reuse the resident Qwen.
+  - (3) `Run-R1BValidation.ps1` now stops the whole server process tree. Earlier runs left the project Ollama/llama-server alive (orphans from this session were stopped).
+- **Rerun `r10-web-b-overhead` (5 cases, fixes applied):** warm `job.execute` median **12.15 s** (9.6–15.2 s), first turn 39.8 s (prewarm 29.4 s with memory available), answers unchanged and correct.
+  - The 102 s startup seen earlier came from commit pressure: about 6.5–8.4 GB free with WSL 5.9 GB and pyrefly 3.2 GB. BGE load took 57 s at 21 s CPU, against 15 s when memory was free.
+- **Tests:** `tests/test_r10_latency_correctness.py` 13 passed; focused readiness/residency/orchestration suites 90 passed.
+- **Open:** frozen-code 12-case qualification; the RAID short-query false abstention; Q27 statement repeated across two sources; ≤7 s P50 not met (model calls alone take about 5–7 s); photo turn untested. **No commit, push, merge or P7-S3.**
+
+### CHG-0396 - P7-S2 R10 owner decision: keep CUDA fp16 reranker - 2026-12-22
+
+The owner gave the exact answer « Keep CUDA reranker » after the placement conflict between CHG-0392 (R9-B closed, CUDA reranker « not adopted ») and R10 (CHG-0394/0395) was presented. The CUDA fp16 reranker stays enabled in the `interactive` and `generic-comparison` profiles (`MAINTIDOC_RERANK_DEVICE=cuda_fp16`). The commit-aware CPU FP32 fallback is unchanged. Setting `MAINTIDOC_RERANK_DEVICE=cpu_fp32` reverts it.
+
+This supersedes the « not adopted » placement statement of CHG-0392 for production. The R9-B experiment record itself stays historical and unchanged. The decision is recorded in `data/phase7/s2/recovery/r10-decision.json`. No code change, commit, push or merge.
