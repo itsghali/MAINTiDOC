@@ -5953,3 +5953,11 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 ### CHG-0498 - P7-S4 P05: SHA-256 transcription fix for pytest-p05b-after-fix.xml - 2026-12-23
 
 - Corrects the truncated SHA-256 written in `CHG-0497` for `data/phase7/s4/p05/pytest-p05b-after-fix.xml`: actual 64-character SHA-256 is `a0fa739780cc09e5c2aeb5989e37498c522e862c67f5dfc0af021a47965e482a`. No test re-run; no code or evidence modified.
+
+### CHG-0499 - P7-S4 P05: owner decision freezing the final two-family corpus - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « Figer le corpus final : deux familles SAN_2000 et SEARCHLINE_EXCEL, manifeste db45d235…, Honeywell FFM et Series 3000 MkII exclus par ACL (conservés), plafond 50 pages avec dérogation explicite Searchline 110, famille obligatoire à l'import. Limite : le constructeur du magasin d'évaluation 17 documents (p02_build_qual_store.py) doit recevoir un mode évaluation explicite en P10. Fusion de la branche reportée à l'intégration P20. »
+- **Effect:** Final corpus frozen for P05: strictly two families (`SAN_2000` and `SEARCHLINE_EXCEL`), manifest `data/corpus/CORPUS_MANIFEST.json` (`db45d2356b03bc6f49412c79482d17bf12da472baf968e439990dec6336e4651`), Honeywell FFM and Series 3000 MkII excluded by ACL and retained as evidence history, explicit 50-page cap with Searchline override `110`, mandatory explicit family at PDF import.
+- **Recorded limit:** the 17-document evaluation store builder (`scripts/phase7/recovery/p02_build_qual_store.py`) must receive an explicit evaluation mode in P10.
+- **Merge deferral:** merging `feat/p7-s4-corpus-two-families` is deferred to P20 integration. Nothing pushed, merged, or closed.
+- **Next items:** P06 and P07 are NOT started; stop here. Application code modified in this entry: NO. Tests re-run: NO.
