@@ -29,6 +29,8 @@ def data_location(variable, default, environ=None):
 
 MAINTENANCE = data_location("MAINTIDOC_UI_CATALOGUE_DIR", DEFAULT_MAINTENANCE)
 MAX_BYTES = 50_000_000
+# Upload registration ceiling (500 pages). Ingestion enforces Config.max_pages
+# (default 50 pages) with an explicit per-document override; no silent truncation.
 MAX_PAGES = 500
 MAX_RENDER_PIXELS = 25_000_000
 

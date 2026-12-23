@@ -64,11 +64,17 @@ class Request:
             raise IngestionError("INVALID_METADATA")
 
 
+DEFAULT_MAX_PAGES = 50
+
+
 @dataclass(frozen=True)
 class Config:
     # Local prototype choices; source PDF imposes no values for these limits.
+    # Default per-document page cap is 50 (P7-S4 P05); larger manuals such as
+    # Searchline Excel (110 pages) require an explicit max_pages override.
+    # Exceeding max_pages raises RESOURCE_LIMIT — never silently truncates.
     max_bytes: int = 50_000_000
-    max_pages: int = 100
+    max_pages: int = DEFAULT_MAX_PAGES
     max_pixels: int = 25_000_000
     timeout_seconds: int = 300
     render_dpi: int = 150

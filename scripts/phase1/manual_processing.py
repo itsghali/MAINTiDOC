@@ -17,7 +17,13 @@ from presentation_data import COLLECTIONS, SOURCE_SHA, counts, digest
 
 sys.path.insert(0, str(ROOT / "src"))
 from maintidoc.ingestion import Config, Principal, Request, IngestionService
-from maintidoc.ingestion.model import IngestionError
+from maintidoc.ingestion.model import DEFAULT_MAX_PAGES, IngestionError
+from maintidoc.corpus_manifest import (
+    FINAL_FAMILIES,
+    LEGACY_VALIDATION_TAGS,
+    REDISTRIBUTION_LOCAL_ONLY,
+    equipment_type_for_document,
+)
 from maintidoc.ingestion.storage import Postgres, Objects
 from maintidoc.indexing.service import IndexService
 from maintidoc.indexing.model import modality
@@ -25,9 +31,28 @@ from maintidoc.indexing.vectors import VectorStore
 
 SUBJECT = "local_owner"
 GROUP = "local_owner_demo"
-FAMILY = "local_maintenance_validation"
+# Historical validation tag kept for provenance only; new active builds use FINAL_FAMILIES.
+LEGACY_FAMILY = "local_maintenance_validation"
+FAMILY = LEGACY_FAMILY  # Compatibility alias for historical scripts; never assigned to active corpus docs.
 STORE_PROJECT_VARIABLE = "MAINTIDOC_UI_STORE_PROJECT"
 DEFAULT_PROJECT = "maintidoc-ui-local"
+
+
+def resolve_page_cap(document):
+    """Return explicit (max_pages, override_applied) for a document; no silent truncation."""
+    total = int(document["pages"])
+    if total <= 0:
+        raise IngestionError("INVALID_PDF")
+    if total <= DEFAULT_MAX_PAGES:
+        return DEFAULT_MAX_PAGES, False
+    override = document.get("max_pages_override")
+    if override is not None:
+        cap = int(override)
+        if cap < total:
+            raise IngestionError("RESOURCE_LIMIT")
+        return cap, True
+    # Explicit per-document allowance for registered multi-page manuals (e.g. Searchline 110p).
+    return total, True
 
 
 def store_project(environ=None):
@@ -153,9 +178,11 @@ def service_at(document, ports, bucket, initialize=False):
         objects = Objects(f"127.0.0.1:{ports['MAINTIDOC_S4_MINIO_PORT']}", env["MINIO_ROOT_USER"],
                           env["MINIO_ROOT_PASSWORD"], bucket=bucket)
         principals = {SUBJECT: Principal(frozenset({GROUP}), True), "denied": Principal(frozenset({"other"}))}
-        # Explicit per-document allowance; original Config default and historical runs stay intact.
-        config = Config(max_pages=int(document["pages"]), **runtime)
-        ingestion = IngestionService(database, objects, principals, {GROUP, "other"}, {FAMILY}, config)
+        # Explicit per-document allowance (default 50; Searchline 110 uses explicit override).
+        page_cap, _ = resolve_page_cap(document)
+        config = Config(max_pages=page_cap, **runtime)
+        allowed_families = set(FINAL_FAMILIES)
+        ingestion = IngestionService(database, objects, principals, {GROUP, "other"}, allowed_families, config)
         index = IndexService(ingestion, VectorStore(f"http://127.0.0.1:{ports['MAINTIDOC_S4_QDRANT_PORT']}"))
         if initialize:
             ingestion.initialize()
@@ -216,12 +243,20 @@ def record_catalogue(document, record, root=ROOT):
         previous = path.read_bytes()
         catalogue = json.loads(previous)
         entry = next(d for d in catalogue["documents"] if d["sha256"] == document["sha256"])
+        assigned_family = equipment_type_for_document(entry) or entry.get("equipment_type") or LEGACY_FAMILY
+        history = list(entry.get("equipment_type_history") or [])
+        old_tag = entry.get("equipment_type")
+        if old_tag and old_tag != assigned_family and old_tag not in history:
+            history.append(old_tag)
         entry.update(status="INGESTED_AND_INDEXED_LOCAL_DEMO" if record["status"] == "INDEXED" else "INGESTED_LOCAL_DEMO",
-                     authorized_groups=[GROUP], equipment_type=FAMILY,
-                     authorization_status="Fixed local owner demonstration profile; not production IAM or final taxonomy.",
-                     processing={key: record[key] for key in ("generation_id", "index_id", "index_counts", "namespace", "per_run_max_pages", "updated_at") if key in record},
+                     authorized_groups=[GROUP], equipment_type=assigned_family,
+                     equipment_type_history=history,
+                     authorization_status="Fixed local owner demonstration profile; not production IAM.",
+                     redistribution_status=entry.get("redistribution_status", REDISTRIBUTION_LOCAL_ONLY),
+                     processing={key: record[key] for key in ("generation_id", "index_id", "index_counts", "namespace", "per_run_max_pages", "default_page_cap", "page_cap_override", "updated_at") if key in record},
                      processing_evidence=(LIVE / document["sha256"] / "state.json").as_posix(),
-                     streamlit_status="CURRENT_SERVICE_VIEW", configuration_note="Exact per-source page allowance recorded in processing evidence; original defaults unchanged.")
+                     streamlit_status="CURRENT_SERVICE_VIEW",
+                     configuration_note="Explicit per-document page cap (default 50; override recorded when total > 50). No silent truncation.")
         catalogue.update(updated_at=datetime.now(ZoneInfo("Africa/Casablanca")).isoformat(), change="CHG-0086")
         history = directory / "catalogue_history"
         history.mkdir(exist_ok=True)
@@ -252,9 +287,18 @@ def process_active(document, with_index, root, connect):
     directory = job_directory(document, root)
     with catalogue_lock(directory):
         previous = state(document, root) or {}
+        assigned_family = equipment_type_for_document(document)
+        if assigned_family not in FINAL_FAMILIES:
+            raise IngestionError("INVALID_METADATA")
+        page_cap, cap_override = resolve_page_cap(document)
         record = dict(previous, source_sha256=document["sha256"], source_pages=document["pages"],
                       namespace=PROJECT, subject=SUBJECT, authorized_groups=[GROUP],
-                      equipment_type=FAMILY, per_run_max_pages=int(document["pages"]), status="RUNNING")
+                      equipment_type=assigned_family,
+                      equipment_type_history=list(dict.fromkeys(list(document.get("equipment_type_history") or []) + ([previous["equipment_type"]] if previous.get("equipment_type") in LEGACY_VALIDATION_TAGS else []))),
+                      default_page_cap=DEFAULT_MAX_PAGES,
+                      per_run_max_pages=page_cap,
+                      page_cap_override=cap_override,
+                      status="RUNNING")
         record.pop("error", None)
         publish_state(directory, record)
         try:
@@ -265,7 +309,7 @@ def process_active(document, with_index, root, connect):
                     index.ingestion.initialize()
                     index.initialize()
             request = Request(document_id="ui-" + document["sha256"], version="local-source-1",
-                              equipment_type=FAMILY, authorized_groups=(GROUP,),
+                              equipment_type=assigned_family, authorized_groups=(GROUP,),
                               usage_authorization=document.get("usage_authorization", "Owner-authorized local maintenance demonstration"))
             with span('ingestion.extract_and_persist') as observation:
                 report = index.ingestion.ingest(SUBJECT, request, read_registered_source(document, root))

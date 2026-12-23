@@ -1,5 +1,17 @@
 # MAINTiDOC
 
+## Corpus final à deux familles et encodeur visuel réel — P7-S4 P05 (CHG-0490..0493)
+
+- **Décision propriétaire (CHG-0490) :** P7-S4 ouvert en parallèle de P7-S3 ; seul P05 démarre maintenant (P06 et P07 attendent la fin de P03).
+- **Familles actives (`DATA-002` / `AC-001`, FROM PDF §2 p1, MANDATORY) :** exactement deux familles : `SAN_2000` (`SAN-LAB-2000`, 9/9 pages) et `SEARCHLINE_EXCEL` (`DEMO-GAZ-001`, `DEMO-GAZ-002`, 110/110 pages). Manifeste : `data/corpus/CORPUS_MANIFEST.json` (généré par `scripts/phase7/generate_corpus_manifest.py`, sans octets de documents).
+- **Exclusions sans suppression :** Honeywell FFM (76 p.), Series 3000 MkII (43 p.) exclus côté serveur par ACL (`s3_document_policy.blocked=true`, réversible via `scripts/phase7/p05_corpus_policy.py --rollback`), `5cb2d9.pdf` (MK V Manualslib, non ingéré) et les 13 fixtures synthétiques de qualification Phase 6 conservés comme historique de preuves.
+- **Plafond de pages explicite :** défaut `50` pages (`Config.max_pages`), dérogation explicite par document pour Searchline Excel (`110` pages), aucune troncature silencieuse (`RESOURCE_LIMIT` si dépassé).
+- **Redistribution (FROM PDF §2 p2) :** tous les documents sans référence formelle sont marqués `"local use only, not redistributed"` en attente des références du propriétaire.
+- **Encodeur visuel réellement utilisé (vérifié dans `src/maintidoc/indexing/model.py`, `worker.py` et les manifestes d'index actifs) :**
+  - **Indexation d'images :** `openai/clip-vit-base-patch32` (tour image ViT-B/32, 512 dim, `C:/models/visual_encoders/clip-vit-base-patch32`).
+  - **Requêtes texte → image multilingues :** `sentence-transformers/clip-ViT-B-32-multilingual-v1` (DistilBERT distillé dans le même espace CLIP ViT-B/32 512 dim).
+  - Écart avec `ARCHITECTURE.md` / ADR-002 documenté : ADR-002 citait uniquement le modèle multilingue sans distinguer les deux tours.
+
 ## Extension sécurité, confidentialité et conformité — décision propriétaire du 2026-12-08
 
 **OWNER INSTRUCTION / MANDATORY (périmètre):** « add all of security suggestions in phase 5 ». Les validations historiques P5-S1–S4 et la livraison CHG-0199 restent valides uniquement dans leur portée initiale. **P5-S5 (`#28`) VALIDÉ (`CHG-0336`) ; P5-S6 (`#29`) VALIDÉ (`CHG-0339`) ; P5-S7 (`#30`) EN PAUSE (`CHG-0341`, différé après Phase 7).** **Décision propriétaire (`2026-12-19`, `CHG-0341`) :** le cadrage de la Phase 7 peut démarrer dès maintenant (Phase 7 non ouverte) ; P5-S7 et la livraison étendue Phase 5 sont différés après la Phase 7. La requalification live des correctifs P5-S6 reste une limite ouverte enregistrée. Voir [périmètre détaillé](scripts/phase5/SECURITY_EXTENSION.md) et [état S7](scripts/phase5/S7_README.md).
