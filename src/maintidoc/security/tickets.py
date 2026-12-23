@@ -1,11 +1,11 @@
 """P7-S3 HTTP ticket flow: draft, exact preview, edit, approval and MCP creation.
 
-ADR-034 (PROPOSED). Approval and creation happen inside one authenticated
+ADR-034 (accepted, CHG-0500). Approval and creation happen inside one authenticated
 request; the approval token is a local variable, never returned, logged or
 stored in clear. CreationService and the MCP server keep every Phase 4 check;
 this layer adds the HTTP subject/group binding and public error codes.
 """
-from contextlib import contextmanager
+from contextlib import contextmanager, suppress
 import json
 import os
 from pathlib import Path
@@ -131,7 +131,7 @@ class TicketDrafts:
             if not set(json.loads(row['groups_json'])) <= identity.groups:
                 raise MaintenanceError('ACCESS_DENIED')
             status = service.draft(db, draft_id)['status']
-        if status == 'revoked':
+        if status == 'revoked' or row['expires'] <= time.time():
             raise MaintenanceError('DRAFT_NOT_FOUND')
         return status, row['source_turn_id'] and (row['source_conversation_id'], row['source_turn_id'])
 
@@ -139,6 +139,15 @@ class TicketDrafts:
         """A draft built from an answer follows the current rights on that answer's documents."""
         if turn:
             self.verified_turn(source() if source is not None else None, turn[1], turn[0])
+
+    @contextmanager
+    def _drafts_lock(self):
+        """Keep purge and erasure out of the short gap between a draft and its owner row."""
+        try:
+            with FileLock(self.locks / 'drafts.lock', timeout=LOCK_SECONDS, thread_local=False):
+                yield
+        except Timeout:
+            raise MaintenanceError('STORAGE_UNAVAILABLE') from None
 
     @contextmanager
     def _exclusive(self, identity, draft_id):
@@ -181,12 +190,16 @@ class TicketDrafts:
                 ticket = draft_from_answer(request.equipment_id, answer)
             self._inspect(ticket)
             service = self._service(identity)
-            preview = service.prepare(ticket)
-            # Without this binding (crash in between) the draft stays unreachable over HTTP.
-            with service.transaction() as db:
-                db.execute('INSERT INTO http_drafts VALUES (?,?,?,?,?,?)',
-                           (preview.draft_id, self._subject_keys(identity.subject)[0], identity.maintenance_user,
-                            json.dumps(sorted(identity.groups)), conversation_id, request.source_turn_id))
+            with self._drafts_lock():
+                preview = service.prepare(ticket)
+                # An erasure that finished meanwhile must not be followed by a new draft of the same subject.
+                self.governance.assert_not_erased(identity.subject)
+                # Without this binding (crash in between) the draft is unreachable, and the next purge removes it.
+                with service.transaction() as db:
+                    db.execute('INSERT INTO http_drafts VALUES (?,?,?,?,?,?,?)',
+                               (preview.draft_id, self._subject_keys(identity.subject)[0], identity.maintenance_user,
+                                json.dumps(sorted(identity.groups)), conversation_id, request.source_turn_id,
+                                int(time.time()) + self.governance.policy.retention_seconds))
             return preview
 
     def preview(self, identity, draft_id, source=None):
@@ -260,6 +273,66 @@ class TicketDrafts:
                         pass
                     raise
 
+    def equipment(self, identity):
+        """Equipment on which this user may create a ticket; the client never guesses one."""
+        with public_errors(), self._service(identity).transaction() as db:
+            user = db.execute('SELECT active FROM principals WHERE user_id=?', (identity.maintenance_user,)).fetchone()
+            if user is None or user['active'] != 1:
+                raise MaintenanceError('ACCESS_DENIED')
+            return dict(equipment=[r[0] for r in db.execute(
+                "SELECT p.equipment_id FROM permissions p JOIN equipment e USING(equipment_id) "
+                "WHERE p.user_id=? AND p.tool='create_ticket' ORDER BY p.equipment_id", (identity.maintenance_user,))])
+
+    # --- P5-S5 privacy surface: drafts only. A created ticket is a maintenance record without subject identifier.
+
+    _EXPIRED = ('SELECT d.id FROM drafts d LEFT JOIN http_drafts h ON h.draft_id=d.id '
+                'WHERE h.draft_id IS NULL OR h.expires<=?')
+
+    def _storage(self):
+        return CreationService(self.database, 'privacy-maintenance').transaction()
+
+    def _owned_ids(self, db, subject):
+        keys = self._subject_keys(subject)
+        return [r[0] for r in db.execute(
+            f"SELECT draft_id FROM http_drafts WHERE subject_key IN ({','.join('?' for _ in keys)}) ORDER BY rowid", keys)]
+
+    def _delete(self, select):
+        with public_errors():
+            with self._drafts_lock(), self._storage() as db:
+                db.execute('PRAGMA secure_delete=ON')
+                ids = select(db)
+                for table, column in (('approvals', 'draft_id'), ('creation_receipts', 'idempotency_key'),
+                                      ('http_drafts', 'draft_id'), ('drafts', 'id')):
+                    db.executemany(f'DELETE FROM {table} WHERE {column}=?', [(i,) for i in ids])
+            for draft_id in ids:
+                with suppress(OSError):
+                    (self.locks / (draft_id + '.lock')).unlink()
+            return len(ids)
+
+    def count_expired(self, now=None):
+        with public_errors(), self._storage() as db:
+            return len(db.execute(self._EXPIRED, (time.time() if now is None else now,)).fetchall())
+
+    def purge_expired(self, now=None):
+        return self._delete(lambda db: [r[0] for r in db.execute(self._EXPIRED, (time.time() if now is None else now,))])
+
+    def count_subject(self, subject):
+        with public_errors(), self._storage() as db:
+            return len(self._owned_ids(db, subject))
+
+    def erase_subject(self, subject):
+        return self._delete(lambda db: self._owned_ids(db, subject))
+
+    def export_subject(self, subject):
+        with public_errors(), self._storage() as db:
+            return [dict(draft_id=r['id'], status=r['status'], revision=r['revision'], expires=r['expires'],
+                         maintenance_user=r['maintenance_user'], groups=json.loads(r['groups_json']),
+                         source_conversation_id=r['source_conversation_id'], source_turn_id=r['source_turn_id'],
+                         ticket={k: r[k] for k in ('equipment_id', 'title', 'description')}, ticket_id=r['ticket_id'])
+                    for draft_id in self._owned_ids(db, subject)
+                    for r in db.execute('SELECT * FROM drafts d JOIN http_drafts h ON h.draft_id=d.id '
+                                        'LEFT JOIN creation_receipts c ON c.idempotency_key=d.id WHERE d.id=?', (draft_id,))]
+
 
 def tickets_from_environment(governance, *, conversations=None):
     """MAINTIDOC_TICKET_DATABASE unset: read-only API as before, ticket routes absent."""
@@ -271,39 +344,26 @@ def mount(app, service, *, dependency, guard, csrf_check, read_tickets, scoped):
     governance = service.governance
 
     async def governed(current, operation, *, request=None, charge=True, success=200):
-        """CSRF, membership, quota, effect, live revalidation and metadata-only audit.
+        """CSRF, membership, quota, effect and live revalidation.
 
-        A completed mutation is audited before the revalidation: an account revoked
-        meanwhile gets a refusal, but the audit must still say that the effect happened.
+        GovernedHTTP writes the audit row of the response. Only a mutation that
+        completed and whose response is then refused adds a row, because the
+        refusal alone would hide the effect.
         """
         subject = current.identity.subject
-        effective = False
-
-        async def audit(status):
-            await anyio.to_thread.run_sync(governance.audit, subject, 'maintenance', status)
+        if request is not None:
+            csrf_check(request, current)
+        if not current.identity.groups:
+            raise SecurityError('ACCESS_DENIED', 403)
+        if charge:
+            await anyio.to_thread.run_sync(governance.reserve, subject, 'mcp')
+        result = await operation()
         try:
-            if request is not None:
-                csrf_check(request, current)
-            if not current.identity.groups:
-                raise SecurityError('ACCESS_DENIED', 403)
-            if charge:
-                await anyio.to_thread.run_sync(governance.reserve, subject, 'mcp')
-            result = await operation()
-            if request is not None:
-                effective = True
-                await audit(success)
             await anyio.to_thread.run_sync(guard, current)
-        except SecurityError as error:
-            if not effective:
-                await audit(error.status)
+        except Exception:
+            if request is not None:
+                await anyio.to_thread.run_sync(governance.audit, subject, 'maintenance', success)
             raise
-        except IngestionError as error:
-            if not effective:
-                await audit(403 if error.code == 'ACCESS_DENIED' else
-                            422 if error.code in {'UNTRUSTED_DATA', 'SENSITIVE_DATA'} else 503)
-            raise
-        if not effective:
-            await audit(success)
         return result
 
     def threaded(function, *args):
@@ -337,6 +397,10 @@ def mount(app, service, *, dependency, guard, csrf_check, read_tickets, scoped):
     @app.delete('/api/v1/ticket-drafts/{draft_id}')
     async def revoke_draft(draft_id: str, request: Request, current: dependency):
         return await governed(current, threaded(service.revoke, current.identity, draft_id), request=request)
+
+    @app.get('/api/v1/ticket-equipment')
+    async def ticket_equipment(current: dependency):
+        return await governed(current, threaded(service.equipment, current.identity), charge=False)
 
     @app.get('/api/v1/tickets')
     async def open_tickets(equipment_id: str, current: dependency):

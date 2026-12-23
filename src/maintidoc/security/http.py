@@ -16,6 +16,8 @@ def operation(path):
         return 'conversations'
     if path.startswith('/api/v1/sessions'):return 'sessions'
     if path.startswith('/api/v1/equipment/'):return 'maintenance'
+    if path in {'/api/v1/tickets','/api/v1/ticket-equipment','/api/v1/ticket-drafts'} or path.startswith('/api/v1/ticket-drafts/'):
+        return 'maintenance'
     if path.startswith('/api/v1/admin/privacy/'):return 'privacy'
     if path.startswith('/auth/login') or path=='/auth/callback':return 'login'
     if path=='/auth/logout':return 'logout'

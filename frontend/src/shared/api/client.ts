@@ -1,14 +1,22 @@
 import type {
+  ApproveTicketRequest,
   Channel,
   Conversation,
   ConversationSummary,
+  CreateTicketDraftRequest,
   DocumentEntry,
+  EditTicketDraftRequest,
   EquipmentHistory,
   EquipmentTickets,
   HealthStatus,
   RuntimeStatus,
   SavedSessionEntry,
   SessionInfo,
+  TicketCreationResult,
+  TicketDraftPreview,
+  TicketDraftRevoked,
+  TicketEquipment,
+  TicketErrorCode,
   TurnSubmissionResponse,
   VerifiedAnswer,
 } from './types';
@@ -44,6 +52,23 @@ const ERROR_MESSAGES: Record<string, string> = {
   CONSISTENCY_FAILED: 'Contrôle d’intégrité refusé.',
   DOCUMENT_NOT_INDEXED: 'Aucun document indexé autorisé.',
   SERVICE_UNAVAILABLE: 'Service temporairement indisponible. Réessayez.',
+};
+
+/** Ticket codes that no other route returns, or whose meaning differs in the ticket flow. */
+const TICKET_ERROR_MESSAGES: Partial<Record<TicketErrorCode, string>> = {
+  DRAFT_NOT_FOUND: 'Ce brouillon a expiré ou a été supprimé. Proposez un nouveau ticket.',
+  EQUIPMENT_NOT_FOUND: 'Équipement inconnu du service de maintenance.',
+  DRAFT_CONFLICT: 'Le brouillon a changé. Relisez l’aperçu actualisé avant de l’approuver.',
+  DRAFT_BUSY: 'Une autre opération est en cours sur ce brouillon. Réessayez.',
+  APPROVAL_INVALID: 'Cette approbation n’est plus valable. Relisez l’aperçu avant de l’approuver.',
+  APPROVAL_EXPIRED: 'L’approbation a expiré. Relisez l’aperçu avant de l’approuver.',
+  APPROVAL_REQUIRED: 'Une approbation explicite est nécessaire.',
+  SOURCE_TURN_NOT_VERIFIED: 'Cette réponse ne permet pas de préparer un ticket.',
+  TICKET_LIMIT_REACHED: 'Cet équipement a trop de tickets ouverts. Aucun ticket n’a été créé.',
+  BODY_TOO_LARGE: 'Le texte du ticket est trop long. Raccourcissez la description.',
+  INVALID_ARGUMENTS: 'Contenu du ticket invalide. Vérifiez l’équipement, le titre et la description.',
+  STORAGE_INVALID: 'Service de maintenance indisponible.',
+  MAINTENANCE_UNAVAILABLE: 'Service de maintenance indisponible.',
 };
 
 export function createRequestId(): string {
@@ -107,7 +132,11 @@ export class MaintidocApiClient {
           : response.status === 403
             ? 'Accès refusé sous vos droits actuels.'
             : 'Traitement indisponible. Réessayez.';
-      throw new ApiClientError(ERROR_MESSAGES[code] ?? fallback, response.status, code);
+      throw new ApiClientError(
+        ERROR_MESSAGES[code] ?? TICKET_ERROR_MESSAGES[code as TicketErrorCode] ?? fallback,
+        response.status,
+        code
+      );
     }
     const result = (await response.json()) as T;
     if (startedEpoch !== this.epoch || options.signal?.aborted) {
@@ -116,9 +145,9 @@ export class MaintidocApiClient {
     return result;
   }
 
-  private jsonPost<T>(url: string, body: unknown): Promise<T> {
+  private jsonPost<T>(url: string, body: unknown, method: 'POST' | 'PUT' = 'POST'): Promise<T> {
     return this.request<T>(url, {
-      method: 'POST',
+      method,
       headers: {
         'Content-Type': 'application/json',
         'X-CSRF-Token': this.csrf,
@@ -254,6 +283,43 @@ export class MaintidocApiClient {
     return this.request<EquipmentTickets>(
       '/api/v1/equipment/' + encodeURIComponent(equipmentId) + '/tickets'
     );
+  }
+
+  /** 404 when ticket creation is not enabled on this server. */
+  getTicketEquipment(): Promise<TicketEquipment> {
+    return this.request<TicketEquipment>('/api/v1/ticket-equipment');
+  }
+
+  listOpenTickets(equipmentId: string): Promise<EquipmentTickets> {
+    return this.request<EquipmentTickets>('/api/v1/tickets?equipment_id=' + encodeURIComponent(equipmentId));
+  }
+
+  createTicketDraft(payload: CreateTicketDraftRequest): Promise<TicketDraftPreview> {
+    return this.jsonPost<TicketDraftPreview>('/api/v1/ticket-drafts', payload);
+  }
+
+  getTicketDraft(draftId: string): Promise<TicketDraftPreview> {
+    return this.request<TicketDraftPreview>('/api/v1/ticket-drafts/' + encodeURIComponent(draftId));
+  }
+
+  editTicketDraft(draftId: string, payload: EditTicketDraftRequest): Promise<TicketDraftPreview> {
+    return this.jsonPost<TicketDraftPreview>('/api/v1/ticket-drafts/' + encodeURIComponent(draftId), payload, 'PUT');
+  }
+
+  /** ``displayed`` must be the exact preview shown to the user. Repeating the call never creates a second ticket. */
+  approveTicketDraft(displayed: TicketDraftPreview): Promise<TicketCreationResult> {
+    const payload: ApproveTicketRequest = { displayed, confirmed: true };
+    return this.jsonPost<TicketCreationResult>(
+      '/api/v1/ticket-drafts/' + encodeURIComponent(displayed.draft_id) + '/approve',
+      payload
+    );
+  }
+
+  revokeTicketDraft(draftId: string): Promise<TicketDraftRevoked> {
+    return this.request<TicketDraftRevoked>('/api/v1/ticket-drafts/' + encodeURIComponent(draftId), {
+      method: 'DELETE',
+      headers: { 'X-CSRF-Token': this.csrf },
+    });
   }
 
   documentPageUrl(sourceSha256: string, page: number): string {

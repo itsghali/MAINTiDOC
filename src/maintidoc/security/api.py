@@ -459,7 +459,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             photos_store = photos if photos is not None else (documentary.photos if documentary is not None else None)
             conv_store = conversations.store if conversations is not None else None
             return await anyio.to_thread.run_sync(
-                lambda: purge_runtime(governance=governance, photos=photos_store, sessions=sessions, conversations=conv_store, dry_run=not execute)
+                lambda: purge_runtime(governance=governance, photos=photos_store, sessions=sessions, conversations=conv_store, tickets=ticket_drafts, dry_run=not execute)
             )
 
         @app.get('/api/v1/admin/privacy/export/{subject_id}')
@@ -474,6 +474,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                     photos=photos_store,
                     sessions=sessions,
                     conversations=conv_store,
+                    tickets=ticket_drafts,
                     authority_file=settings.authority_file,
                 )
             )
@@ -491,6 +492,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                     photos=photos_store,
                     sessions=sessions,
                     conversations=conv_store,
+                    tickets=ticket_drafts,
                     authority_file=settings.authority_file,
                     dry_run=not execute,
                 )

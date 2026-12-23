@@ -5918,3 +5918,25 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - ADR-034 moves from PROPOSED to **ACCEPTED** (private ADR file, local only). This supersedes « ADR-034 stays PROPOSED » in CHG-0483. Any deviation (token sent to a client, separate create route) needs a new owner decision.
 - `scripts/phase7/P7-S3_CONTRACTS.md`: header and §6 updated (backend accepted CHG-0483, ADR-034 accepted). Block CHG-0500..0509 is P04 (`feat/p7-s3-ticket-ui`); CHG-0484..0499 are not used on this branch.
 - Application code modified: NO.
+
+### CHG-0501 - P7-S3 P04: draft expiry, privacy coverage and single audit row - 2026-12-23
+
+- **OWNER DECISION (gate):** draft lifetime "1 h, same retention": governance `retention_seconds` (default 3600 s) from creation; no new setting. An expired draft is refused (404) and purged; a created ticket stays.
+- `security/tickets.py`, `maintenance/ticket_demo.py`: `http_drafts.expires` (a P03 database is refused at startup: create a new one); purge, export and erase of drafts, approvals and receipts; `GET /api/v1/ticket-equipment`. `security/{privacy,api,web}.py`: P5-S5 purge, export and erase cover the drafts (periodic job, admin routes, command line).
+- `security/http.py` (labelling authorized in CHG-0483): ticket routes are audited as `maintenance`, one row per call that reaches a route. Exception kept on purpose: a completed mutation whose response is then refused has a second row. No other security check changed.
+- `maintenance/creation.py`: `secure_delete` on every write transaction, so text removed by an edit does not stay in the file.
+- Application code modified: YES.
+
+### CHG-0502 - P7-S3 P04: equipment, history and ticket screens in React - 2026-12-23
+
+- `frontend/src/features/tickets/`, `App.tsx`, `shared/api`: equipment confirmed by the user, history timeline, open tickets and duplicate warning; draft built by the server from the verified answer, edit with new validation, confirmation dialog with the exact content, receipt, cancel; states 403, 409, 503. "Création de ticket indisponible" is shown only where creation is not available.
+- Drafts are kept in page memory only. After an approval with an unknown result, only the same approval can be sent again. After a connection loss the screen is cleared as before, and the drafts come back only for the same account.
+- Application code modified: YES.
+
+### CHG-0503 - P7-S3 P04: live checks, independent review, limits - 2026-12-23
+
+- **Live, real Keycloak, stores, models and MCP** (`frontend/e2e/p7s3-ticket.spec.ts`, run by `scripts/phase7/run_p7s3_ticket_ui.py`): 11/11 on the final application code, `data/phase7/s3/p04/live-20261223T161848Z/`; 2 creations, 2 FICTITIOUS tickets, 2 receipts, 0 real tickets; 180 JSON bodies without token or secret; browser storage empty. An earlier 11/11 run (`live-20261223T161049Z`) precedes the review fixes.
+- **Full regression, stores down:** 1940 passed, 90 skipped, 0 failed, 0 errors (`pytest-regression-final.xml`). Red runs kept: `pytest-backend-red.xml` (14 failed), `pytest-review-red.xml` (3 failed).
+- **Fresh-context review:** 0 high, 5 medium, 7 low. Fixed: old text left in the database file after an edit; second ticket possible after an uncertain approval; expired source shown as a rights problem; draft lost on a connection loss; previous account's drafts visible after an account change in another tab; erasure stopped by an unavailable ticket database; command line refused without governance; misleading messages; text lost on conversation change. Documented: a request refused before a route (413, capacity) writes no audit row, as on every route.
+- **Limits:** the photo question ended in a clarification request in both runs; the sourced answer came from the follow-up text question, so photo to ticket in one turn is **not demonstrated**. A draft is refused earlier than 1 h when its source conversation expires. Live outage = ticket database unavailable; an MCP process failure is covered by simulated backend tests only. The account change in another tab has no automated test. Drafts are not encrypted and are not shown after a page reload.
+- **Status: Awaiting Validation.** P7-S3 is not closed. Application code modified: YES.

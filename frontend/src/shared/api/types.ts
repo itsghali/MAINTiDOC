@@ -198,6 +198,11 @@ export interface TicketCreationResult {
   replayed: boolean;
 }
 
+/** Equipment on which the signed-in user may create a ticket. */
+export interface TicketEquipment {
+  equipment: string[];
+}
+
 export interface TicketDraftRevoked {
   draft_id: string;
   revoked: true;

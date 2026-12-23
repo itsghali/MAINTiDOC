@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
+import { EquipmentPanel } from './features/tickets/EquipmentPanel';
+import { TicketCard, type TicketFlow } from './features/tickets/TicketCard';
 import { ApiClientError, MaintidocApiClient, createRequestId } from './shared/api/client';
 import type {
   Conversation,
@@ -138,7 +140,10 @@ export function App() {
   const [cancellingTurnId, setCancellingTurnId] = useState<string | null>(null);
   const [selectedEvidence, setSelectedEvidence] = useState<VerifiedEvidence | null>(null);
   const [equipmentId, setEquipmentId] = useState('');
-  const [equipmentResult, setEquipmentResult] = useState('');
+  const [equipmentReload, setEquipmentReload] = useState(0);
+  // null: ticket creation is not available on this server or for this account.
+  const [ticketEquipment, setTicketEquipment] = useState<string[] | null>(null);
+  const [ticketFlows, setTicketFlows] = useState<Record<string, TicketFlow>>({});
   const [healthStatus, setHealthStatus] = useState<HealthStatus['status'] | null>(null);
   const [healthReason, setHealthReason] = useState<string | null>(null);
   const photoInputRef = useRef<HTMLInputElement | null>(null);
@@ -147,7 +152,11 @@ export function App() {
   const pollRef = useRef<AbortController | null>(null);
   const previousTurnRef = useRef<AbortController | null>(null);
 
-  const resetAuthenticatedState = useCallback(() => {
+  // Whose tickets are in memory. They survive a connection loss, not a logout or another account.
+  const ticketOwnerRef = useRef<string | null>(null);
+  const [reconnecting, setReconnecting] = useState(false);
+
+  const resetAuthenticatedState = useCallback((connectionLost = false) => {
     readRef.current?.controller.abort();
     readRef.current = null;
     pollRef.current?.abort();
@@ -159,7 +168,13 @@ export function App() {
     setActiveConversation(null);
     setDocuments([]);
     setSelectedEvidence(null);
-    setEquipmentResult('');
+    setEquipmentId('');
+    setTicketEquipment(null);
+    if (!connectionLost) {
+      ticketOwnerRef.current = null;
+      setTicketFlows({});
+    }
+    setReconnecting(connectionLost && ticketOwnerRef.current !== null);
     setHealthStatus(null);
     setHealthReason(null);
   }, []);
@@ -226,6 +241,14 @@ export function App() {
     async (loadInitialData: boolean) => {
       try {
         const info = await api.getSession();
+        if (ticketOwnerRef.current !== null && ticketOwnerRef.current !== info.subject) {
+          // Another account signed in from another tab: nothing of the previous one stays.
+          api.clearSession();
+          resetAuthenticatedState();
+          loadInitialData = true;
+        }
+        ticketOwnerRef.current = info.subject;
+        setReconnecting(false);
         api.setSession(info.csrf);
         setSession((prev) =>
           prev && prev.subject === info.subject && prev.csrf === info.csrf ? prev : info
@@ -240,7 +263,7 @@ export function App() {
         return true;
       } catch (err) {
         api.clearSession();
-        resetAuthenticatedState();
+        resetAuthenticatedState(err instanceof ApiClientError && (err.status === 0 || err.status >= 500));
         setAuthChecked(true);
         if (err instanceof ApiClientError && err.status !== 401) {
           setStatus(err.message);
@@ -254,6 +277,12 @@ export function App() {
   useEffect(() => {
     void refreshSession(true);
   }, [refreshSession]);
+
+  useEffect(() => {
+    if (!reconnecting) return;
+    const interval = window.setInterval(() => void refreshSession(true), 15000);
+    return () => window.clearInterval(interval);
+  }, [reconnecting, refreshSession]);
 
   const sessionSubject = session?.subject ?? null;
 
@@ -303,6 +332,23 @@ export function App() {
       }
     };
   }, [api, sessionSubject]);
+
+  useEffect(() => {
+    if (!sessionSubject) return;
+    let cancelled = false;
+    api
+      .getTicketEquipment()
+      .then((result) => !cancelled && setTicketEquipment(result.equipment))
+      .catch((err: unknown) => {
+        // A maintenance outage must not hide a draft or a receipt; absence (404) or refusal does.
+        if (!cancelled && err instanceof ApiClientError && (err.status === 403 || err.status === 404)) {
+          setTicketEquipment(null);
+        }
+      });
+    return () => {
+      cancelled = true;
+    };
+  }, [api, sessionSubject, equipmentReload]);
 
   useEffect(() => {
     if (!sessionSubject) return;
@@ -509,23 +555,14 @@ export function App() {
     }
   };
 
-  const handleEquipmentLookup = async (event: React.FormEvent) => {
-    event.preventDefault();
-    const id = equipmentId.trim();
-    if (!id) return;
-    setStatus('');
-    try {
-      const [history, tickets] = await Promise.all([
-        api.getEquipmentHistory(id),
-        api.getEquipmentTickets(id),
-      ]);
-      const histText = history.records.join('\n') || 'aucun élément';
-      const ticketText = tickets.tickets.map((t) => `${t.ticket_id} — ${t.title} (${t.status})`).join('\n') || 'aucun';
-      setEquipmentResult(`Historique :\n${histText}\n\nTickets ouverts :\n${ticketText}`);
-    } catch (err) {
-      handleError(err);
-    }
+  const handleConfirmEquipment = (id: string) => {
+    setEquipmentId(id);
+    setEquipmentReload((key) => key + 1);
   };
+
+  const handleTicketFlow = useCallback((turnId: string, flow: TicketFlow | null) => {
+    setTicketFlows(({ [turnId]: _previous, ...others }) => (flow ? { ...others, [turnId]: flow } : others));
+  }, []);
 
   const handleLogout = async () => {
     try {
@@ -637,28 +674,13 @@ export function App() {
                 </ul>
               </div>
 
-              <div className="panel">
-                <h2>Maintenance (lecture seule)</h2>
-                <form className="maintenance-form" onSubmit={(e) => void handleEquipmentLookup(e)}>
-                  <label htmlFor="equipment-id">Identifiant d’équipement</label>
-                  <input
-                    id="equipment-id"
-                    maxLength={80}
-                    value={equipmentId}
-                    onChange={(e) => setEquipmentId(e.target.value)}
-                    placeholder="Identifiant autorisé"
-                  />
-                  <div className="composer-actions">
-                    <button type="submit" className="button-secondary">
-                      Consulter
-                    </button>
-                  </div>
-                </form>
-                {equipmentResult && <div className="maintenance-output">{equipmentResult}</div>}
-                <p className="note">
-                  Service de démonstration. Aucun pilotage ni diagnostic garanti. Création de ticket indisponible dans cet espace.
-                </p>
-              </div>
+              <EquipmentPanel
+                api={api}
+                equipmentId={equipmentId}
+                onConfirm={handleConfirmEquipment}
+                creatable={ticketEquipment}
+                reloadKey={equipmentReload}
+              />
             </aside>
 
             <div className="panel">
@@ -827,6 +849,25 @@ export function App() {
                           );
                         })()}
                       </div>
+                    )}
+
+                    {turn.state === 'complete' && Boolean(ticketEquipment?.length) && (
+                      <TicketCard
+                        api={api}
+                        turnId={turn.turn_id}
+                        answerVisible={Boolean(turn.verified_answer)}
+                        proposable={
+                          turn.verified_answer?.answer.decision === 'answer' &&
+                          turn.verified_answer.answer.claims.length > 0
+                        }
+                        creatable={ticketEquipment ?? []}
+                        equipmentId={equipmentId}
+                        onEquipment={handleConfirmEquipment}
+                        flow={ticketFlows[turn.turn_id]}
+                        onFlow={handleTicketFlow}
+                        onCreated={() => setEquipmentReload((key) => key + 1)}
+                        onDenied={(turnId) => void handleLoadAnswer(activeConversation.conversation_id, turnId)}
+                      />
                     )}
                   </article>
                 ))}

@@ -28,7 +28,7 @@ def initialize_ticket_demo(database, *, users=('demo-tech',)):
     with closing(sqlite3.connect(database)) as db:
         db.execute('''CREATE TABLE http_drafts(draft_id TEXT PRIMARY KEY REFERENCES drafts(id),
             subject_key TEXT NOT NULL, maintenance_user TEXT NOT NULL, groups_json TEXT NOT NULL,
-            source_conversation_id TEXT, source_turn_id TEXT)''')
+            source_conversation_id TEXT, source_turn_id TEXT, expires INTEGER NOT NULL)''')
         for equipment_id, (record, ticket) in EQUIPMENT.items():
             db.execute('INSERT INTO equipment VALUES (?)', (equipment_id,))
             db.execute('INSERT INTO history(equipment_id,summary) VALUES (?,?)', (equipment_id, record))
@@ -48,9 +48,10 @@ def require_ticket_demo(database):
         with closing(sqlite3.connect(path.as_uri() + '?mode=ro', uri=True, timeout=2)) as db:
             names = {r[0] for r in db.execute("SELECT name FROM sqlite_master WHERE type='table'")}
             version = db.execute('PRAGMA user_version').fetchone()[0]
+            columns = {r[1] for r in db.execute('PRAGMA table_info(http_drafts)')}
     except sqlite3.Error:
         raise ValueError('Ticket database unavailable') from None
-    if version != 1 or not {'approval_policy', 'drafts', 'approvals', 'creation_receipts', 'http_drafts'} <= names:
+    if version != 1 or not {'approval_policy', 'drafts', 'approvals', 'creation_receipts', 'http_drafts'} <= names or 'expires' not in columns:
         raise ValueError('Not a dedicated HTTP ticket database')
     return path
 

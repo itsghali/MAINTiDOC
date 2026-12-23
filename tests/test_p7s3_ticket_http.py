@@ -628,7 +628,8 @@ def test_account_revoked_during_creation_withholds_the_receipt_but_audits_the_cr
     monkeypatch.setattr(module, 'create_ticket', then_revoke)
     error(approve(env, preview), 403, 'ACCESS_DENIED')
     assert created_count(env) == 1
-    assert audit_statuses(env) == [201, 200]
+    # The response is 403; the creation itself must still be visible in the audit.
+    assert audit_statuses(env) == [201, 200, 403]
 
 
 def test_account_revoked_during_a_read_withholds_the_preview(env, monkeypatch):

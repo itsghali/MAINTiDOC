@@ -107,7 +107,9 @@ def from_environment():
     readiness=RuntimeReadiness(prewarm_enabled=startup_prewarm, resident_probe=base.current_text_residency)
     jobs.readiness=readiness
     health_state={'readiness':readiness}
-    def purge():governance.purge();photos.purge_expired();sessions.purge_expired();conv_store.purge_expired()
+    def purge():
+        governance.purge();photos.purge_expired();sessions.purge_expired();conv_store.purge_expired()
+        if tickets is not None:tickets.purge_expired()
     def run_prewarm(retry=False):
         import logging,time
         from maintidoc.assistant.memory_admission import read_commit_memory

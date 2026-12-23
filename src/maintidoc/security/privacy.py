@@ -72,6 +72,7 @@ def purge_runtime(
     photos=None,
     sessions=None,
     conversations=None,
+    tickets=None,
     observability_dir: Path | None = None,
     observability_retention_seconds: int = 86400,
     now: int | None = None,
@@ -177,6 +178,13 @@ def purge_runtime(
             'deleted': deleted_conv,
         }
 
+    if tickets is not None:
+        eligible_drafts = tickets.count_expired(cutoff_now)
+        surfaces['ticket_drafts'] = {
+            'eligible': eligible_drafts,
+            'deleted': 0 if dry_run else tickets.purge_expired(cutoff_now),
+        }
+
     if observability_dir is not None:
         obs_path = Path(observability_dir)
         obs_cutoff = cutoff_now - max(0, int(observability_retention_seconds))
@@ -240,6 +248,7 @@ def export_subject_data(
     photos=None,
     sessions=None,
     conversations=None,
+    tickets=None,
     authority_file: Path | None = None,
 ) -> dict:
     """Export all runtime personal/subject-linked data held for ``subject_id`` (secrets excluded)."""
@@ -253,6 +262,7 @@ def export_subject_data(
         'documentary_sessions': [],
         'conversations': [],
         'uploaded_photos': [],
+        'ticket_drafts': [],
     }
 
     if authority_file is not None and Path(authority_file).is_file():
@@ -342,6 +352,9 @@ def export_subject_data(
     if conversations is not None:
         exported['conversations'] = conversations.export_subject(subject_id)
 
+    if tickets is not None:
+        exported['ticket_drafts'] = tickets.export_subject(subject_id)
+
     if photos is not None:
         owner_hash = photos.owner(subject_id)
         with photos.db() as conn:
@@ -367,6 +380,7 @@ def erase_subject_data(
     photos=None,
     sessions=None,
     conversations=None,
+    tickets=None,
     authority_file: Path | None = None,
     dry_run: bool = False,
     pseudonymize_audit: bool = True,
@@ -384,6 +398,7 @@ def erase_subject_data(
         'documentary_sessions_deleted': 0,
         'conversations_deleted': 0,
         'photos_deleted': 0,
+        'ticket_drafts_deleted': 0,
         'authority_deactivated': False,
         'erased_tombstone_recorded': False,
     }
@@ -501,6 +516,13 @@ def erase_subject_data(
                     os.replace(tmp, auth_path)
                 summary['authority_deactivated'] = True
 
+    if tickets is not None:
+        # After the tombstone, so no draft can be added behind this deletion; last, so that an
+        # unavailable maintenance database stops nothing else.
+        summary['ticket_drafts_deleted'] = (
+            tickets.count_subject(subject_id) if dry_run else tickets.erase_subject(subject_id)
+        )
+
     log.info(
         'privacy_dsar_erase dry_run=%s web=%s sessions=%s photos=%s',
         summary['dry_run'],
@@ -521,13 +543,15 @@ def _cli(argv: list[str] | None = None) -> int:
         p.add_argument('--encryption-key', default=os.getenv('MAINTIDOC_WEB_ENCRYPTION_KEY', ''))
         p.add_argument('--observability-dir', type=Path, default=None)
         p.add_argument('--authority-file', type=Path, default=None)
+        p.add_argument('--ticket-database', type=Path, default=None,
+                       help='Default with --governance-root: MAINTIDOC_TICKET_DATABASE')
         if name in ('export', 'erase'):
             p.add_argument('--subject', required=True)
         if name in ('purge', 'erase'):
             p.add_argument('--execute', action='store_true', help='Apply deletions (default is dry-run)')
 
     args = parser.parse_args(argv)
-    gov = photos = None
+    gov = photos = tickets = None
     if args.governance_root is not None:
         if not args.encryption_key:
             raise SystemExit('MAINTIDOC_WEB_ENCRYPTION_KEY or --encryption-key is required')
@@ -535,23 +559,31 @@ def _cli(argv: list[str] | None = None) -> int:
         from .governance import Governance
         gov = Governance(args.governance_root, args.encryption_key)
         photos = Photos(gov.root, args.encryption_key, retention=gov.policy.retention_seconds)
+        database = args.ticket_database or os.getenv('MAINTIDOC_TICKET_DATABASE')
+        if database:
+            from .tickets import TicketDrafts
+            tickets = TicketDrafts(database, gov)
+    elif args.ticket_database is not None:
+        raise SystemExit('--ticket-database requires --governance-root')
 
     if args.command == 'purge':
         result = purge_runtime(
             governance=gov,
             photos=photos,
+            tickets=tickets,
             observability_dir=args.observability_dir,
             dry_run=not args.execute,
         )
     elif args.command == 'export':
         result = export_subject_data(
-            args.subject, governance=gov, photos=photos, authority_file=args.authority_file
+            args.subject, governance=gov, photos=photos, tickets=tickets, authority_file=args.authority_file
         )
     else:
         result = erase_subject_data(
             args.subject,
             governance=gov,
             photos=photos,
+            tickets=tickets,
             authority_file=args.authority_file,
             dry_run=not args.execute,
         )

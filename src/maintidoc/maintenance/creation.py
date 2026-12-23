@@ -98,6 +98,8 @@ class CreationService:
             # rw, never rwc: absent storage must fail without creating a file.
             with closing(sqlite3.connect(self.database.as_uri()+'?mode=rw', uri=True, timeout=2)) as db:
                 db.row_factory = sqlite3.Row
+                # An edit also frees pages: overwrite them, so that a later purge leaves no earlier text.
+                db.execute('PRAGMA secure_delete=ON')
                 db.execute('BEGIN IMMEDIATE')
                 if db.execute('PRAGMA user_version').fetchone()[0] != 1:
                     raise MaintenanceError('STORAGE_INVALID')
