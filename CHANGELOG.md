@@ -5949,3 +5949,7 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - **Full stores-down regression** (`PYTHONPATH=src;.;scripts/phase1`, `pytest tests/ --ignore=tests/test_s4_contracts.py -q`): **1866 passed, 90 skipped, 0 failed, 0 errors, 1 warning** (expected Qdrant client version warning on redirect sentinel) in 184.93 s (`data/phase7/s4/p05/pytest-full-stores-down-p05b.xml`, SHA-256 `14f054431a556a1cbe8935be071548d59036af9cec5f053d5f868556760a55d5`). Skipped 90 are live-stack and pre-existing skips, not counted as passed.
 - **Evidence copied (not moved) to main folder `data/`:** 13 files across `data/corpus/` (including `data/corpus/migrations/`) and `data/phase7/s4/p05/`, each verified by matching SHA-256. No other path in the main folder touched.
 - **Owner decision pending:** **« Figer le corpus final ? »**. Nothing pushed, merged, or closed. Status: **Awaiting Validation**.
+
+### CHG-0498 - P7-S4 P05: SHA-256 transcription fix for pytest-p05b-after-fix.xml - 2026-12-23
+
+- Corrects the truncated SHA-256 written in `CHG-0497` for `data/phase7/s4/p05/pytest-p05b-after-fix.xml`: actual 64-character SHA-256 is `a0fa739780cc09e5c2aeb5989e37498c522e862c67f5dfc0af021a47965e482a`. No test re-run; no code or evidence modified.
