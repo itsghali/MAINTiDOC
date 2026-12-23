@@ -1,0 +1,43 @@
+# P7-S4 (CHG-0523): opt-in local TLS proxy in front of the application and Keycloak.
+# Start it with scripts/phase7/local_tls.py, which writes the private files it needs.
+# Published on 127.0.0.1 only. Keycloak has no published port of its own.
+services:
+  proxy:
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0  # 2.11.9-alpine
+    user: "1000:1000"
+    read_only: true
+    cap_drop: ["ALL"]
+    # The caddy binary carries this file capability and does not start without it; ports are above 1024.
+    cap_add: ["NET_BIND_SERVICE"]
+    security_opt: ["no-new-privileges:true"]
+    environment:
+      MAINTIDOC_TLS_APP_PORT: ${MAINTIDOC_TLS_APP_PORT:?required}
+    ports: ["127.0.0.1:18443:18443", "127.0.0.1:18444:18444"]
+    extra_hosts: ["host.docker.internal:host-gateway"]
+    tmpfs: ["/config:uid=1000,gid=1000"]
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - ca:/data
+    depends_on: [ca-owner]
+    mem_limit: 256m
+  # A new named volume belongs to root; give it to the proxy user once, without network.
+  ca-owner:
+    image: caddy@sha256:003a97808e781aa9f7e75cc2f43d34d461099031faf5e20faefb9f61126836f0
+    network_mode: "none"
+    cap_drop: ["ALL"]
+    cap_add: ["CHOWN"]
+    entrypoint: ["chown", "1000:1000", "/data"]
+    volumes: ["ca:/data"]
+  keycloak:
+    image: quay.io/keycloak/keycloak@sha256:c68e286cacd87b942ac1939a0a1481461109d6acd3a57dc496969a319a76bbf0  # 26.8.2
+    # Production mode. The embedded file database is for the FICTITIOUS realm only.
+    command: ["start", "--import-realm", "--db=dev-file", "--http-enabled=true", "--proxy-headers=xforwarded",
+              "--hostname=https://127.0.0.1:18444", "--hostname-strict=true"]
+    env_file: ["${MAINTIDOC_TLS_PRIVATE:?required}/keycloak.env"]
+    volumes: ["${MAINTIDOC_TLS_PRIVATE:?required}/realm-import:/opt/keycloak/data/import:ro"]
+    cap_drop: ["ALL"]
+    security_opt: ["no-new-privileges:true"]
+    mem_limit: 1500m
+    cpus: 2
+volumes:
+  ca:

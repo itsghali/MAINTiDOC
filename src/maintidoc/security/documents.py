@@ -22,6 +22,7 @@ from maintidoc.assistant.live_workflow import ask_workflow,load_session,saved_se
 from maintidoc.ingestion.model import IngestionError,Principal
 from maintidoc.observability import observed, span, ACTIVE
 from maintidoc.assistant.service_bindings import bindings_for,request_service_scope
+from .http import PHOTO_BYTES
 from .identity import SecurityError
 from .storage import make_cipher,parse_hmac_keys,hmac_digest
 
@@ -80,7 +81,7 @@ class Photos:
 
     def put(self,owner,raw):
         import warnings
-        if not isinstance(raw,bytes) or not 1<=len(raw)<=8_000_000:raise IngestionError('RESOURCE_LIMIT')
+        if not isinstance(raw,bytes) or not 1<=len(raw)<=PHOTO_BYTES:raise IngestionError('RESOURCE_LIMIT')
         try:
             with warnings.catch_warnings():
                 warnings.simplefilter('error',Image.DecompressionBombWarning)

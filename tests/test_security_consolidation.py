@@ -327,7 +327,7 @@ def test_all_http_transports_refuse_redirect_and_ambient_proxy(local_profile,mon
             pool=outbound.pool();response=pool.urlopen('GET',target+'/fixed');assert response.status==302;response.release_conn();pool.clear()
         elif transport=='keycloak':
             from maintidoc.security.oidc import Keycloak
-            client=Keycloak(SimpleNamespace(issuer=target),SimpleNamespace(client_id='fixture',client_secret='CANARY_SECRET'))
+            client=Keycloak(SimpleNamespace(issuer=target),SimpleNamespace(client_id='fixture',client_secret='CANARY_SECRET',ca_file=None))
             with pytest.raises(SecurityError):client.call('token/introspect',form={'token':'CANARY_TOKEN'})
         else:
             from maintidoc.indexing.vectors import VectorStore

@@ -9,6 +9,7 @@ import os
 from pathlib import Path
 import secrets
 import sqlite3
+import ssl
 import threading
 import time
 from urllib.parse import urlencode, urlsplit
@@ -38,6 +39,7 @@ class OIDCSettings:
     session_seconds: int = 3600
     secure_cookie: bool = True
     subject_hmac_keys: str | None = None
+    ca_file: Path | None = None  # Only trust anchor for the identity provider when set.
 
     def __post_init__(self):
         parsed=urlsplit(self.origin)
@@ -56,7 +58,8 @@ class OIDCSettings:
                    os.environ['MAINTIDOC_WEB_ORIGIN'],Path(os.environ['MAINTIDOC_WEB_SESSION_DB']),
                    os.environ['MAINTIDOC_WEB_ENCRYPTION_KEY'],
                    secure_cookie=os.environ.get('MAINTIDOC_WEB_LOOPBACK_HTTP')!='1',
-                   subject_hmac_keys=os.getenv('MAINTIDOC_SUBJECT_HMAC_KEYS') or None)
+                   subject_hmac_keys=os.getenv('MAINTIDOC_SUBJECT_HMAC_KEYS') or None,
+                   ca_file=Path(os.environ['MAINTIDOC_AUTH_CA_FILE']) if os.getenv('MAINTIDOC_AUTH_CA_FILE') else None)
 
 
 class _NoCookies(DefaultCookiePolicy):
@@ -68,6 +71,8 @@ class Keycloak:
     def __init__(self,settings,config):
         self.settings=settings;self.config=config
         self.base=settings.issuer.rstrip('/')+'/protocol/openid-connect/'
+        # Read once at start: an unreadable CA stops the application instead of weakening TLS.
+        self._verify=ssl.create_default_context(cafile=str(config.ca_file)) if config.ca_file else True
         self._client_lock=threading.Lock()
         self._client=None
         self._closed=False
@@ -80,7 +85,7 @@ class Keycloak:
             if self._closed:
                 raise SecurityError('AUTHORITY_UNAVAILABLE',503)
             if self._client is None:
-                self._client=httpx.Client(timeout=5,trust_env=False,follow_redirects=False,
+                self._client=httpx.Client(timeout=5,verify=self._verify,trust_env=False,follow_redirects=False,
                                           cookies=CookieJar(policy=_NoCookies()))
             return self._client
 

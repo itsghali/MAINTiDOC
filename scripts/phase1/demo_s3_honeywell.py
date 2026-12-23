@@ -6,7 +6,7 @@ from pathlib import Path
 from maintidoc.ingestion import Config,Principal,IngestionError,IngestionService
 from maintidoc.ingestion.storage import Postgres,Objects
 from maintidoc.indexing.service import IndexService
-from maintidoc.indexing.vectors import COLLECTIONS
+from maintidoc.indexing.vectors import COLLECTIONS,VectorStore
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -21,7 +21,7 @@ def main():
     objects=Objects('127.0.0.1:59001',env['MINIO_ROOT_USER'],env['MINIO_ROOT_PASSWORD'])
     runtime=json.loads((ROOT/'data/phase1/s1/environment.json').read_text())
     ing=IngestionService(db,objects,{'writer':Principal(frozenset({'honeywell_a','honeywell_b'}),True),'reader':Principal(frozenset({'honeywell_a'})),'other':Principal(frozenset({'honeywell_b'}))},{'honeywell_a','honeywell_b'},{'honeywell_ffm_validation'},Config(max_pages=100,**runtime))
-    idx=IndexService(ing);pid=manifest['index_id'];doc=manifest['document_id']
+    idx=IndexService(ing,VectorStore(api_key=env.get('QDRANT_API_KEY')));pid=manifest['index_id'];doc=manifest['document_id']
     counts={k:len(idx.read('reader',pid,k)) for k in COLLECTIONS}
     assert counts=={'text':1457,'visual':184}
     try:

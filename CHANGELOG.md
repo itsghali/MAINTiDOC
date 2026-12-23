@@ -5947,3 +5947,61 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - **P7-S3 CLOSED** with the limits of CHG-0503, among them: photo to ticket in one turn not demonstrated. This supersedes « Awaiting Validation » in CHG-0503. Approval roles stay undecided until P07 (CHG-0483).
 - Evidence hashes: `data/phase7/s3/closure-approval.json` (local). `AGENTS.md` and the header of `scripts/phase7/P7-S3_CONTRACTS.md` updated.
 - Not implied: no next sprint opened, Phase 7 not delivered, no merge, push or PR, no GitHub Project change. No test or model rerun. Application code modified: NO.
+
+### CHG-0520 - P7-S4 P07: owner decisions; ticket drafts encrypted at rest - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), options chosen word for word:** role matrix « Both approve own » ; upload sizes « 50 MB PDF / 10 MB photo » ; malware scan « One-shot scan » ; TLS « App + Keycloak » ; audit of refused requests « Yes, one row each » ; backup « 24 h / 4 h, healthy disk later » ; Qdrant timeout fix « Yes, apply it ». Meaning of each: `scripts/phase7/SECURITY_OPS.md` §1.
+- `maintenance/creation.py`, `security/tickets.py`: title and description of a draft are encrypted with the session codec. A draft written in clear before is refused, never read. The MCP process receives no key; it creates the ticket from the approval and checks the content hash. MCP signatures unchanged.
+- Supersedes "Drafts are not encrypted" in CHG-0503. Application code modified: YES.
+
+### CHG-0521 - P7-S4 P07: roles, rate limits, audit of refused requests, photo size - 2026-12-23
+
+- `security/roles.py` (new): one matrix for `technicien` and `responsable_maintenance`; a route absent from it is denied. Privacy administration: `responsable_maintenance` plus the named list. This answers the point left open in CHG-0483 and CHG-0504.
+- `security/governance.py`, `security/api.py`: 120 navigation and 10 inference requests per minute and user, `429 RATE_LIMITED`.
+- `security/http.py`: one `refused` row (time, status) for a request refused before a route; these rows are deleted first when the audit is full. Supersedes the "no audit row" limit of CHG-0503. Photo limit 8 MB → 10 MB, page included.
+- Application code modified: YES.
+
+### CHG-0522 - P7-S4 P07: malware scan before a PDF import - 2026-12-23
+
+- `docker/malware-scan.compose.yaml`, `scripts/phase1/malware_scan.py` (new), `manual_import.py`, `streamlit_app.py`: opt-in ClamAV run in a container without network, before registration. Enabled but unavailable, or not clean: import refused. The owner approved the image and signature download.
+- Application code modified: YES.
+
+### CHG-0523 - P7-S4 P07: local TLS for the application and Keycloak - 2026-12-23
+
+- `docker/tls/`, `scripts/phase7/local_tls.py` (new): Caddy on 127.0.0.1 with its own CA, not installed in Windows. `security/oidc.py`: `MAINTIDOC_AUTH_CA_FILE`; an unreadable file stops the start. `serve_s2.py`: https scheme taken from the configuration, forwarded headers never read. `prepare_s2.py`: provisioning split so that both setups reuse it.
+- Closes "TLS NOT TESTED" for this local setup only; `production-v1` and store TLS stay NOT TESTED. Application code modified: YES.
+
+### CHG-0524 - P7-S4 P07: stores, Qdrant timeouts, backup and restore - 2026-12-23
+
+- `indexing/vectors.py`, `recovery/service.py`: Qdrant API key sent when `QDRANT_API_KEY` is set; one retry on a client-side timeout in `read` and in the restore. `docker/s2.yaml`, `docker/s4.yaml` require the key when Qdrant is recreated; existing containers are unchanged.
+- `docker/s1/Dockerfile.minio`: a new object volume belongs to uid 1000. Existing volumes are not migrated.
+- `scripts/phase7/store_backup.py`, `restore_drill.py` (new): backup, restore, status and expiry of the store volumes, drill on isolated stores. `Backup-LocalState.ps1` leaves out `private` folders unless `-IncludePrivateRuntime` is given.
+- **Consequence:** the change in `indexing/` changes the implementation hash, so the logical backup refuses indexes built before it until they are rebuilt. The check was not relaxed.
+- Application code modified: YES.
+
+### CHG-0600 - Private exam notes: revision sheet and professor roadmap - 2026-12-23
+
+- On owner request, two files added to the private, git-ignored `docs/07_deployment_product/final_documentation/`: a revision sheet and a roadmap page to show the professor. Figures are copied from recorded evidence.
+- Number 0600 chosen to stay outside the ranges reserved for the open P7-S4 sessions. No test, model or application was run. No status, approval or phase delivery changed. Application code modified: NO.
+
+### CHG-0601 - Demo check without models; isolated demo runtime - 2026-12-23
+
+- Current working tree, models not loaded: start, Keycloak login with both fictitious accounts, documents, equipment history and open tickets over MCP, and refusal for the account without rights were observed in a browser. Questions, photo and ticket creation were NOT rechecked on this tree (about 12 GB of free commit).
+- `data/phase7/demo-soutenance/` (git-ignored) holds a copy of the runtime configuration with `MAINTIDOC_TICKET_DATABASE` set and FICTITIOUS data. The default runtime of `Start-MAINTiDOC.cmd` does not set it, so ticket creation is absent there.
+- Private revision sheet updated; captures added next to it. Application code modified: NO.
+
+### CHG-0525 - P7-S4 P07: independent review fixes, evidence, limits - 2026-12-23
+
+- **Fresh-context security review** (requested by the task): 0 high, 1 medium, 4 low, all confirmed in the code and fixed. 7 regression tests failed before the fixes (`pytest-review-red.xml`, `1521a920c73444d6…`); green set after: 143 passed, 1 skipped (`pytest-review-green.xml`).
+  - Refused requests: the wait for the audit row had no bound and kept an HTTP slot. The slot is now released first, the row is written before the response, and at most 64 refusals wait. **Beyond 64, a refusal is answered without a row: this departs from « Yes, one row each » and needs the owner's acceptance.**
+  - Local TLS: a local process could forge its address and avoid the login quota. Forwarded headers are never read now.
+  - Backup: a failed backup deletes its partial archives and `expire` also finds interrupted ones; a Docker error is no longer read as "volume absent", and only an empty volume is written to.
+  - Import: the malware scan runs before the PDF parser.
+- **Evidence** (`data/phase7/s4/p07/`, local):
+  - Full regression, S1 stores down (`PYTHONPATH=src;.;scripts/phase1`, `pytest tests/ --ignore=tests/test_s4_contracts.py`): **2058 passed, 91 skipped, 0 failed, 0 errors**, 280.08 s (`pytest-full-03.xml`, `3df66ddb7425d549…`). Skips: 89 live-store tests, 1 file symlink, 1 real scanner (run separately).
+  - Two earlier full runs are kept: `pytest-full-01.xml` (5 failed) and `-02.xml` (1 failed). Four failures were fixtures behind approved changes (fake settings without `ca_file`, a 9 MB photo now under the 10 MB limit); their assertions are unchanged.
+  - The fifth, `test_real_cpu_probe_protocol_reuses_both_loaded_assets`, failed in both, was not changed and passed in run 03. It also failed in the P08 regression, which has none of these changes. Probable cause: the memory admission check refused the load while other programs used the memory. Not proven.
+  - Restore drill on isolated stores: 9/9 (`drill-05/drill.json`, `4a1e91b48c807de9…`): logical backup 5.2 s and restore 5.4 s, volume backup 13.3 s and restore 8.5 s; n = 1, 3 pages, synthetic vectors. `drill-01` (MinIO volume owned by root) and `drill-04` (`EXTRACTION_FAILED`; memory nearly exhausted, cause not proven) stay FAILED.
+  - TLS with real Keycloak and proxy: 14/14 after the review fixes (`tls-02/`, `d82a26963f833ac0…`), with an HTTP client, not a browser. Real ClamAV: clean file accepted, EICAR refused (`malware-live-02.xml`).
+- **Not done:** live S1/S2/S3. The PC was shut down at 18:07 and Docker Desktop did not start again. The Qdrant and MinIO client changes are therefore checked only by unit tests and by the drill.
+- **Limits:** `scripts/phase7/SECURITY_OPS.md` §5. P07 is not complete. No push, PR or merge. Application code modified: YES.

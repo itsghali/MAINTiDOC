@@ -101,7 +101,8 @@ class TicketDrafts:
         self.locks.mkdir(exist_ok=True)
 
     def _service(self, identity):
-        return CreationService(self.database, identity.maintenance_user, clock=lambda: self.clock())
+        return CreationService(self.database, identity.maintenance_user, clock=lambda: self.clock(),
+                               codec=self.governance.codec)
 
     def _subject_keys(self, subject):
         return [hmac_digest(key, 'ticket-owner:', subject) for key in self.governance.verify_hmac_keys]
@@ -249,8 +250,9 @@ class TicketDrafts:
                 current = service.preview(draft_id)
                 if request.displayed != current:
                     raise MaintenanceError('DRAFT_CONFLICT')
-                receipt = WorkflowService(Bridge(self.database, identity.maintenance_user), None, None).completed(
-                    dict(draft_id=draft_id))
+                bridge = Bridge(self.database, identity.maintenance_user)
+                bridge.service = service  # Same encrypted view of the draft.
+                receipt = WorkflowService(bridge, None, None).completed(dict(draft_id=draft_id))
                 if receipt is not None:
                     return receipt
                 ticket = current.ticket.model_dump()
@@ -324,11 +326,17 @@ class TicketDrafts:
         return self._delete(lambda db: self._owned_ids(db, subject))
 
     def export_subject(self, subject):
+        def text(row):
+            try:
+                return CreationService(self.database, row['maintenance_user'],
+                                       codec=self.governance.codec)._ticket(row).model_dump()
+            except (MaintenanceError, ValidationError):
+                return '<unreadable>'  # Clear (pre-P07) or damaged: reported, never exported as if verified.
         with public_errors(), self._storage() as db:
             return [dict(draft_id=r['id'], status=r['status'], revision=r['revision'], expires=r['expires'],
                          maintenance_user=r['maintenance_user'], groups=json.loads(r['groups_json']),
                          source_conversation_id=r['source_conversation_id'], source_turn_id=r['source_turn_id'],
-                         ticket={k: r[k] for k in ('equipment_id', 'title', 'description')}, ticket_id=r['ticket_id'])
+                         ticket=text(r), ticket_id=r['ticket_id'])
                     for draft_id in self._owned_ids(db, subject)
                     for r in db.execute('SELECT * FROM drafts d JOIN http_drafts h ON h.draft_id=d.id '
                                         'LEFT JOIN creation_receipts c ON c.idempotency_key=d.id WHERE d.id=?', (draft_id,))]

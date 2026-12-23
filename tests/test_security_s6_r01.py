@@ -45,7 +45,7 @@ async def test_r01_photos_rejects_oversize_content_length_without_reading_body(t
         'type': 'http',
         'method': 'POST',
         'path': '/api/v1/photos',
-        'headers': [(b'authorization', b'Bearer tok'), (b'content-length', b'9000000')],
+        'headers': [(b'authorization', b'Bearer tok'), (b'content-length', b'10000001')],
         'client': ('127.0.0.1', 50000),
     }
     await app(scope, receive, send)

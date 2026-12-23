@@ -11,7 +11,8 @@ def main():
     folder=args.evidence_dir;out=folder/'existing-point-integrity.json'
     if out.exists():raise FileExistsError('Preserve evidence')
     manifest=json.loads((folder/'initial-index.json').read_text())
-    pid=next(iter(manifest['vectors']['text']));store=VectorStore(os.environ.get('MAINTIDOC_PHASE1_QDRANT','http://127.0.0.1:6337'));name=COLLECTIONS['text'][0]
+    env=dict(line.split('=',1) for line in (Path(__file__).resolve().parents[2]/'.env.s1').read_text().splitlines() if '=' in line)
+    pid=next(iter(manifest['vectors']['text']));store=VectorStore(os.environ.get('MAINTIDOC_PHASE1_QDRANT','http://127.0.0.1:6337'),api_key=env.get('QDRANT_API_KEY'));name=COLLECTIONS['text'][0]
     before=store.client.retrieve(name,ids=[pid],with_payload=True,with_vectors=True)[0]
     element=dict(before.payload);element.pop('index_id');element.pop('vector_sha256')
     try:

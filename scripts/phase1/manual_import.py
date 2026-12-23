@@ -9,6 +9,8 @@ import tempfile
 import uuid
 from zoneinfo import ZoneInfo
 
+import malware_scan
+
 ROOT = Path(__file__).resolve().parents[2]
 DEFAULT_MAINTENANCE = "data/benchmarks/maintenance"
 
@@ -37,7 +39,8 @@ class ManualImportError(Exception):
     """Safe public codes, never raw parser/storage exceptions."""
 
 
-def inspect_pdf(raw, filename):
+def inspect_pdf(raw, filename, scan=lambda raw: None):
+    """``scan`` runs after the name, size and type checks and before the PDF parser sees the bytes."""
     if not isinstance(filename, str):
         raise ManualImportError("INVALID_PDF")
     name = filename.replace("\\", "/").rsplit("/", 1)[-1]
@@ -48,6 +51,10 @@ def inspect_pdf(raw, filename):
         raise ManualImportError("TOO_LARGE")
     if not raw.startswith(b"%PDF-"):
         raise ManualImportError("INVALID_PDF")
+    try:
+        scan(raw)
+    except malware_scan.MalwareRefusal as refusal:
+        raise ManualImportError(str(refusal)) from None
     import pymupdf
     try:
         with pymupdf.open(stream=raw, filetype="pdf") as pdf:
@@ -100,7 +107,7 @@ def catalogue_lock(directory):
 def register_pdf(raw, filename, authorized, root=ROOT):
     if authorized is not True:
         raise ManualImportError("AUTHORIZATION_REQUIRED")
-    inspection = inspect_pdf(raw, filename)
+    inspection = inspect_pdf(raw, filename, scan=malware_scan.check)  # Opt-in malware scan.
     directory = (root / MAINTENANCE).resolve()
     try:
         with catalogue_lock(directory):

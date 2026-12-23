@@ -55,7 +55,7 @@ async def test_r05_governed_http_rejections_include_security_headers(tmp_path):
     app = GovernedHTTP(inner, governance=gov)
     await app({
         'type': 'http', 'method': 'POST', 'path': '/api/v1/photos',
-        'headers': [(b'authorization', b'Bearer tok'), (b'content-length', b'9000000')],
+        'headers': [(b'authorization', b'Bearer tok'), (b'content-length', b'11000000')],
         'scheme': 'http', 'client': ('127.0.0.1', 1),
     }, receive, send)
     assert msgs[0]['status'] == 413

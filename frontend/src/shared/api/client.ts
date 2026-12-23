@@ -37,10 +37,11 @@ const ERROR_MESSAGES: Record<string, string> = {
   ACCESS_DENIED: 'Accès refusé sous vos droits actuels.',
   USER_REQUEST_ACTIVE: 'Une demande est déjà en cours pour votre compte.',
   USER_QUOTA_EXCEEDED: 'Quota utilisateur atteint. Réessayez plus tard.',
+  RATE_LIMITED: 'Trop de demandes en une minute. Réessayez dans une minute.',
   JOB_CAPACITY_EXCEEDED: 'File de traitement pleine. Réessayez dans un instant.',
   CONVERSATION_CONFLICT: 'Conflit de requête détecté pour cet identifiant de tour.',
   INVALID_IMAGE: 'Photographie invalide (JPEG, PNG ou WEBP attendu).',
-  RESOURCE_LIMIT: 'Limite de taille ou de ressource dépassée (8 Mo maximum).',
+  RESOURCE_LIMIT: 'Limite de taille ou de ressource dépassée (10 Mo maximum).',
   UNTRUSTED_DATA: 'Contenu rejeté par la garde de sécurité.',
   SENSITIVE_DATA: 'Donnée sensible bloquée par la garde de sécurité.',
   EXECUTION_CANCELLED: 'Demande annulée.',
@@ -227,8 +228,8 @@ export class MaintidocApiClient {
   }
 
   uploadPhoto(file: File): Promise<{ id: string; sha256: string }> {
-    if (file.size > 8_000_000) {
-      throw new ApiClientError('Photographie trop volumineuse (8 Mo maximum).', 413, 'RESOURCE_LIMIT');
+    if (file.size > 10_000_000) {
+      throw new ApiClientError('Photographie trop volumineuse (10 Mo maximum).', 413, 'RESOURCE_LIMIT');
     }
     return this.request<{ id: string; sha256: string }>('/api/v1/photos', {
       method: 'POST',

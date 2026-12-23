@@ -13,7 +13,9 @@ from maintidoc.maintenance.client import connect, read
 from maintidoc.maintenance.contracts import MaintenanceError, ReadArguments
 from pydantic import ValidationError,BaseModel,ConfigDict,Field
 from maintidoc.ingestion.model import IngestionError
+from .http import PHOTO_BYTES
 from .identity import Authenticator, SecurityError, Settings
+from .roles import INFERENCE, ROUTES, require, route_key
 
 log = logging.getLogger('maintidoc.security')
 
@@ -99,8 +101,9 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
     async def security_error(request, error):
         # Fixed codes only: never URL, identity, exception text, JWT or content.
         log.info('access_result status=%s code=%s', error.status, error.code)
-        return JSONResponse({'error': {'code': error.code}}, status_code=error.status,
-                            headers={'WWW-Authenticate': 'Bearer'} if error.status == 401 else {})
+        extra = ({'WWW-Authenticate': 'Bearer'} if error.status == 401
+                 else {'Retry-After': '60'} if error.code == 'RATE_LIMITED' else {})
+        return JSONResponse({'error': {'code': error.code}}, status_code=error.status, headers=extra)
 
     @app.exception_handler(RequestValidationError)
     async def invalid_request(request, error):
@@ -121,6 +124,16 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
         return JSONResponse({'error':body},status_code=status)
 
     async def access(request: Request):
+        current = await authenticated(request)
+        key = route_key(request)
+        require(current.identity.roles, ROUTES.get(key))
+        if governance is not None:
+            # Per-minute limits come first, so a refused burst reaches neither stores nor models.
+            await anyio.to_thread.run_sync(governance.reserve, current.identity.subject,
+                                           'inference_per_minute' if key in INFERENCE else 'navigation_per_minute')
+        return current
+
+    async def authenticated(request: Request):
         values = request.headers.getlist('authorization')
         if sessions is not None and request.cookies.get('maintidoc_session'):
             if values:raise SecurityError('AUTHENTICATION_REQUIRED',401)
@@ -373,7 +386,7 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
             data=bytearray()
             async for chunk in request.stream():
                 data.extend(chunk)
-                if len(data)>8_000_000:raise SecurityError('RESOURCE_LIMIT',413)
+                if len(data)>PHOTO_BYTES:raise SecurityError('RESOURCE_LIMIT',413)
             value=await anyio.to_thread.run_sync(documentary.photos.put,current.identity.subject,bytes(data))
             await anyio.to_thread.run_sync(guard,current)
             return value
@@ -440,7 +453,8 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
 
         def require_privacy_admin(current):
             guard(current)
-            if 'responsable_maintenance' not in current.identity.roles or current.identity.subject not in admin_subjects:
+            require(current.identity.roles, 'privacy_admin')
+            if current.identity.subject not in admin_subjects:
                 raise SecurityError('ACCESS_DENIED', 403)
             governance.reserve(current.identity.subject, 'requests')
 

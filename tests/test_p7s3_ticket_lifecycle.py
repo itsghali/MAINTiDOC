@@ -92,10 +92,11 @@ def test_purge_removes_a_draft_left_without_owner_by_a_crash(env):
 def test_purged_text_does_not_remain_in_the_database_file(env):
     marker = 'DEMO FICTIF phrase témoin 7f3a'
     preview = draft(env, description=marker)
-    assert marker.encode() in env.database.read_bytes()
+    [(envelope,)] = rows(env, 'SELECT description FROM drafts')
+    assert marker.encode() not in env.database.read_bytes() and envelope[-60:].encode() in env.database.read_bytes()
     expire(env, preview)
     env.service.purge_expired()
-    assert marker.encode() not in env.database.read_bytes()
+    assert envelope[-60:].encode() not in env.database.read_bytes()
 
 
 def test_text_shortened_by_an_edit_does_not_remain_in_the_database_file(env):

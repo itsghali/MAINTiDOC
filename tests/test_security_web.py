@@ -215,7 +215,7 @@ def test_photo_is_bound_to_owner_encrypted_and_strips_metadata(tmp_path):
     with pytest.raises(IngestionError,match='ACCESS_DENIED'):photos.read('bob',saved['sha256'])
 
 
-@pytest.mark.parametrize('raw',[b'not-image',b'',b'x'*8_000_001])
+@pytest.mark.parametrize('raw',[b'not-image',b'',b'x'*10_000_001])
 def test_bad_photo_payload_refused(tmp_path,raw):
     photos=Photos(tmp_path,Fernet.generate_key().decode())
     with pytest.raises(IngestionError):photos.put('alice',raw)

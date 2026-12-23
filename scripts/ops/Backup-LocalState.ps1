@@ -32,6 +32,10 @@ param(
 
     [switch]$SkipModels,
 
+    # data/**/private holds live keys, credentials, web sessions, photos and ticket drafts. Their retention is one
+    # hour (P5-S5), so a backup leaves them out unless this switch is given.
+    [switch]$IncludePrivateRuntime,
+
     [switch]$DryRun,
 
     [switch]$Force,
@@ -78,7 +82,8 @@ function Copy-AndVerifyTree {
     param(
         [Parameter(Mandatory = $true)][string]$SourceDir,
         [Parameter(Mandatory = $true)][string]$DestDir,
-        [Parameter(Mandatory = $true)][string]$ManifestPath
+        [Parameter(Mandatory = $true)][string]$ManifestPath,
+        [string[]]$ExcludeDirs = @()
     )
 
     if (-not (Test-Path -LiteralPath $SourceDir)) {
@@ -94,6 +99,7 @@ function Copy-AndVerifyTree {
     New-Item -ItemType Directory -Force -Path $DestDir | Out-Null
     Write-Host "Copying $SourceDir -> $DestDir ..."
     $roboArgs = @($SourceDir, $DestDir, '/E', '/COPY:DAT', '/R:2', '/W:2', '/NP', '/NFL', '/NDL')
+    if ($ExcludeDirs.Count -gt 0) { $roboArgs += '/XD'; $roboArgs += $ExcludeDirs }
     & robocopy @roboArgs | Out-Null
     if ($LASTEXITCODE -ge 8) {
         throw "robocopy failed for '$SourceDir' with exit code $LASTEXITCODE."
@@ -101,7 +107,10 @@ function Copy-AndVerifyTree {
 
     Write-Host "Verifying SHA-256 hashes for $SourceDir ..."
     $sourceRootResolved = (Resolve-Path -LiteralPath $SourceDir).Path.TrimEnd('\')
-    $srcFiles = @(Get-ChildItem -LiteralPath $sourceRootResolved -Recurse -File)
+    $srcFiles = @(Get-ChildItem -LiteralPath $sourceRootResolved -Recurse -File | Where-Object {
+            $folders = @((Split-Path -Parent $_.FullName.Substring($sourceRootResolved.Length).TrimStart('\')) -split '\\')
+            -not @($folders | Where-Object { $ExcludeDirs -contains $_ }).Count
+        })
     $rows = New-Object System.Collections.Generic.List[string]
     $rows.Add("relative_path`tsize_bytes`tsource_sha256`tdest_sha256`tstatus")
     $mismatches = 0
@@ -238,7 +247,11 @@ $results = [ordered]@{
 $results.trees += Copy-AndVerifyTree -SourceDir $docsDir -DestDir (Join-Path $backupRoot 'docs') -ManifestPath (Join-Path $backupRoot 'docs-sha256.tsv')
 
 # 2. data/
-$results.trees += Copy-AndVerifyTree -SourceDir $dataDir -DestDir (Join-Path $backupRoot 'data') -ManifestPath (Join-Path $backupRoot 'data-sha256.tsv')
+$privateDirs = if ($IncludePrivateRuntime) { @() } else { @('private') }
+if (-not $IncludePrivateRuntime) {
+    Write-Host "Leaving out every 'private' folder under data/ (keys, credentials, sessions). Use -IncludePrivateRuntime to copy them."
+}
+$results.trees += Copy-AndVerifyTree -SourceDir $dataDir -DestDir (Join-Path $backupRoot 'data') -ManifestPath (Join-Path $backupRoot 'data-sha256.tsv') -ExcludeDirs $privateDirs
 
 # 3. Docker volumes (stop running MAINTiDOC Compose stacks before export, always restart in finally)
 $volOutDir = Join-Path $backupRoot 'docker-volumes'

@@ -32,7 +32,7 @@ def test_keycloak_reuses_transport_but_introspects_each_time(monkeypatch):
 
     monkeypatch.setattr('maintidoc.security.oidc.httpx.Client', factory)
     provider = Keycloak(SimpleNamespace(issuer='http://127.0.0.1:18507'),
-                        SimpleNamespace(client_id='fixture', client_secret='private'))
+                        SimpleNamespace(client_id='fixture', client_secret='private', ca_file=None))
     try:
         provider.active('token')
         active = False
@@ -59,7 +59,7 @@ def test_keycloak_transport_initialization_is_single_under_parallel_calls(monkey
 
     monkeypatch.setattr('maintidoc.security.oidc.httpx.Client', factory)
     provider = Keycloak(SimpleNamespace(issuer='http://127.0.0.1:18507'),
-                        SimpleNamespace(client_id='fixture', client_secret='private'))
+                        SimpleNamespace(client_id='fixture', client_secret='private', ca_file=None))
     try:
         with ThreadPoolExecutor(max_workers=12) as pool:
             assert list(pool.map(provider.active, ['token'] * 24)) == [None] * 24

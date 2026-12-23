@@ -4,6 +4,7 @@ services:
     environment:
       QDRANT__CLUSTER__ENABLED: "false"
       QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?required}
     ports: ["127.0.0.1:6337:6333"]
     volumes: ["vectors:/qdrant/storage"]
 volumes:

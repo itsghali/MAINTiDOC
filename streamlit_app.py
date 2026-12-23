@@ -74,6 +74,8 @@ def importer():
                     "TOO_LARGE": "Le PDF dépasse la limite de 50 Mo.",
                     "IMAGE_TOO_LARGE": "La photo dépasse la limite de 20 Mo.",
                     "TOO_MANY_PAGES": "Le PDF dépasse la limite de 500 pages.",
+                    "MALWARE_DETECTED": "PDF refusé : l’analyse antivirus a signalé ce fichier. Rien n’a été enregistré.",
+                    "MALWARE_SCAN_UNAVAILABLE": "Analyse antivirus activée mais indisponible : import refusé, rien n’a été enregistré.",
                     "BUSY": "Un import est déjà en cours. Réessaie dans un instant.",
                 }
                 st.error(messages.get(str(error), "Fichier refusé : utilise un PDF lisible ou une photo JPG/PNG valide."))

@@ -114,7 +114,7 @@ class Recovery:
                     url=self.index.vectors.url.rstrip('/')+'/collections/'+quote(name,safe='')+'/snapshots/'+quote(snap.name,safe='')
                     from maintidoc.security import outbound
                     outbound.url(url)
-                    with httpx.stream('GET',url,timeout=120,trust_env=False,follow_redirects=False) as response:
+                    with httpx.stream('GET',url,headers=self.index.vectors.headers,timeout=120,trust_env=False,follow_redirects=False) as response:
                         response.raise_for_status()
                         with path.open('xb') as f:
                             for block in response.iter_bytes():f.write(block)
@@ -208,9 +208,9 @@ class Recovery:
             if doc in blocked:continue
             manifest=dict(run['manifest'],authorized_groups=groups[key])
             if snapshot:
-                for kind,(name,_) in COLLECTIONS.items():
+                for kind in COLLECTIONS:
                     filt=models.Filter(must=[models.FieldCondition(key='index_id',match=models.MatchValue(value=run['index_id']))])
-                    self.index.vectors.client.set_payload(name,{'authorized_groups':groups[key]},points=filt,wait=True)
+                    self.index.vectors.set_payload(kind,{'authorized_groups':groups[key]},filt)
                 if run['status'] in ('ACTIVE','RETIRED'):
                     report={'elements':self.ingestion.database.elements(run['extraction_generation'])}
                     for kind,(name,_) in COLLECTIONS.items():

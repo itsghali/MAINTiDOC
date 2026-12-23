@@ -20,6 +20,7 @@ from .contracts import EquipmentId, MaintenanceError, StrictModel, Text, Ticket
 from .store import initialize_demo
 
 APPROVAL_TTL_SECONDS = 300  # Local candidate policy, not a PDF requirement.
+SEALED_TITLE = 'sealed-v1'  # P7-S4 P07: title and description are one encrypted envelope in ``description``.
 
 
 class TicketPayload(StrictModel):
@@ -59,6 +60,10 @@ def fingerprint(owner, draft_id, revision, payload):
     return hashlib.sha256(json.dumps(value, ensure_ascii=False, sort_keys=True, separators=(',', ':')).encode('utf-8')).hexdigest()
 
 
+def sealed(row):
+    return row['title'] == SEALED_TITLE and row['description'].startswith('fernet-v1:')
+
+
 def initialize_creation_demo(database: Path):
     """New dedicated demonstration only; never migrate/overwrite S1 evidence."""
     initialize_demo(database)
@@ -85,12 +90,46 @@ def initialize_creation_demo(database: Path):
 
 
 class CreationService:
-    def __init__(self, database: Path, user_id: str, *, clock=time.time):
+    """``codec`` (security.storage.StorageCodec) encrypts draft text at rest.
+
+    With a codec, a draft stored in clear is refused, never read. Without one,
+    a sealed draft cannot be displayed or approved, but ``create`` still works:
+    the MCP process needs no key, because the approval holds the content hash.
+    """
+    def __init__(self, database: Path, user_id: str, *, clock=time.time, codec=None):
         if not isinstance(user_id, str) or not user_id or len(user_id) > 100:
             raise ValueError('Invalid trusted launch identity')
         self.database = Path(database).resolve()
         self.user_id = user_id
         self.clock = clock
+        self.codec = codec
+
+    def _seal(self, draft_id, revision, ticket):
+        """Stored (title, description). The envelope is bound to its draft, owner and revision."""
+        if self.codec is None:
+            return ticket.title, ticket.description
+        return SEALED_TITLE, self.codec.encode(dict(kind='ticket-draft-v1', draft_id=draft_id, owner=self.user_id,
+                                                    revision=revision, ticket=ticket.model_dump()))
+
+    def _ticket(self, row):
+        if self.codec is None:
+            if sealed(row):
+                raise MaintenanceError('STORAGE_INVALID')
+            return TicketPayload(**{k: row[k] for k in ('equipment_id', 'title', 'description')})
+        if not sealed(row):
+            raise MaintenanceError('STORAGE_INVALID')  # Never read a clear draft silently.
+        from maintidoc.ingestion.model import IngestionError
+        try:
+            value = self.codec.decode(row['description'])
+        except IngestionError:
+            raise MaintenanceError('STORAGE_INVALID') from None
+        bound = dict(kind='ticket-draft-v1', draft_id=row['id'], owner=row['owner'], revision=row['revision'])
+        if not isinstance(value, dict) or {k: value.get(k) for k in bound} != bound:
+            raise MaintenanceError('STORAGE_INVALID')
+        ticket = TicketPayload.model_validate(value.get('ticket'))
+        if ticket.equipment_id != row['equipment_id']:
+            raise MaintenanceError('STORAGE_INVALID')
+        return ticket
 
     @contextmanager
     def transaction(self):
@@ -135,7 +174,7 @@ class CreationService:
         return row
 
     def _preview(self, db, row):
-        ticket = TicketPayload(**{k: row[k] for k in ('equipment_id', 'title', 'description')})
+        ticket = self._ticket(row)
         return Preview(draft_id=row['id'], revision=row['revision'], ticket=ticket,
                        content_sha256=fingerprint(self.user_id, row['id'], row['revision'], ticket.model_dump()),
                        authority_epoch=db.execute('SELECT authority_epoch FROM approval_policy').fetchone()[0])
@@ -149,7 +188,7 @@ class CreationService:
         with self.transaction() as db:
             self.authorize(db, ticket.equipment_id)
             db.execute('INSERT INTO drafts VALUES (?,?,?,?,?,?,?)',
-                       (draft_id, self.user_id, ticket.equipment_id, ticket.title, ticket.description, 0, 'pending'))
+                       (draft_id, self.user_id, ticket.equipment_id, *self._seal(draft_id, 0, ticket), 0, 'pending'))
             return self._preview(db, self.draft(db, draft_id))
 
     def preview(self, draft_id: str) -> Preview:
@@ -167,7 +206,7 @@ class CreationService:
                 raise MaintenanceError('DRAFT_CONFLICT')
             self.authorize(db, ticket.equipment_id)
             db.execute('UPDATE drafts SET equipment_id=?,title=?,description=?,revision=revision+1 WHERE id=?',
-                       (ticket.equipment_id, ticket.title, ticket.description, draft_id))
+                       (ticket.equipment_id, *self._seal(draft_id, row['revision'] + 1, ticket), draft_id))
             db.execute('UPDATE approvals SET revoked=1 WHERE draft_id=?', (draft_id,))
             return self._preview(db, self.draft(db, draft_id))
 
@@ -208,15 +247,20 @@ class CreationService:
             if approval is None or approval['revoked'] != 0:
                 raise MaintenanceError('APPROVAL_INVALID')
             row = self.draft(db, approval['draft_id'])
-            current = self._preview(db, row)
-            if (current.ticket.model_dump() != payload or current.content_sha256 != approval['content_sha']
-                    or current.revision != approval['revision'] or current.authority_epoch != approval['authority_epoch']):
+            # The approval holds the hash of the exact displayed content, so a sealed draft is
+            # checked without its key; a clear draft (Phase 4 workflow) is also compared directly.
+            content_sha = fingerprint(self.user_id, row['id'], row['revision'], payload)
+            epoch = db.execute('SELECT authority_epoch FROM approval_policy').fetchone()[0]
+            unchanged = (row['equipment_id'] == args.equipment_id if sealed(row)
+                         else self._ticket(row).model_dump() == payload)
+            if (not unchanged or content_sha != approval['content_sha']
+                    or row['revision'] != approval['revision'] or epoch != approval['authority_epoch']):
                 raise MaintenanceError('APPROVAL_INVALID')
             # This stable server-side key is resolved from the token; no PDF signature change.
             key = row['id']
             receipt = db.execute('SELECT * FROM creation_receipts WHERE idempotency_key=?', (key,)).fetchone()
             if receipt is not None:
-                if receipt['owner'] != self.user_id or receipt['content_sha'] != current.content_sha256 or row['status'] != 'created':
+                if receipt['owner'] != self.user_id or receipt['content_sha'] != content_sha or row['status'] != 'created':
                     raise MaintenanceError('STORAGE_INVALID')
                 saved = db.execute('SELECT * FROM tickets WHERE ticket_id=?', (receipt['ticket_id'],)).fetchone()
                 if saved is None or any(saved[k] != payload[k] for k in payload):
@@ -232,7 +276,7 @@ class CreationService:
             db.execute('INSERT INTO tickets VALUES (?,?,?,?,?)',
                        (ticket_id, args.equipment_id, args.title, args.description, 'open'))
             db.execute('INSERT INTO creation_receipts VALUES (?,?,?,?)',
-                       (key, self.user_id, current.content_sha256, ticket_id))
+                       (key, self.user_id, content_sha, ticket_id))
             db.execute("UPDATE drafts SET status='created' WHERE id=?", (key,))
             return CreationResult(equipment_id=args.equipment_id,
                                   ticket=Ticket(ticket_id=ticket_id, title=args.title, description=args.description, status='open'),

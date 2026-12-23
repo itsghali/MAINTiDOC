@@ -1,9 +1,13 @@
 import time
 import uuid
+import warnings
 import httpx
 from qdrant_client import QdrantClient, models
 from maintidoc.ingestion.model import IngestionError, canonical
 from .model import vector_hash
+
+# The key crosses loopback only; `outbound` refuses any other plain-HTTP destination.
+warnings.filterwarnings('ignore',message='Api key is used with an insecure connection')
 
 COLLECTIONS={'text':('maintidoc_text_chunks',1024),'visual':('maintidoc_visual_assets',512)}
 FILTER_FIELDS=('document_id','version','generation_id','index_id','authorized_groups','element_id','equipment_type','element_type')
@@ -24,11 +28,12 @@ def selector(index_id,doc,version,generation,groups,element_ids=None):
 
 
 class VectorStore:
-    def __init__(self,url='http://127.0.0.1:6337'):
+    def __init__(self,url='http://127.0.0.1:6337',*,api_key=None):
         from maintidoc.security import outbound
         outbound.url(url)
         self.url=url
-        self.client=QdrantClient(url=url,timeout=15,check_compatibility=True,
+        self.headers={'api-key':api_key} if api_key else {}
+        self.client=QdrantClient(url=url,api_key=api_key or None,timeout=15,check_compatibility=True,
             **({'trust_env':False,'follow_redirects':False} if outbound.enabled() else {}))
 
     def initialize(self):
@@ -88,8 +93,9 @@ class VectorStore:
                     points,offset=self.client.scroll(name,scroll_filter=filter_,limit=256,offset=offset,
                                                      with_payload=True,with_vectors=with_vectors)
                     break
-                except (httpx.TransportError, OSError):
-                    if attempt:
+                except Exception as error:
+                    # A read is safe to repeat; qdrant-client wraps its timeouts (see set_payload).
+                    if attempt or not _transport_failure(error):
                         raise
                     time.sleep(0.05)
             result.extend(points)

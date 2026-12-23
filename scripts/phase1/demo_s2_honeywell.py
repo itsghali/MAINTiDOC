@@ -6,7 +6,7 @@ from pathlib import Path
 from maintidoc.ingestion import Config,Principal,IngestionError,IngestionService
 from maintidoc.ingestion.storage import Postgres,Objects
 from maintidoc.indexing.service import IndexService
-from maintidoc.indexing.vectors import COLLECTIONS
+from maintidoc.indexing.vectors import COLLECTIONS,VectorStore
 
 ROOT=Path(__file__).resolve().parents[2]
 
@@ -23,7 +23,7 @@ def main():
     ing=IngestionService(db,objects,{'reader':Principal(frozenset({'honeywell_a'})),
         'other':Principal(frozenset({'honeywell_b'}))},{'honeywell_a','honeywell_b'},
         {'honeywell_ffm_validation'},Config(max_pages=100,**runtime))
-    index=IndexService(ing);index_id=manifest['index_id']
+    index=IndexService(ing,VectorStore(api_key=env.get('QDRANT_API_KEY')));index_id=manifest['index_id']
     counts={kind:len(index.read('reader',index_id,kind)) for kind in COLLECTIONS}
     assert counts==manifest['counts']
     denied=[]

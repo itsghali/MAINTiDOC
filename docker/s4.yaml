@@ -14,7 +14,7 @@ services:
       timeout: 3s
       retries: 20
   minio:
-    image: maintidoc-minio:s1-20251015
+    image: maintidoc-minio:s1-20251015-uid1000
     user: "1000:1000"
     cap_drop: ["ALL"]
     security_opt: ["no-new-privileges:true"]
@@ -30,6 +30,7 @@ services:
     environment:
       QDRANT__CLUSTER__ENABLED: "false"
       QDRANT__TELEMETRY_DISABLED: "true"
+      QDRANT__SERVICE__API_KEY: ${QDRANT_API_KEY:?required}
     ports: ["127.0.0.1:${MAINTIDOC_S4_QDRANT_PORT:-16347}:6333"]
     volumes: ["vectors:/qdrant/storage"]
 volumes:

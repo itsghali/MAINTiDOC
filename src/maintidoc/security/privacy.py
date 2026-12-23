@@ -13,6 +13,7 @@ import sqlite3
 import sys
 import time
 
+from .governance import EXPIRED_USAGE
 from .identity import SecurityError, read_json
 
 log = logging.getLogger('maintidoc.security.privacy')
@@ -99,8 +100,7 @@ def purge_runtime(
             )
             eligible_audit = conn.execute('SELECT count(*) FROM audit WHERE ts<=?', (audit_cutoff,)).fetchone()[0]
             eligible_usage = conn.execute(
-                'SELECT count(*) FROM usage WHERE (window+1)*?<=?',
-                (governance.policy.window_seconds, audit_cutoff),
+                'SELECT count(*) FROM usage WHERE ' + EXPIRED_USAGE, governance.expired_usage(cutoff_now),
             ).fetchone()[0]
             eligible_res = conn.execute(
                 'SELECT count(*) FROM reservations WHERE expires<=?', (cutoff_now,)
@@ -112,8 +112,7 @@ def purge_runtime(
                     deleted_jobs = conn.execute('DELETE FROM jobs WHERE expires<=?', (cutoff_now,)).rowcount
                 deleted_audit = conn.execute('DELETE FROM audit WHERE ts<=?', (audit_cutoff,)).rowcount
                 deleted_usage = conn.execute(
-                    'DELETE FROM usage WHERE (window+1)*?<=?',
-                    (governance.policy.window_seconds, audit_cutoff),
+                    'DELETE FROM usage WHERE ' + EXPIRED_USAGE, governance.expired_usage(cutoff_now),
                 ).rowcount
                 deleted_res = conn.execute('DELETE FROM reservations WHERE expires<=?', (cutoff_now,)).rowcount
 

@@ -15,6 +15,12 @@ from .storage import StorageCodec,parse_hmac_keys,hmac_digest
 from .artifacts import private_execution
 
 
+PER_MINUTE=frozenset({'navigation_per_minute','inference_per_minute'})
+# A past minute no longer limits anything: its counter is removed at once, so no per-minute activity trace is kept.
+EXPIRED_USAGE="CASE WHEN kind LIKE '%_per_minute' THEN window<?3 ELSE (window+1)*?1<=?2 END"
+KINDS=frozenset({'requests','models','mcp','gpu','photos','logins'})|PER_MINUTE
+
+
 class Policy(BaseModel):
     model_config=ConfigDict(strict=True,extra='forbid')
     retention_seconds:int=Field(default=3600,ge=60,le=86400)
@@ -26,6 +32,8 @@ class Policy(BaseModel):
     gpu:int=Field(default=24,ge=1,le=1000)
     photos:int=Field(default=12,ge=1,le=1000)
     logins:int=Field(default=30,ge=1,le=1000)
+    navigation_per_minute:int=Field(default=120,ge=1,le=10000)
+    inference_per_minute:int=Field(default=10,ge=1,le=1000)
     max_http:int=Field(default=16,ge=1,le=64)
     max_payload_bytes:int=Field(default=2_000_000,ge=10000,le=8_000_000)
     max_store_bytes:int=Field(default=268_435_456,ge=4_194_304,le=1_073_741_824)
@@ -66,18 +74,18 @@ class Governance:
             if self._is_erased(conn,subject):
                 raise SecurityError('ACCESS_DENIED',403)
     def reserve(self,subject,kind,count=1,*,reservation=None):
-        if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
+        if kind not in KINDS or type(count) is not int or count<1:
             raise SecurityError('INVALID_ARGUMENTS',422)
         with self.db() as conn:self._reserve(conn,subject,kind,count,reservation=reservation)
     def _reserve(self,conn,subject,kind,count=1,*,reservation=None):
-        if kind not in {'requests','models','mcp','gpu','photos','logins'} or type(count) is not int or count<1:
+        if kind not in KINDS or type(count) is not int or count<1:
             raise SecurityError('INVALID_ARGUMENTS',422)
-        now=int(time.time());window=now//self.policy.window_seconds;actor=self.actor(subject)
+        now=int(time.time());window=now//(60 if kind in PER_MINUTE else self.policy.window_seconds);actor=self.actor(subject)
         if self._is_erased(conn,subject):
             raise SecurityError('ACCESS_DENIED',403)
         if reservation and conn.execute('SELECT 1 FROM reservations WHERE id=?',(reservation,)).fetchone():return
         row=conn.execute('SELECT amount FROM usage WHERE actor=? AND kind=? AND window=?',(actor,kind,window)).fetchone()
-        if (row[0] if row else 0)+count>getattr(self.policy,kind):raise SecurityError('USER_QUOTA_EXCEEDED',429)
+        if (row[0] if row else 0)+count>getattr(self.policy,kind):raise SecurityError('RATE_LIMITED' if kind in PER_MINUTE else 'USER_QUOTA_EXCEEDED',429)
         conn.execute('INSERT INTO usage VALUES (?,?,?,?) ON CONFLICT(actor,kind,window) DO UPDATE SET amount=amount+excluded.amount',(actor,kind,window,count))
         if reservation:conn.execute('INSERT INTO reservations VALUES (?,?)',(reservation,now+self.policy.audit_seconds))
     def charge_model(self,owner,kind,count,reservation):
@@ -97,7 +105,7 @@ class Governance:
                     with private_execution():yield target
         except Timeout:raise SecurityError('USER_REQUEST_ACTIVE',429) from None
     def audit(self,subject,operation,status):
-        operations={'profile','documents','source','question','photo','sessions','maintenance','privacy','login','logout','static','conversations','unknown'}
+        operations={'profile','documents','source','question','photo','sessions','maintenance','privacy','login','logout','static','conversations','unknown','refused'}
         if operation not in operations or type(status) is not int or not 100<=status<=599:raise SecurityError('GOVERNANCE_UNAVAILABLE',503)
         now=int(time.time())
         with self.db() as conn:
@@ -108,7 +116,7 @@ class Governance:
                 count-=evicted
                 if count>=10000:
                     need=count-9999
-                    cur=conn.execute("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE operation IN ('unknown','static') ORDER BY ts ASC, rowid ASC LIMIT ?)",(need,))
+                    cur=conn.execute("DELETE FROM audit WHERE id IN (SELECT id FROM audit WHERE operation IN ('refused','unknown','static') ORDER BY operation<>'refused', ts ASC, rowid ASC LIMIT ?)",(need,))
                     done=cur.rowcount or 0
                     evicted+=done;count-=done
                 if count>=10000:
@@ -117,11 +125,12 @@ class Governance:
                     evicted+=cur.rowcount or 0
                 self.audit_evictions+=evicted
             conn.execute('INSERT INTO audit VALUES (?,?,?,?,?)',(uuid.uuid4().hex,now,self.actor(subject) if subject else None,operation,status))
+    def expired_usage(self,now):return self.policy.window_seconds,now-self.policy.audit_seconds,now//60
     def purge(self):
         now=int(time.time())
         with self.db() as conn:
             if conn.execute("SELECT 1 FROM sqlite_master WHERE type='table' AND name='jobs'").fetchone():conn.execute('DELETE FROM jobs WHERE expires<=?',(now,))
             conn.execute('DELETE FROM audit WHERE ts<=?',(now-self.policy.audit_seconds,))
-            conn.execute('DELETE FROM usage WHERE (window+1)*?<=?',(self.policy.window_seconds,now-self.policy.audit_seconds))
+            conn.execute('DELETE FROM usage WHERE '+EXPIRED_USAGE,self.expired_usage(now))
             conn.execute('DELETE FROM reservations WHERE expires<=?',(now,))
         return self.store.purge_expired(now)

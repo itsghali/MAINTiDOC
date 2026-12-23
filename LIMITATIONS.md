@@ -134,3 +134,8 @@ NFR-003 plafond60s obligatoire non appliqué globalement ; dépassements observ�
 Réserves conservées :167tests ciblés et5parcours réels PASS ; latences neuronales128,156–195,422s, médiane empirique149,1485s, p95 empirique195,422s sur4cas de développement, aucune certification globale. Objectif p95<30s et qualité globale non certifiés ; faible contrôle d'ancres S2 (2/6top5), annotations non revues humainement, très petit échantillon visuel et même VLM pour génération/contrôle restent documentés. Poids/VLM, prompts et backend phase1 inchangés.
 
 **Phase3 admissible pour cadrage, NON DÉMARRÉE ; aucune livraison ultérieure validée.** Code applicatif modifié dans cette décision : NON (aucun plafond global60s n'était implémenté) ; tests/modèles relancés : NON. Preuves et révision testée recontrôlées inchangées. Aucun staging/commit/push ; notes privées et décision sauvegardées séparément. Les mentions antérieures de plafond60s obligatoire/écart ouvert ou de phase2 non livrée décrivent l'état historique avant cette instruction.
+
+
+## Sécurité opérationnelle P7-S4 — CHG-0520..0525
+
+Limites détaillées : [SECURITY_OPS.md](scripts/phase7/SECURITY_OPS.md) §5. Principales : sauvegarde réelle non faite faute de disque sain ; TLS testé en local seulement (application et Keycloak), sans TLS pour PostgreSQL, MinIO et Qdrant ; la plupart des anciens volumes MinIO appartiennent encore à root ; index antérieurs exclus de la sauvegarde logique jusqu'à reconstruction. Aucune certification.

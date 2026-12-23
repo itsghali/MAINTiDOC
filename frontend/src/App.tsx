@@ -262,6 +262,11 @@ export function App() {
         }
         return true;
       } catch (err) {
+        if (err instanceof ApiClientError && err.status === 429 && ticketOwnerRef.current !== null) {
+          // A rate limit says nothing about the session: keep it and check again at the next interval.
+          setStatus(err.message);
+          return false;
+        }
         api.clearSession();
         resetAuthenticatedState(err instanceof ApiClientError && (err.status === 0 || err.status >= 500));
         setAuthChecked(true);

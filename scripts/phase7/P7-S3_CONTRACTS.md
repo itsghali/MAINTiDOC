@@ -35,7 +35,7 @@ $env:PYTHONPATH='src'; .venv\Scripts\python.exe -m maintidoc.maintenance.ticket_
 - A draft belongs to the subject, `maintenance_user` and groups that created it. Every call re-checks them and the current MCP permission.
 - The approval token is never sent to the client.
 - **Expiry:** a draft lives for the governance retention (`retention_seconds`, default 3600 s) from its creation; an edit does not extend it. Then every route answers `404 DRAFT_NOT_FOUND` and the periodic purge deletes it. This also ends the HTTP replay of a created draft; the ticket itself stays.
-- **Audit:** each call that reaches a route writes one metadata row (as on every route, a request refused before it, such as a 413 body, writes none), `maintenance` with the response status. A mutation that completed but whose response is then refused (account revoked meanwhile) has a second row with the success status, so the effect stays visible.
+- **Audit:** each call that reaches a route writes one metadata row (since P7-S4, CHG-0521, a request refused before any route, such as a 413 body, writes one `refused` row without subject, address or content), `maintenance` with the response status. A mutation that completed but whose response is then refused (account revoked meanwhile) has a second row with the success status, so the effect stays visible.
 
 ## 3. Schemas
 
@@ -101,11 +101,11 @@ An equipment the user has no right on answers `403`, whether or not it exists.
 
 ## 7. Limits
 
-- Fictional demo database, plain SQLite: drafts are not encrypted. The P5-S5 purge, export and erase functions cover drafts, approvals and receipts (`secure_delete` on). A created ticket is kept: it holds the approved text and no subject identifier.
+- Fictional demo database, SQLite. Since P7-S4 (CHG-0520) the title and description of a draft are encrypted like the sessions; a draft written in clear before is refused. The P5-S5 purge, export and erase functions cover drafts, approvals and receipts (`secure_delete` on). A created ticket is kept: it holds the approved text and no subject identifier.
 - A draft built from an answer is also refused (403) once its source conversation has expired, which can be earlier than the draft's own expiry.
 - The UI keeps a draft in memory only. After a page reload the draft is no longer shown; it stays on the server until it expires, and the user can propose a new one.
 - A draft is refused with 413 when its approve body (compact UTF-8 JSON, as `JSON.stringify` sends it) would exceed the 8192-byte limit. This can happen below 4000 characters with many accents. A client that escapes accents (`\u00e9`) can still get 413 on approve.
 - A stalled MCP process still occupies HTTP slots: one user can hold several with drafts of their own. The 5 s lock wait only shortens this.
 - The 100-ticket check is not atomic across different drafts: simultaneous approvals at the limit can exceed it.
 - If the API process is killed during `approve`, the approval is not revoked before its 300 s expiry; the MCP child may still commit the approved content.
-- Role rules (who may approve: `technicien` or `responsable_maintenance`) are not decided; both may, if MCP permission allows it.
+- Role rules, decided by the owner in P7-S4 (CHG-0521): `technicien` and `responsable_maintenance` may both approve, each only their own drafts and only if the MCP permission allows it.

@@ -58,7 +58,7 @@ def context():
         'empty':Principal(frozenset()),'unknown_group':Principal(frozenset({'unknown'}))}
     ing=IngestionService(db,objects,principals,{'honeywell_a','honeywell_b'},
         {'honeywell_ffm_validation'},Config(max_pages=100,**runtime))
-    ing.initialize();index=IndexService(ing,VectorStore(os.environ.get('MAINTIDOC_PHASE1_QDRANT','http://127.0.0.1:6337')));index.initialize()
+    ing.initialize();index=IndexService(ing,VectorStore(os.environ.get('MAINTIDOC_PHASE1_QDRANT','http://127.0.0.1:6337'),api_key=env.get('QDRANT_API_KEY')));index.initialize()
     run=uuid.uuid4().hex[:10]
     request=Request('honeywell-s2-'+run,'rev-a-registration-1','honeywell_ffm_validation',
                     ('honeywell_a',),'Owner-requested local evaluation of existing Honeywell manual; no redistribution rights asserted')

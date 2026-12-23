@@ -156,7 +156,8 @@ def service_at(document, ports, bucket, initialize=False):
         # Explicit per-document allowance; original Config default and historical runs stay intact.
         config = Config(max_pages=int(document["pages"]), **runtime)
         ingestion = IngestionService(database, objects, principals, {GROUP, "other"}, {FAMILY}, config)
-        index = IndexService(ingestion, VectorStore(f"http://127.0.0.1:{ports['MAINTIDOC_S4_QDRANT_PORT']}"))
+        index = IndexService(ingestion, VectorStore(f"http://127.0.0.1:{ports['MAINTIDOC_S4_QDRANT_PORT']}",
+                                                    api_key=env.get("QDRANT_API_KEY")))
         if initialize:
             ingestion.initialize()
             index.initialize()

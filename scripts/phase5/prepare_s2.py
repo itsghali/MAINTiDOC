@@ -3,6 +3,7 @@ import argparse
 from datetime import datetime,timezone
 import hashlib,json,os,secrets,subprocess,time
 from pathlib import Path
+from urllib.parse import urlsplit
 from cryptography.fernet import Fernet
 import httpx
 from maintidoc.maintenance.store import initialize_demo
@@ -13,13 +14,13 @@ IMAGE='quay.io/keycloak/keycloak@sha256:c68e286cacd87b942ac1939a0a1481461109d6ac
 def write(path,value):
     with path.open('x',encoding='utf-8') as f:json.dump(value,f,ensure_ascii=False,indent=2);f.write('\n')
 
-def prepare(out):
+def provision(out,origin,issuer,*,ssl_required='none'):
+    """Write the private files of one fictional realm; start nothing."""
     private=out/'private';imports=private/'realm-import';imports.mkdir(parents=True)
-    origin='http://127.0.0.1:18506';issuer='http://127.0.0.1:18507/realms/maintidoc-p5-s2'
     client_secret=secrets.token_urlsafe(40);passwords={n:secrets.token_urlsafe(24) for n in ('demo-tech-a','demo-manager-b')}
     admin_user='test-admin';admin_password=secrets.token_urlsafe(32)
     ids=['4a8b0000-0000-4000-8000-000000000001','4a8b0000-0000-4000-8000-000000000002']
-    realm=dict(realm='maintidoc-p5-s2',enabled=True,sslRequired='none',registrationAllowed=False,
+    realm=dict(realm='maintidoc-p5-s2',enabled=True,sslRequired=ssl_required,registrationAllowed=False,
         accessTokenLifespan=120,ssoSessionIdleTimeout=3600,revokeRefreshToken=True,refreshTokenMaxReuse=0,
         roles=dict(realm=[dict(name=r) for r in ('technicien','responsable_maintenance')]),
         groups=[dict(name='local_owner_demo'),dict(name='other')],
@@ -48,12 +49,20 @@ def prepare(out):
     database=private/'fictional-maintenance.sqlite3';initialize_demo(database)
     configuration=dict(MAINTIDOC_AUTH_ISSUER=issuer,MAINTIDOC_AUTH_AUDIENCE='maintidoc-api',
         MAINTIDOC_AUTH_JWKS_FILE=str((private/'jwks.json').resolve()),MAINTIDOC_AUTH_AUTHORITY_FILE=str(authority.resolve()),
-        MAINTIDOC_AUTH_LOOPBACK_HTTP='1',MAINTIDOC_MCP_DATABASE=str(database.resolve()),
+        MAINTIDOC_MCP_DATABASE=str(database.resolve()),
         MAINTIDOC_OIDC_CLIENT_ID='maintidoc-web',MAINTIDOC_OIDC_CLIENT_SECRET=client_secret,
         MAINTIDOC_WEB_ORIGIN=origin,MAINTIDOC_WEB_SESSION_DB=str((private/'web.sqlite3').resolve()),
-        MAINTIDOC_WEB_ENCRYPTION_KEY=Fernet.generate_key().decode(),MAINTIDOC_WEB_LOOPBACK_HTTP='1')
+        MAINTIDOC_WEB_ENCRYPTION_KEY=Fernet.generate_key().decode())
+    if urlsplit(origin).scheme=='http':
+        configuration.update(MAINTIDOC_AUTH_LOOPBACK_HTTP='1',MAINTIDOC_WEB_LOOPBACK_HTTP='1')
     write(private/'runtime.json',configuration)
     write(private/'credentials.json',dict(users=passwords,admin_user=admin_user,admin_password=admin_password,subjects=ids))
+    return imports,env_file
+
+
+def prepare(out):
+    origin='http://127.0.0.1:18506';issuer='http://127.0.0.1:18507/realms/maintidoc-p5-s2'
+    imports,env_file=provision(out,origin,issuer)
     container='maintidoc-p5-s2-'+out.name.replace('real-','')[:24].lower()
     result=subprocess.run(['docker','run','-d','--name',container,'--memory','1g','--cpus','2',
         '-p','127.0.0.1:18507:8080','--env-file',str(env_file.resolve()),

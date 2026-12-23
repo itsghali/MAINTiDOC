@@ -47,7 +47,7 @@ def service(number,initialize=True):
     runtime=json.loads((ROOT/'data/phase1/s1/environment.json').read_text())
     principals={'writer':Principal(frozenset({'honeywell_a','honeywell_b'}),True),'reader':Principal(frozenset({'honeywell_a'})),'other':Principal(frozenset({'honeywell_b'})),'empty':Principal(frozenset()),'unknown_group':Principal(frozenset({'unknown'}))}
     ing=IngestionService(db,objects,principals,{'honeywell_a','honeywell_b'},{'honeywell_ffm_validation'},Config(max_pages=100,**runtime))
-    index=IndexService(ing,VectorStore('http://127.0.0.1:'+str(ports['qdrant_port'])))
+    index=IndexService(ing,VectorStore('http://127.0.0.1:'+str(ports['qdrant_port']),api_key=env.get('QDRANT_API_KEY')))
     if initialize:ing.initialize();index.initialize()
     return index
 

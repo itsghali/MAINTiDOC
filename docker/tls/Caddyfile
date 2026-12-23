@@ -1,0 +1,37 @@
+# P7-S4 local TLS: own CA, loopback only, never installed in the Windows trust store.
+{
+	admin off
+	skip_install_trust
+	auto_https disable_redirects
+	# Clients that connect to an IP address send no server name.
+	default_sni 127.0.0.1
+	log {
+		level WARN
+		# Request errors carry the full URL, which can hold a one-time login code.
+		exclude http.log.error
+	}
+}
+
+(local_tls) {
+	tls internal {
+		protocols tls1.2 tls1.3
+	}
+}
+
+# Application. X-Forwarded-* sent by the client are replaced by Caddy (no trusted_proxies).
+https://127.0.0.1:18443 {
+	import local_tls
+	reverse_proxy host.docker.internal:{$MAINTIDOC_TLS_APP_PORT}
+}
+
+# Keycloak. Only the login surface; the administration console is not published.
+https://127.0.0.1:18444 {
+	import local_tls
+	@public path /realms/* /resources/*
+	handle @public {
+		reverse_proxy keycloak:8080
+	}
+	handle {
+		respond 404
+	}
+}
