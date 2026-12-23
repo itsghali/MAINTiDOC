@@ -7,6 +7,15 @@
 **R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
 **Evidence** — [R9 model comparison](R9_MODEL_COMPARISON.md), [R8 qualification review](R8_QUALIFICATION_REVIEW.md), [R7 grounded generation](R7_GROUNDED_GENERATION.md), [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
 
+## P02c frozen requalification - CHG-0470..0477 (2026-12-23)
+
+**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification`, frozen code `e4f3a59` (main folder).
+- Cause table of the 47 failed P02b turns from saved traces (no GPU): retrieval/packing 12 (a 1, b 3, c 8), model abstained with gold in context 6, citation rejection 6, other 23 (14 answered wrong with the gold page in context).
+- Three opt-in changes, each tested first and measured alone on corpus B (n = 10 warm) and Q50: normal-route rerank depth 24, named-equipment packing, top-seed slot (F3 regressed warm-4, refined as F3b). **None shows a measurable gain** (corpus-B latency Δ ≤ 0.04 s vs 1.3 s drift; Q50 verdicts identical to the baseline): **not adopted, default off**.
+- **Corpus B (n = 12):** semantic 12/12, citations 14/15, warm P50 10.63 s (P95 12.66 s). **Qual store (n = 106):** semantic 70/106 (66.0 %), citations 87/95 (91.6 %), warm P50 17.27 s (host-dependent), false abstentions 17/81, mixed-equipment answers 0.
+- Owner decisions (CHG-0471): P08 latency target « time to first visible content ≤ 7 s with SSE »; « warm full-answer P50 ≤ 7 s » recorded as unmet until then; per-flag Q50 runs for F2/F3b skipped (« Oui, raccourcir »). Human review pack sent: **human review pending**.
+- Regression 1856 passed / 0 failed; frontend build OK. [R8 review, P02c section](R8_QUALIFICATION_REVIEW.md#p02c-frozen-requalification---chg-0470--chg-0477-2026-12-23).
+
 ## P02b frozen requalification - CHG-0460..0469 (2026-12-22/23)
 
 **Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification`, final code `e797b2f`, main folder (no worktree). Owner decisions in CHG-0460 (photographs, voyant-orange reading A, MarketPulse stop, latency options C1/C2/C3 with SSE deferred to P08 / ADR-036).

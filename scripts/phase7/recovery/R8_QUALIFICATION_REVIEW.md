@@ -1,9 +1,69 @@
 # MAINTiDOC — R8: Complete Authenticated Qualification & P7-S2 Delivery Review
 
 **Date:** 2026-12-21  
-**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** P02b frozen requalification 2026-12-23 (below): `NOT_QUALIFIED`, gaps measured and reduced; P02 section kept as history.  
+**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** P02c frozen requalification 2026-12-23 (below): `NOT_QUALIFIED`; the three P02c retrieval/packing changes showed no measurable gain and are not adopted (default off). P02b and P02 sections kept as history.  
 **Scope:** Final technical qualification review for P7-S2 recovery (`R1–R7` → `R8`). Does **NOT** close P7-S2, merge, push, start P7-S3, or approve any real maintenance ticket.  
 **Evidence directory:** [`data/phase7/s2/recovery/r8-qualification-20261221/`](../../../data/phase7/s2/recovery/r8-qualification-20261221/)
+
+---
+
+## P02c frozen requalification - CHG-0470 .. CHG-0477 (2026-12-23)
+
+**Verdict: `NOT_QUALIFIED` — accuracy and warm P50 targets still unmet. The three changes of this round (F1 normal-route depth 24, F2 named-equipment packing, F3b top-seed slot) show no measurable gain and are left off (opt-in, default off). Human review pending. Awaiting owner decision. P7-S2 not closed.**
+
+Frozen code `e4f3a59` (`data/phase7/s2/p02c/freeze2.json`, source fingerprint `3c4e82e4…`, 145 files); a first freeze `6151704` was used for the first corpus-B runs and replaced after F3 regressed (CHG-0475). Regression on `e4f3a59`: **1856 passed, 90 skipped (live-stack, stores down), 0 failed, 0 errors** (`pytest-full-freeze2.xml`, SHA-256 `e1ead741…`; security 299); frontend build OK. Live S1/S2/S3 not re-run: no store or storage code changed. Same model, profile, case files, stores and review method as P02b (AI agent independent of the answering model, verdict reused only for a byte-identical answer, **not a human review**). Every run started at ≥ 22 GB free commit (27.8–32.2 GB measured); MarketPulse stopped during the runs and restarted (owner).
+
+### Cause table of the P02b failures (task 1, from saved traces, no GPU)
+
+`data/phase7/s2/p02c/causes.{json,md}` (`classify_failures_p02c.py`, gold located per page along fusion → shortlist → rerank → packing → generation → review). 47 failed turns of 106: (a) gold not fused 1; (b) fused, outside the rerank window 3 (all on the 6-slot normal route); (c) reranked in, not packed 8; (d) gold in context, model abstained 6; (e) citation/grounding rejection 6; (f) equipment gate 0; (g) other 23 (6 strict-only, 14 answered wrong with the gold page in context, 2 photo-gate cases already fixed in P02b, 1 unexpected answer). False abstentions 21: c 6, d 5, e 5, b 2, g 2, a 1. Same table on the P02c final runs: `causes-p02c.{json,md}` (46 failed turns; false abstentions 17: e 6, d 6, c 3, b 1, a 1).
+
+### Changes and their measured effect (each alone, then together)
+
+| Change (flag) | Cause targeted | Corpus B (n = 12, warm n = 10): semantic / citations / warm P50 interp. | Qual store Q50 (n = 50) semantic | Kept? |
+| --- | --- | --- | --- | --- |
+| none (baseline `p02c-cb-base`, `p02c-qual-base-*`) | – | 12/12 · 13/14 · 10.67 s | 31/50 | – |
+| F1 `MAINTIDOC_GENERIC_NORMAL_DEPTH=24` | b | 12/12 · 14/15 · 10.63 s | 31/50 (`p02c-qual-f1-q50`) | **No**: Q13 gold now reranked 2/24 but not packed, Q20 gold now in context but the answer stays wrong; Δ latency −0.04 s < drift |
+| F2 `MAINTIDOC_P02C_EQUIPMENT_PACKING=1` | c (foreign equipment in the packet) | 12/12 · 14/15 · 10.65 s | not measured alone (owner « Oui, raccourcir »); owner set 12/12 | **No**: warm-4 and Q18 are already correct in the baseline run; no measured gain |
+| F3 `MAINTIDOC_P02C_ROW_PACKING=1` (first version) | c (Q08) | **11/12** · 11/12 · 10.65 s | – | **Dropped**: warm-4 lost (weak title seed kept) |
+| F3b same flag, seed kept only if reranker ≥ 0.5 | c (Q08) | 12/12 · 13/14 · 10.64 s | not measured alone | **No**: Q08 is displaced by the procedure restoration, not by the row group; no effect observed |
+| all (F1 + F2 + F3b) | – | 12/12 · 14/15 · 10.63 s (P95 12.66) | 31/50, verdicts identical to the baseline | – |
+
+Run-to-run drift ≈ 1.3 s (P02b); every corpus-B delta is ≤ 0.04 s. On the qualification store the baseline/F1/F2 runs ran while other applications reduced free commit during the run (minimum 10.8 GB baseline, 2.6 GB F1, 14.5 GB all-flags): every stage unrelated to the flags is slower in those runs (service construction 2.72 / 2.67 / 1.81 s, re-authorization 2.36 / 1.99 / 1.58 s, hybrid retrieval 1.08 / 1.01 / 0.73 s; `latency-stages-qual-*.json`), so their warm P50 (23.5 / 24.0 / 17.7 s) is host-dependent and **not attributed to any change**.
+
+Citation-rejection diagnosis (owner « Diagnose citation rejects »; no check changed): `data/phase7/s2/p02c/citation-rejects.md`. Two possible changes need a separate owner approval: binding a table-row unit cell in the numeric check (q50-Q49/Q35) and keeping the supported subset when an extra claim is unsupported (q50-Q32).
+
+### Gap table P02 → P02b → P02c (owner targets: OWNER / TARGET; PDF p95 < 30 s and citations ≥ 90 %: FROM PDF / TARGET)
+
+| Target | P02 | P02b | P02c | n | Gap now |
+| --- | --- | --- | --- | --- | --- |
+| Warm full-answer P50 ≤ 7 s, corpus B | 14.57 s | 10.66 s (P95 13.07) | **10.63 s** (P95 12.66, interp.) | 10 warm | +3.63 s (limit; P08 target redefined, CHG-0471) |
+| Warm P50 ≤ 7 s, qual store | 31.75 s | 18.33 s | **17.27 s** (P90 22.42, P95 25.46, nearest-rank) | 99 warm | +10.27 s; host-dependent |
+| Accuracy ≥ 90 %, corpus B | 11/12; strict 6/12 | 12/12; strict 9/12 | **12/12; strict 8/12** | 12 | met semantically (AI review) |
+| Accuracy ≥ 90 %, qual cohorts | 62/106 | 68/106 (70 with re-run) | **70/106 (66.0 %); strict 61/106** | 106 | −24 points |
+| Citation precision ≥ 90 % | 13/14; 81/88 | 13/14; 79/86 (91.9 %) | **14/15 (93.3 %); 87/95 (91.6 %)** | claims | met; qual fraction −0.3 pt vs P02b |
+| False abstentions on expected answers (qual) | 17/83 | 21/81 | **17/81** | 81 | – |
+| Mixed-equipment answers | 3 | 0 | **0 / 245 turns with claims** (`equipment-check.json`) | – | met |
+| PDF p95 < 30 s (FROM PDF / TARGET) | – | met | **met** (qual P95 25.46 s; max 31.6 s fresh) | 99 | – |
+
+### Per cohort (frozen `e4f3a59`; owner set, Q50, cross-document with all flags; holdout, fresh-24, photo controls = requalification with all flags)
+
+| Cohort | Run | n | Semantic | Strict | Citation | Warm P50 / P90 (s) | False abst. | P02b semantic |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| Owner set, **corpus B** | `p02c-cb-all-20261223T094954Z` | 12 | 12/12 | 8 | 14/15 | 10.13 / 12.62 | 0/9 | 12/12 |
+| Owner set | `p02c-qual-all-owner-20261223T135431Z` | 12 | 12/12 | 9 | 13/14 | 17.27 / 19.29 | 0/9 | 11/12 |
+| Q50 | `p02c-qual-all-q50-20261223T140514Z` | 50 | 31/50 | 25 | 46/50 | 17.68 / 20.40 | 10/42 | 30/50 (32 with re-run) |
+| Cross-document (reported apart, owner) | `p02c-qual-all-xdoc-20261223T142854Z` | 6 | 2/6 | 2 | 3/3 | 17.75 / 20.82 | 2/4 | 2/6 |
+| Holdout (unseen) | `p02c-requal-holdout-20261223T143239Z` | 12 | 10/12 | 8 | 9/10 | 16.27 / 18.74 | 1/9 | 10/12 |
+| Fresh-24 (unseen) | `p02c-requal-fresh-20261223T143902Z` | 24 | 14/24 | 16 | 16/18 | 16.26 / 25.46 | 3/16 | 14/24 |
+| Photo controls | `p02c-requal-photoctl-20261223T145122Z` | 2 | 1/2 | 1 | – | 9.11 | 1/1 | 1/2 |
+
+Per-cohort percentiles are nearest-rank (`p02_aggregate.py`); corpus-B values in the tables above are the R8 reporter's interpolation. R8 report SHA-256 (prefix): corpus B `8365a83f…`, owner `cec1fc11…`, Q50 `fccde458…`, xdoc `1ca05b88…`, holdout `2594ef3d…`, fresh `95281770…`, photo `3373521b…`. Aggregates: `data/phase7/s2/p02c/aggregate-corpusb.json`, `aggregate-qual.json`. Against P02b: Q17, Q18 and warm-4 are now correct and Q42, Q43, Q50 are non-answers, **identically in the baseline run**: run-to-run variation, not an effect of the changes; no new false answer.
+
+### Findings
+
+- The dominant failure classes are model-side (d, e, g2: 34 of 46 turns), not retrieval/packing; widening the window or reshaping the packet does not move semantic accuracy on Q50.
+- q50-Q08 (gold row ranked first, 0.841) is lost to the procedure restoration of the generic context path; my CHG-0474 diagnosis (row group) was wrong and is corrected in CHG-0476.
+- Accuracy 66 % on the 17-document cohorts; latency 10.6 s (B) and 17.3 s (qual) vs 7 s; no human review yet (pack sent, verdicts not returned).
 
 ---
 

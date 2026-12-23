@@ -1,5 +1,21 @@
 # Fiche de Limites — MAINTiDOC
 
+## Limites mesurées P7-S2 P02c (requalification gelée) — CHG-0470..0477
+
+Code gelé `e4f3a59`, mêmes magasins, modèle (`qwen3.5:4b-q8_0`), profil et cas que P02b. Revue par agent IA indépendant du modèle qui répond, **pas une revue humaine**.
+
+- **Cible de latence (OWNER INSTRUCTION, CHG-0471) :** pour P08, la cible devient « temps jusqu’au premier contenu visible ≤ 7 s avec SSE » (chaud, corpus B, n ≥ 10). D’ici là, **la cible d’origine « P50 chaud de la réponse complète ≤ 7 s » n’est pas atteinte** : 10,63 s sur le corpus B (P95 12,66 s, n = 10) et 17,27 s sur le magasin de 17 documents (n = 99). Le P50/P95 de la réponse complète reste mesuré et publié à chaque run.
+- **Exactitude :** 70/106 (66,0 %) sur les cohortes du magasin de 17 documents (Q50 31/50, croisé 2/6, holdout 10/12, fresh-24 14/24) ; corpus B 12/12. **Cible 90 % non atteinte (−24 points).** Les causes dominantes relèvent du modèle (abstention avec la page attendue dans le contexte, réponse fausse avec la bonne page, citation rejetée), pas de la recherche.
+- **Correctifs P02c non retenus :** profondeur de la route normale, empaquetage limité à l’équipement nommé, place réservée au premier passage. Aucun gain mesuré au-delà de la dérive (latence corpus B Δ ≤ 0,04 s ; verdicts Q50 identiques à la base). Ils restent dans le code, désactivés par défaut.
+- **Mesure par changement incomplète :** F2 et F3b n’ont pas été mesurés seuls sur Q50 (décision du propriétaire « Oui, raccourcir ») ; leur effet sur les cas visés est établi par les traces du run avec tous les correctifs.
+- **Latence du magasin de 17 documents dépendante de l’hôte :** pendant les runs base/F1/F2, la mémoire libre est tombée à 10,8 / 2,6 Go (applications ouvertes) contre 14,5 Go pour le run final ; toutes les étapes indépendantes des correctifs ralentissent. Ces écarts ne sont attribués à aucun changement.
+- **Variation d’un run à l’autre :** à code égal, q50-Q17/Q18 et warm-4 passent de faux à justes, et Q42/Q43/Q50 de justes à non-réponses, entre P02b et P02c (y compris en base). Une différence de 1 à 3 réponses sur Q50 n’est pas significative avec un run unique.
+- **Revue humaine en attente** (« human review pending ») : fiche `data/phase7/s2/p02b/review-pack/review-sheet.csv` (32 cas) envoyée au propriétaire, verdicts non revenus à la fin de la requalification ; aucun accord humain-agent publié.
+- **Contrôles de citation inchangés :** deux rejets jugés corrigeables (cellule d’unité d’une ligne de tableau, Q49/Q35 ; sous-ensemble validé quand une affirmation annexe est rejetée, Q32) nécessitent un accord distinct du propriétaire.
+- Mélange d’équipements : 0 réponse sur 245 tours avec affirmations. Précision des citations 87/95 (91,6 %), légèrement sous P02b (91,9 %).
+
+[Revue R8, section P02c](scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md#p02c-frozen-requalification---chg-0470--chg-0477-2026-12-23)
+
 ## Limites mesurées P7-S2 P02b (requalification gelée) — CHG-0469
 
 Mesures du 2026-12-22/23, code `e797b2f` (corpus B) et `31224b6` (cohortes de qualification ; Q36/Q50 rejouées sur `e797b2f`), `qwen3.5:4b-q8_0`, RTX 3070 Laptop 8 Go, Web authentifié. Revue par un agent IA indépendant du modèle de réponse, **pas une revue humaine** (fiche humaine à remplir : `data/phase7/s2/p02b/review-pack/`, graine 20261223). Cibles du propriétaire (OWNER / TARGET, pas PDF).

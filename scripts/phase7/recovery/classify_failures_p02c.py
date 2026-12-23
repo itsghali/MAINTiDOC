@@ -229,6 +229,16 @@ def classify_turn(case: dict, turn: dict, capture: dict, group: dict | None, sem
     return {**ev, "cause": "g", "why": "gold in context, no generate trace"}
 
 
+P02C_FINAL = {
+    "owner": ("p02c-qual-all-owner-20261223T135431Z", P02B / "web-cases/r1b-live-cases-v3.json", None),
+    "q50": ("p02c-qual-all-q50-20261223T140514Z", P02 / "qualification-50-v1.json", None),
+    "holdout": ("p02c-requal-holdout-20261223T143239Z", P02 / "qualification-holdout-v1.json", None),
+    "xdoc": ("p02c-qual-all-xdoc-20261223T142854Z", P02 / "qualification-cross-document-v1.json", None),
+    "fresh": ("p02c-requal-fresh-20261223T143902Z", P02 / "qualification-i10-s5-fresh.json", None),
+    "photoctl": ("p02c-requal-photoctl-20261223T145122Z", P02 / "upload-control-v1.json", None),
+}
+
+
 def _semantic(verdicts: dict, cid: str):
     for key in ("answers", "nonanswers"):
         v = (verdicts.get(key) or {}).get(cid)
@@ -246,7 +256,8 @@ def run(runs: dict, out: Path) -> dict:
         capture = {t["case_id"]: t for t in _load_json(rd / "browser-capture.json")["turns"]}
         groups = _group_quality(rd / "quality-r1b.jsonl")
         spanmap = _span_failures(rd / "combined-traces.jsonl")
-        vpath = P02B / "reviews" / f"{review_key}-verdicts.json"
+        vpath = (P02B / "reviews" / f"{review_key}-verdicts.json" if review_key
+                 else ROOT / "data/phase7/s2/p02c/reviews" / f"{run_id}-verdicts.json")
         verdicts = _load_json(vpath) if vpath.exists() else {}
         for turn in evaluation["turns"]:
             cid = turn["case_id"]
@@ -287,8 +298,9 @@ def run(runs: dict, out: Path) -> dict:
 def main() -> None:
     ap = argparse.ArgumentParser()
     ap.add_argument("--out", default=str(ROOT / "data/phase7/s2/p02c/causes"))
+    ap.add_argument("--set", choices=["p02b", "p02c"], default="p02b")
     a = ap.parse_args()
-    rep = run(DEFAULT_RUNS, Path(a.out))
+    rep = run(DEFAULT_RUNS if a.set == "p02b" else P02C_FINAL, Path(a.out))
     print(json.dumps({k: rep[k] for k in ("failed_turns", "counts", "counts_by_cohort", "false_abstentions", "false_abstention_counts", "tunable_counts")}, indent=1))
 
 
