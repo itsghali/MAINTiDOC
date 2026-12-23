@@ -56,7 +56,7 @@ def _read(pg, sql='SELECT 1'):
             c.execute(sql)
 
 
-def test_one_connection_per_adapter_and_thread_within_a_request(db):
+def test_sequential_uses_share_one_connection_within_a_request(db):
     pg, log, made = db
     with storage.request_connection_scope():
         for _ in range(5):
@@ -68,7 +68,7 @@ def test_one_connection_per_adapter_and_thread_within_a_request(db):
         context = contextvars.copy_context()
         thread = threading.Thread(target=lambda: other.append(context.run(_read, pg)))
         thread.start(); thread.join()
-        assert len(made) == 2 and not any(c.closed for c in made)
+        assert len(made) == 1 and not any(c.closed for c in made)
         # every use is its own read-only transaction, ended by a rollback
         sets = [e for e in log if e[0] == 'execute' and e[2].startswith('SET TRANSACTION')]
         assert len(sets) == 7 and sum(1 for e in log if e[0] == 'rollback') == 7
@@ -119,3 +119,38 @@ def test_connection_left_in_transaction_is_replaced(db):
         made[0].info.transaction_status = psycopg.pq.TransactionStatus.INTRANS
         _read(pg)
         assert len(made) == 2 and made[0].closed
+
+
+def test_fresh_worker_threads_reuse_released_connections(db):
+    """P02b qual-store failure: each ordered_source_reads call starts new threads; the pool must not grow."""
+    pg, log, made = db
+    with storage.request_connection_scope():
+        for _ in range(10):
+            context = contextvars.copy_context()
+            thread = threading.Thread(target=lambda: context.run(_read, pg))
+            thread.start(); thread.join()
+        assert len(made) == 1
+
+
+def test_concurrent_users_get_distinct_connections(db):
+    pg, log, made = db
+    inside, release = threading.Barrier(3), threading.Event()
+
+    def hold():
+        with pg.read_transaction():
+            inside.wait()
+            release.wait()
+    with storage.request_connection_scope():
+        threads = []
+        for _ in range(3):
+            context = contextvars.copy_context()
+            threads.append(threading.Thread(target=lambda c=context: c.run(hold)))
+        [t.start() for t in threads]
+        while sum(1 for e in log if e[0] == 'execute') < 3:
+            pass
+        release.set()
+        [t.join() for t in threads]
+        assert len(made) == 3
+        _read(pg)
+        assert len(made) == 3
+    assert all(c.closed for c in made)

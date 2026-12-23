@@ -46,56 +46,69 @@ _REQUEST_CONNECTIONS = ContextVar('maintidoc_request_pg_connections', default=No
 
 
 class _RequestConnections:
-    """P02b (CHG-0468): read-only connections reused within one request.
+    """P02b (CHG-0468, corrected CHG-0469): read-only connections reused within one request.
 
-    One connection per (Postgres adapter, thread). Each use is its own READ
+    Per Postgres adapter, an idle list: a use checks a connection out exclusively
+    (or opens one) and returns it when done, so concurrent threads get distinct
+    connections and short-lived worker threads reuse released ones (open
+    connections <= peak concurrency per adapter). Each use is its own READ
     COMMITTED READ ONLY transaction, rolled back at the end: every statement still
     reads current authority; no row, policy or result is retained. Writes, locks
-    and schema changes never use this pool. Closed when the request ends.
+    and schema changes never use this pool. All closed when the request ends.
     """
 
     def __init__(self):
         self.lock = threading.Lock()
-        self.items = {}
+        self.idle = {}
+        self.opened = []
         self.closed = False
 
     def acquire(self, owner, connect):
-        key = (id(owner), threading.get_ident())
-        with self.lock:
-            if self.closed:
-                return None, None
-            connection = self.items.get(key)
-        if connection is not None and (connection.closed or connection.broken
-                                       or connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE):
-            self.discard(key)
-            connection = None
-        if connection is None:
-            connection = connect()
+        key = id(owner)
+        while True:
             with self.lock:
                 if self.closed:
-                    connection.close()
                     return None, None
-                self.items[key] = connection
+                candidates = self.idle.get(key)
+                connection = candidates.pop() if candidates else None
+            if connection is None:
+                break
+            if (connection.closed or connection.broken
+                    or connection.info.transaction_status != psycopg.pq.TransactionStatus.IDLE):
+                self._close(connection)
+                continue
+            return key, connection
+        connection = connect()
+        with self.lock:
+            if self.closed:
+                self._close(connection)
+                return None, None
+            self.opened.append(connection)
         return key, connection
 
-    def discard(self, key):
+    def release(self, key, connection):
         with self.lock:
-            connection = self.items.pop(key, None)
-        if connection is not None:
-            try:
-                connection.close()
-            except Exception:
-                pass
+            if not self.closed and not connection.closed and not connection.broken:
+                self.idle.setdefault(key, []).append(connection)
+                return
+        self._close(connection)
+
+    def discard(self, key, connection):
+        self._close(connection)
+
+    @staticmethod
+    def _close(connection):
+        try:
+            connection.close()
+        except Exception:
+            pass
 
     def close(self):
         with self.lock:
             self.closed = True
-            items, self.items = list(self.items.values()), {}
-        for connection in items:
-            try:
-                connection.close()
-            except Exception:
-                pass
+            opened, self.opened, self.idle = self.opened, [], {}
+        for connection in opened:
+            self._close(connection)
 
 
 @contextmanager
@@ -148,19 +161,24 @@ class Postgres:
         try:
             connection.execute('SET TRANSACTION ISOLATION LEVEL READ COMMITTED READ ONLY')
         except psycopg.Error:
-            scope.discard(key)
+            scope.discard(key, connection)
             raise IngestionError('STORAGE_UNAVAILABLE') from None
+        healthy = True
         try:
             yield connection
         except psycopg.Error:
-            scope.discard(key)
+            healthy = False
             raise IngestionError('STORAGE_UNAVAILABLE') from None
         finally:
-            if not connection.closed:
+            if healthy and not connection.closed:
                 try:
                     connection.rollback()
                 except psycopg.Error:
-                    scope.discard(key)
+                    healthy = False
+            if healthy:
+                scope.release(key, connection)
+            else:
+                scope.discard(key, connection)
 
     @contextmanager
     def read_transaction(self):
