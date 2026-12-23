@@ -5868,3 +5868,9 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - Docs: `R8_QUALIFICATION_REVIEW.md` (P02c section: cause table, per-change table, gap table P02 → P02b → P02c, per cohort, findings), `RECOVERY_STATUS.md`, `LIMITATIONS.md` (owner latency wording CHG-0471, accuracy gap, per-flag measurement incomplete, host-dependent qual latency, run-to-run variation, human review pending, citation checks unchanged).
 - **Human review: pending.** The filled CSV (`data/phase7/s2/p02c/review-sheet-filled.csv`) had not arrived when the requalification finished; « human review pending » recorded in LIMITATIONS.md as the owner asked; stop at the owner gate.
 - Accuracy still misses 90 % (66.0 %, −24 points): no further iteration without the owner's go-ahead. R8 `NOT_QUALIFIED`; P7-S2 open; no P7-S3. Application code modified in P02c: YES (opt-in flags, default off). No push, PR or merge. **P02c Awaiting Validation.**
+
+### CHG-0478 - P7-S2 closed by the owner with recorded limits - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23).** Exact words: « Close P7-S2 », in answer to « Clore P7-S2 ou garder P7-S2 ouvert ? » after the P02c report. **P7-S2 CLOSED with recorded limits**; R8 remains `NOT_QUALIFIED` (accuracy 70/106 = 66.0 % on the 17-document cohorts vs 90 %; warm full-answer P50 10.63 s corpus B / 17.27 s qual store vs 7 s, P08 target redefined CHG-0471; human review pending; P02c changes not adopted). Record bound to evidence digests: `data/phase7/s2/closure-approval.json` (reviewed commit `0bb8902`, frozen code `e4f3a59`).
+- Not implied: no P7-S3 opening, no Phase 7 delivery, no merge, push or PR, no GitHub Project change (closing the sprint issue needs the approved sync policy). P5-S7 and the P5-S6 live requalification remain open limits (CHG-0341).
+- Docs: `AGENTS.md` (closure entry), `RECOVERY_STATUS.md`, `R8_QUALIFICATION_REVIEW.md`. Application code modified: NO.

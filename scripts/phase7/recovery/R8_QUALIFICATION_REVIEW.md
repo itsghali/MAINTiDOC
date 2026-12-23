@@ -9,7 +9,7 @@
 
 ## P02c frozen requalification - CHG-0470 .. CHG-0477 (2026-12-23)
 
-**Verdict: `NOT_QUALIFIED` — accuracy and warm P50 targets still unmet. The three changes of this round (F1 normal-route depth 24, F2 named-equipment packing, F3b top-seed slot) show no measurable gain and are left off (opt-in, default off). Human review pending. Awaiting owner decision. P7-S2 not closed.**
+**Verdict: `NOT_QUALIFIED` — accuracy and warm P50 targets still unmet. The three changes of this round (F1 normal-route depth 24, F2 named-equipment packing, F3b top-seed slot) show no measurable gain and are left off (opt-in, default off). Human review pending. P7-S2 closed by the owner with these limits (« Close P7-S2 », CHG-0478); R8 not qualified.**
 
 Frozen code `e4f3a59` (`data/phase7/s2/p02c/freeze2.json`, source fingerprint `3c4e82e4…`, 145 files); a first freeze `6151704` was used for the first corpus-B runs and replaced after F3 regressed (CHG-0475). Regression on `e4f3a59`: **1856 passed, 90 skipped (live-stack, stores down), 0 failed, 0 errors** (`pytest-full-freeze2.xml`, SHA-256 `e1ead741…`; security 299); frontend build OK. Live S1/S2/S3 not re-run: no store or storage code changed. Same model, profile, case files, stores and review method as P02b (AI agent independent of the answering model, verdict reused only for a byte-identical answer, **not a human review**). Every run started at ≥ 22 GB free commit (27.8–32.2 GB measured); MarketPulse stopped during the runs and restarted (owner).
 

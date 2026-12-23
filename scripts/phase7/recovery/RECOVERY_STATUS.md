@@ -7,9 +7,13 @@
 **R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
 **Evidence** — [R9 model comparison](R9_MODEL_COMPARISON.md), [R8 qualification review](R8_QUALIFICATION_REVIEW.md), [R7 grounded generation](R7_GROUNDED_GENERATION.md), [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
 
+## P7-S2 closure - CHG-0478 (2026-12-23)
+
+**Owner decision « Close P7-S2 ».** P7-S2 **closed with recorded limits**; R8 stays `NOT_QUALIFIED` (accuracy 66.0 % on the 17-document cohorts, warm full-answer P50 10.63 s / 17.27 s, human review pending). [Record](../../../data/phase7/s2/closure-approval.json). P7-S3 not opened; no merge, push or PR.
+
 ## P02c frozen requalification - CHG-0470..0477 (2026-12-23)
 
-**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification`, frozen code `e4f3a59` (main folder).
+**Closed by the owner (CHG-0478, « Close P7-S2 »). R8 still `NOT_QUALIFIED`; no P7-S3.** Branch `feat/p7-s2-r8-qualification`, frozen code `e4f3a59` (main folder).
 - Cause table of the 47 failed P02b turns from saved traces (no GPU): retrieval/packing 12 (a 1, b 3, c 8), model abstained with gold in context 6, citation rejection 6, other 23 (14 answered wrong with the gold page in context).
 - Three opt-in changes, each tested first and measured alone on corpus B (n = 10 warm) and Q50: normal-route rerank depth 24, named-equipment packing, top-seed slot (F3 regressed warm-4, refined as F3b). **None shows a measurable gain** (corpus-B latency Δ ≤ 0.04 s vs 1.3 s drift; Q50 verdicts identical to the baseline): **not adopted, default off**.
 - **Corpus B (n = 12):** semantic 12/12, citations 14/15, warm P50 10.63 s (P95 12.66 s). **Qual store (n = 106):** semantic 70/106 (66.0 %), citations 87/95 (91.6 %), warm P50 17.27 s (host-dependent), false abstentions 17/81, mixed-equipment answers 0.

@@ -1,5 +1,9 @@
 # AGENTS.md — Global AI & Contributor Governance
 
+## Clôture humaine P7-S2 — CHG-0478 — 2026-12-23
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Close P7-S2 », en réponse à « Clore P7-S2 ou garder P7-S2 ouvert ? » après le rapport P02c (CHG-0470..0477). **P7-S2 CLÔTURÉ avec limites enregistrées** ; R8 reste `NOT_QUALIFIED` : exactitude 66,0 % (70/106) sur les cohortes du magasin de 17 documents contre 90 %, P50 chaud de la réponse complète 10,63 s (corpus B) et 17,27 s (17 documents) contre 7 s (cible P08 redéfinie : premier contenu visible ≤ 7 s avec SSE, CHG-0471), revue humaine en attente, correctifs P02c non retenus (désactivés). Accord lié aux preuves : `data/phase7/s2/closure-approval.json`. Non impliqué : **P7-S3 NON OUVERT**, Phase 7 non livrée, aucun merge/push/PR, aucune modification du GitHub Project. P5-S7 et la requalification live P5-S6 restent des limites ouvertes (CHG-0341). Code applicatif modifié dans cette clôture : NON.
+
 ## Décision de cadrage Phase 7 et ouverture P7-S1 — CHG-0342 — 2026-12-19
 
 **OWNER INSTRUCTION / MANDATORY (CHG-0203).** Le propriétaire dispense la note de cadrage séparée (Prompt 7.0) et arrête le périmètre Phase 7 avec l'accord exact : « J'ouvre la Phase 7 avec ce périmètre » (`data/phase7/scoping-approval.json`). **Phase 7 OUVERTE — sprint P7-S1 ouvert sur la branche `feat/p7-s1-app` depuis `main` (`b0c77c0`).**
