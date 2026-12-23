@@ -5811,3 +5811,10 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
   - Host: « Yes, stop then restart » (the 8 `marketpulse-p4s4-review-*` containers, during the live runs only; volumes kept).
 - Review pack format given to the owner: `data/phase7/s2/p02b/review-pack/review-sheet.csv` (41 rows = 32 cases; one row per claim, a single row for a non-answer); `verdict_answer_correct` ∈ {oui, non, partiel} on each row of the case (same value), `verdict_citations_ok` ∈ {oui, non} per claim row (empty on a non-answer row), `reviewer_comment` free text. Return path: `data/phase7/s2/p02c/review-sheet-filled.csv`.
 - Application code modified: NO.
+
+### CHG-0472 - P7-S2 P02c F1: opt-in rerank depth of the generic normal route (owner « Depth normal 6→24 ») - 2026-12-23
+
+- Cause (CHG-0470, class b): q50-Q04/Q13/Q20 gold fused at ranks 128/12/7 while the `bounded_neural_ranking` route reranks only 6 (deep route 40).
+- `generic_ranking.normal_depth()`, `MAINTIDOC_GENERIC_NORMAL_DEPTH` ∈ {6 (default), 12, 24}, other values refused (`INVALID_CONFIG`); only the normal route reads it; fast/narrow/deep unchanged; full ranking unchanged (neural prefix only). Added to `documentary_profile._OPTIONAL_ENUMS` (fingerprinted only when set; default fingerprint unchanged; removed from the environment by `apply` when unset).
+- **Tests first:** `tests/test_p02c_normal_depth.py` (11): 11 failed before (`data/phase7/s2/p02c/pytest-f1-before.xml`), pass after; with `test_generic_ranking.py`, `test_r10_latency_correctness.py`, `test_p02_ranking_degraded.py`: 56 passed, 1 failed (`pytest-f1-after.xml`); the failure `test_evaluator_counts_degraded_turn_separately` (`No module named 'eval_protocol'`) also fails on the unchanged tree when run alone (import path set by other test modules in a full run).
+- Not measured yet (CHG-0475). Application code modified: YES.

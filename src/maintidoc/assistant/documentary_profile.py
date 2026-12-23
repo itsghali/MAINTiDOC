@@ -40,6 +40,8 @@ _OPTIONAL_ENUMS = {
     "CANDIDATE_CHANNEL_SHORTLIST": {"0", "1"},
     "DECISION_RECOVERY": {"0", "1"},
     "RECOVERY_SCOPED_ROWS": {"0", "1"},
+    # P02c (CHG-0472..0474): retrieval/packing experiments, fingerprinted only when set.
+    "GENERIC_NORMAL_DEPTH": {"6", "12", "24"},
 }
 # R2 retrieval experiments: fingerprinted only when set, so the default
 # fingerprint (and existing sessions) stay unchanged while they are off.

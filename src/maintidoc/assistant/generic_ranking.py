@@ -29,6 +29,9 @@ MAX_NORMAL = 6
 MAX_NARROW = 3
 GENERIC_DEPTH_VARIABLE = 'MAINTIDOC_GENERIC_RERANK_DEPTH'
 GENERIC_DEPTHS = (12, 24, 40)
+# P02c (CHG-0472, owner « Depth normal 6→24 »): opt-in width of the normal route only.
+NORMAL_DEPTH_VARIABLE = 'MAINTIDOC_GENERIC_NORMAL_DEPTH'
+NORMAL_DEPTHS = (MAX_NORMAL, 12, 24)
 
 
 def deep_depth(environ=None):
@@ -41,6 +44,16 @@ def deep_depth(environ=None):
     env = os.environ if environ is None else environ
     value = env.get(GENERIC_DEPTH_VARIABLE) or str(MAX_DEEP)
     if value not in {str(depth) for depth in GENERIC_DEPTHS}:
+        raise IngestionError('INVALID_CONFIG')
+    return int(value)
+
+
+def normal_depth(environ=None):
+    """Neural prefix of the 'bounded_neural_ranking' route: 6 by default, 12 or 24 opt-in."""
+    import os
+    env = os.environ if environ is None else environ
+    value = env.get(NORMAL_DEPTH_VARIABLE) or str(MAX_NORMAL)
+    if value not in {str(depth) for depth in NORMAL_DEPTHS}:
         raise IngestionError('INVALID_CONFIG')
     return int(value)
 
@@ -208,4 +221,4 @@ def plan(question, candidates, retrieved, owners, *, page_banners=None):
         return ordered, min(MAX_NARROW, len(ordered)), 'agreement_partial_coverage'
     if complex_question or other_owner or coverage[lexical[0]] < 0.5:
         return ordered, min(deep_depth(), len(ordered)), 'complex_or_competing_or_weak_evidence'
-    return ordered, min(MAX_NORMAL, len(ordered)), 'bounded_neural_ranking'
+    return ordered, min(normal_depth(), len(ordered)), 'bounded_neural_ranking'
