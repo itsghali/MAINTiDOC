@@ -528,3 +528,15 @@ def reserve_top_seed(ordered, top, *, limit=5):
         return pairs[:limit]
     rest = [p for p in pairs if str(p[0].id) != str(top[0].id)]
     return [top, *rest][:limit]
+
+
+# CHG-0475 (F3b): cross-encoder relevance floor for keeping the top seed's slot.
+ROW_PACKING_MIN_SCORE = 0.5
+
+
+def strong_top_seed(chosen):
+    """The first selected passage if the reranker judges it relevant, else None."""
+    if not chosen:
+        return None
+    score = chosen[0][1]
+    return chosen[0] if score is not None and score >= ROW_PACKING_MIN_SCORE else None

@@ -5833,3 +5833,21 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - The other class-c cases are rerank-score cases that no packing flag addresses without lowering a threshold: q50-Q10 (gold 0.009 vs best 0.256), q50-Q12 (0.095 vs 0.429), fresh-Q12/Q15 (gold reranked 4-5, outside the eligibility band). Not changed.
 - **Tests first:** `tests/test_p02c_row_packing.py` collection error before (`pytest-f3-before.xml`, missing functions); after: 51 passed with the other P02c and generic ranking tests (`pytest-f3-after.xml`).
 - Application code modified: YES.
+
+### CHG-0475 - P7-S2 P02c: corpus-B measurements per change, F3 refined (F3b), citation-reject diagnosis - 2026-12-23
+
+- **Sequence on frozen `6151704`** (`data/phase7/s2/p02c/run-sequence.ps1`, freeze `data/phase7/s2/p02c/freeze.json`): MarketPulse 8 containers stopped (owner), `maintidoc-ui-local` stores + IdP started, memory gate ≥ 22 GB before each run (29 GB measured), C: ≥ 6 GB. Incident (mine): my log monitor (`tail -F`) held `run-sequence.log`, so its START/END lines after the first were not written (`Add-Content` IOException in `run-sequence.out.log`); the runs themselves completed (run directories, `run-meta.json`, memory preflight kept).
+- **Corpus B owner set (n = 12, warm n = 10), AI-agent semantic review (verdicts reused only for byte-identical answers, 2 new reviewed: warm-1 in F1/F2/F3, warm-4 in F3), `data/phase7/s2/p02c/aggregate-cb.json`:**
+
+  | Run | Flags | Semantic | Strict | Citations | False abstentions | Warm P50 / P90 / max (s) |
+  |---|---|---|---|---|---|---|
+  | `p02c-cb-base-20261223T090520Z` | none | 12/12 | 9 | 13/14 | 0 | 10.15 / 12.70 / 12.76 |
+  | `p02c-cb-f1-20261223T091257Z` | depth 24 | 12/12 | 8 | 14/15 | 0 | 10.15 / 12.66 / 12.68 |
+  | `p02c-cb-f2-20261223T091937Z` | equipment packing | 12/12 | 8 | 14/15 | 0 | 10.15 / 12.71 / 12.75 |
+  | `p02c-cb-f3-20261223T092631Z` | row packing (F3) | 11/12 | 8 | 11/12 | warm-4 | 10.16 / 12.68 / 12.68 |
+  | `p02c-cb-all-20261223T093317Z` | all three | 11/12 | 8 | 11/12 | warm-4 | 10.11 / 12.70 / 12.70 |
+
+  Latency deltas on corpus B are 0.00–0.04 s, below the ≈ 1.3 s run-to-run drift: no measurable latency cost or saving. Strict 9 → 8 in F1/F2/F3: warm-1 answer changed (adds the supported nominal 24 V CC claim), semantically correct.
+- **F3 regression found by the measurement:** on warm-4 the top seed is a weak title line (reranker 0.088) that the base path rightly replaces by the restored p.5 alarm rows; F3 kept it, the critic judged the claims unrelated, answer lost. **F3b** (this entry): `context.strong_top_seed()`, the slot is reserved only when the reranker judges the top seed relevant (score ≥ `ROW_PACKING_MIN_SCORE` = 0.5; q50-Q08 gold 0.841). Tests first: 3 new tests failed (`pytest-f3b-before.xml`), 54 passed after (`pytest-f3b-after.xml`). The sequence was stopped by me 1 min into `p02c-qual-base-owner-20261223T094020Z` (directory kept as interrupted) so no run used a changed tree; the processes of that run were stopped; stores and IdP left up for the next sequence on the new freeze.
+- **Citation-reject diagnosis (read-only, owner « Diagnose citation rejects »):** `data/phase7/s2/p02c/citation-rejects.md`. q50-Q49/Q35: verbatim table-row quote `Pression PA-100 | 2.0 | 3.0 | bar` blocked by `check_answer_semantics` `numeric_unit_mismatch` (unit cell not bound to the bound cells; offline replay). q50-Q32: critic `supported=[true,false]` on an extra irrelevant claim rejects the whole answer. q50-Q28 (accents added to the quote) and fresh-Q13 (empty quote) are correct rejections; xdoc-X05 is a critic contradiction judgment. No check changed; two possible changes listed there need a separate owner approval.
+- New tool `scripts/phase7/recovery/p02c_evaluate.py` (reuse/merge/report). Application code modified: YES (F3b).

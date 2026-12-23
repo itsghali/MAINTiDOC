@@ -58,3 +58,30 @@ def test_corpus_applies_it_only_under_the_flag():
     src = inspect.getsource(corpus)
     block = src[src.index('Restore a bounded header/row group'):src.index('top_chosen_score = max(')]
     assert 'row_packing_enabled()' in block and 'reserve_top_seed(' in block
+
+
+# CHG-0475 (F3b): measured on corpus B, owner warm-4: the top seed was a weak title line
+# (reranker 0.088) that the restored p.5 alarm rows rightly displaced. Only a seed the
+# reranker judges relevant (score >= ROW_PACKING_MIN_SCORE) keeps its slot.
+
+def test_weak_top_seed_is_not_reserved():
+    from maintidoc.assistant.context import strong_top_seed
+    weak = [(rec('title', 1), 0.088), (rec('r', 5), 0.01)]
+    assert strong_top_seed(weak) is None
+
+
+def test_strong_top_seed_is_reserved():
+    from maintidoc.assistant.context import ROW_PACKING_MIN_SCORE, strong_top_seed
+    strong = [(rec('gold', 19), 0.841), (rec('r', 15), 0.812)]
+    assert strong_top_seed(strong) is strong[0]
+    assert ROW_PACKING_MIN_SCORE == 0.5
+    assert strong_top_seed([(rec('x', 1), None)]) is None
+    assert strong_top_seed([]) is None
+
+
+def test_corpus_uses_the_strong_seed_rule():
+    import inspect
+    from maintidoc.assistant import corpus
+    src = inspect.getsource(corpus)
+    block = src[src.index('Restore a bounded header/row group'):src.index('top_chosen_score = max(')]
+    assert 'strong_top_seed(chosen)' in block
