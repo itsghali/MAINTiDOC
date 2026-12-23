@@ -1080,6 +1080,13 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                     other.sort(key=lambda pair: page_key(pair[0])[:3] == page_key(record)[:3])
                     local_first = [pair for pair in local if str(pair[0].id) not in {str(r.id) for r, _ in bundle}]
                     ordered = bundle + (local_first[:1] if len(bundle) <= 3 else []) + other[:1] + local + chosen
+                    from maintidoc.assistant.context import reserve_top_seed, row_packing_enabled
+                    if row_packing_enabled():
+                        # P02c (CHG-0474): the group of another page must not push
+                        # the top scored seed (selected first) out of the packet.
+                        top_seed = chosen[0] if chosen and chosen[0][1] is not None else None
+                        chosen = reserve_top_seed(ordered, top_seed, limit=5)
+                        break
                     unique = {}
                     for pair in ordered:
                         unique.setdefault(str(pair[0].id), pair)

@@ -499,3 +499,32 @@ def continuation_text_neighbors(anchor, elements):
         ):
             result.append(nxt_el['element_id'])
     return result
+
+
+ROW_PACKING_VARIABLE = 'MAINTIDOC_P02C_ROW_PACKING'
+
+
+def row_packing_enabled(environ=None):
+    """P02c (CHG-0474) opt-in flag: '0' (default) or '1'."""
+    import os
+    env = os.environ if environ is None else environ
+    value = env.get(ROW_PACKING_VARIABLE, '0')
+    if value not in {'0', '1'}:
+        raise ValueError(f'Invalid setting: {ROW_PACKING_VARIABLE}')
+    return value == '1'
+
+
+def reserve_top_seed(ordered, top, *, limit=5):
+    """Keep the top scored seed in the first ``limit`` unique passages.
+
+    A restored row group of another page may otherwise fill every slot. Adds no
+    passage that was not already in ``ordered``; order is otherwise unchanged.
+    """
+    unique = {}
+    for pair in ordered:
+        unique.setdefault(str(pair[0].id), pair)
+    pairs = list(unique.values())
+    if top is None or any(str(p[0].id) == str(top[0].id) for p in pairs[:limit]):
+        return pairs[:limit]
+    rest = [p for p in pairs if str(p[0].id) != str(top[0].id)]
+    return [top, *rest][:limit]
