@@ -24,6 +24,10 @@ def test_image_references_detected(question):
     'Que repr\u00e9sente la photo du manuel en figure 4 ?',
     'niveau de raid san 2000 ?',
     'Plage d\u2019alimentation \u00e9lectrique du Searchline Excel ?',
+    # P02b qualification regressions of the first version (q50-Q36, q50-Q50):
+    'According to the image of the scanned PA-100 pump sheet, what is the seal reference?',
+    'Can the exact cause of an orange SAN light be inferred from the photograph alone?',
+    'La photo seule permet-elle de conna\u00eetre la cause du voyant orange ?',
 ])
 def test_documentary_questions_not_flagged(question):
     assert not refers_to_attached_image(question)
