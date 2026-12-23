@@ -5940,3 +5940,10 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - **Fresh-context review:** 0 high, 5 medium, 7 low. Fixed: old text left in the database file after an edit; second ticket possible after an uncertain approval; expired source shown as a rights problem; draft lost on a connection loss; previous account's drafts visible after an account change in another tab; erasure stopped by an unavailable ticket database; command line refused without governance; misleading messages; text lost on conversation change. Documented: a request refused before a route (413, capacity) writes no audit row, as on every route.
 - **Limits:** the photo question ended in a clarification request in both runs; the sourced answer came from the follow-up text question, so photo to ticket in one turn is **not demonstrated**. A draft is refused earlier than 1 h when its source conversation expires. Live outage = ticket database unavailable; an MCP process failure is covered by simulated backend tests only. The account change in another tab has no automated test. Drafts are not encrypted and are not shown after a page reload.
 - **Status: Awaiting Validation.** P7-S3 is not closed. Application code modified: YES.
+
+### CHG-0504 - P7-S3 closed by the owner with recorded limits - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « Accepter P7-S3 », in answer to « Accepter P7-S3 (backend + UI) ? » after the P04 report (CHG-0501..0503, commit `2c22114`).
+- **P7-S3 CLOSED** with the limits of CHG-0503, among them: photo to ticket in one turn not demonstrated. This supersedes « Awaiting Validation » in CHG-0503. Approval roles stay undecided until P07 (CHG-0483).
+- Evidence hashes: `data/phase7/s3/closure-approval.json` (local). `AGENTS.md` and the header of `scripts/phase7/P7-S3_CONTRACTS.md` updated.
+- Not implied: no next sprint opened, Phase 7 not delivered, no merge, push or PR, no GitHub Project change. No test or model rerun. Application code modified: NO.

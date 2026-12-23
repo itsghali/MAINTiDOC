@@ -1,6 +1,6 @@
 # P7-S3 — HTTP ticket flow contracts
 
-**Status:** `P7-S3` open. Backend (P03, commit `851c345`) accepted by the owner with limits (CHG-0483). ADR-034 accepted (CHG-0500). React UI, draft expiry and privacy coverage (P04, CHG-0501): awaiting validation.
+**Status:** `P7-S3` closed by the owner with recorded limits (CHG-0504). Backend (P03, commit `851c345`) accepted by the owner with limits (CHG-0483). ADR-034 accepted (CHG-0500). React UI, draft expiry and privacy coverage (P04, CHG-0501..0503): accepted (CHG-0504).
 **Requirement:** *FROM PDF §6 p.4-5 / MANDATORY*: before any creation the user views and approves the exact ticket content; the approval is bound to the user and to that content; any change requires a new validation; an idempotency key prevents duplicates; the MCP server checks authorization on every call.
 **Data:** fictional users, equipment and tickets only.
 
