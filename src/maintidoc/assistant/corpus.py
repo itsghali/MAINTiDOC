@@ -999,6 +999,19 @@ def prepare(app,sources,result,question,visual_query,photo_sha,pages,images,cont
                 from maintidoc.assistant.context import choose_generic_text
                 from maintidoc.assistant.query_intent import understand
                 intent = understand(question)
+                from maintidoc.assistant.equipment_consistency import equipment_packing_enabled, scope_ranked
+                if equipment_packing_enabled():
+                    # P02c (CHG-0473): passages of other equipment leave the packet
+                    # candidates when the question names an equipment; the answer-side
+                    # equipment gate and every citation check stay unchanged.
+                    scoped, scope_diag = scope_ranked(
+                        question, context_ranked, result.get('corpus_sources'),
+                        lambda record: owners[str(record.id)]['document']['sha256'])
+                    kept_ids = {str(record.id) for record, _ in scoped}
+                    track_passages('context.equipment_scoped_out', (record.payload for record, _ in context_ranked
+                                                                    if str(record.id) not in kept_ids))
+                    execution['p02c_equipment_packing'] = scope_diag
+                    context_ranked = scoped
                 chosen = choose_generic_text(context_ranked, question, intent, pages,
                                              visual_pages={page_key(record) for _, record in visual_seeds})
             else:

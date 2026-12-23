@@ -279,3 +279,57 @@ def enforce(question, answer, evidence, snapshots, *, require_named_equipment=Fa
             result['clarification'] = f'{prefix} — {detail}' if detail else prefix
     diagnostics['outcome'] = 'filtered'
     return result, diagnostics
+
+
+EQUIPMENT_PACKING_VARIABLE = 'MAINTIDOC_P02C_EQUIPMENT_PACKING'
+
+
+def equipment_packing_enabled(environ=None):
+    """P02c (CHG-0473) opt-in flag: '0' (default) or '1'."""
+    import os
+    env = os.environ if environ is None else environ
+    value = env.get(EQUIPMENT_PACKING_VARIABLE, '0')
+    if value not in {'0', '1'}:
+        raise ValueError(f'Invalid setting: {EQUIPMENT_PACKING_VARIABLE}')
+    return value == '1'
+
+
+def named_units(question, registry):
+    """Equipment units the question names: models first, else families."""
+    units = {registry._model_units[m] for m in registry.named_models(question)}
+    if not units:
+        for family in registry.named_families(question):
+            units |= {u for u in registry.units() if family in registry.unit_families(u)}
+    return units
+
+
+def scope_ranked(question, ranked, snapshots, sha_of):
+    """P02c (CHG-0473): keep only passages of the equipment the question names.
+
+    Owner decision CHG-0471: one named equipment => its unit (every manual of
+    it); two or more => each named unit, the best passage of each leading in
+    rank order; nothing named, single-source corpus or no candidate of a named
+    unit => ranking unchanged. Never adds a passage; kept order and scores are
+    unchanged otherwise. The answer-side ``enforce`` gate is unchanged.
+    """
+    if not snapshots or len(snapshots) < 2:
+        return ranked, dict(outcome='not_corpus')
+    registry = EquipmentRegistry.from_snapshots(snapshots)
+    units = named_units(question, registry)
+    if not units:
+        return ranked, dict(outcome='unnamed')
+    known = {s['source_sha256'] for s in snapshots}
+
+    def unit(record):
+        sha = sha_of(record)
+        return registry.unit_of(sha) if sha in known else None
+    kept = [pair for pair in ranked if unit(pair[0]) in units]
+    if not kept:
+        return ranked, dict(outcome='no_named_candidate', named_units=len(units))
+    if len(units) > 1:
+        leads = {}
+        for pair in kept:
+            leads.setdefault(unit(pair[0]), pair)
+        heads = list(leads.values())
+        kept = heads + [pair for pair in kept if all(pair is not h for h in heads)]
+    return kept, dict(outcome='scoped', named_units=len(units), removed=len(ranked) - len(kept))

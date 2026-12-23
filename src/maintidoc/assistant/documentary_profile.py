@@ -42,6 +42,8 @@ _OPTIONAL_ENUMS = {
     "RECOVERY_SCOPED_ROWS": {"0", "1"},
     # P02c (CHG-0472..0474): retrieval/packing experiments, fingerprinted only when set.
     "GENERIC_NORMAL_DEPTH": {"6", "12", "24"},
+    "P02C_EQUIPMENT_PACKING": {"0", "1"},
+    "P02C_ROW_PACKING": {"0", "1"},
 }
 # R2 retrieval experiments: fingerprinted only when set, so the default
 # fingerprint (and existing sessions) stay unchanged while they are off.
