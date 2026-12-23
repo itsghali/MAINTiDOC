@@ -5958,3 +5958,9 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - **Owner authorization:** Authorized copying (not moving) `data/phase6/mlruns/418790605894295454/` (`MAINTiDOC Phase 7`, run `a7f1dcb5204d4889b61f5e70173ede09`) from worktree `..\MAINTiDOC-p06` into main `data/phase6/mlruns/418790605894295454/` without modifying `MAINTiDOC Phase 6` (`207387474199092349`) or any other main path.
 - **Verification:** **44/44 files copied and SHA-256 verified, 0 mismatches** (`meta.yaml` `dceff972f7e21d1d...`, run `meta.yaml` `a0d01113ce26c09a...`, 15 params, 12 metrics, 9 tags, `versions/prompt_versions.json` `1251c8c98a6428fb...`, 4 evidence artifacts + `evidence/sha256.json` `d8fa46dabb6e2b48...`). Existing `data/phase6/mlruns/207387474199092349` (`MAINTiDOC Phase 6`) verified untouched (`LastWriteTime 2026-12-17`).
 - No push, PR, or merge. Application code modified: NO.
+
+### CHG-0514 - P7-S4 P06: owner acceptance of observability with limits and ADR-035 - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « Accepter l'observabilité P06 avec limites : vérification live n = 1 (question froide 74 s), compteurs tickets/refus/quotas vérifiés par tests seulement ; refus d'approbation en processus et quotas hors job.reserve à câbler après la fusion P04 (P20) ; ADR-035 accepté (Prometheus + Grafana, profil opt-in, loopback, 103 Mo RAM). »
+- **Effect:** P06 observability (`feat/p7-s4-observability`, commits `851791f`, `4ffde39`, `80a3ca5`) and `ADR-035` (`scripts/phase7/ADR-035-observability-dashboard.md`) are **ACCEPTED** with recorded limits. P06 is no longer « Awaiting Validation ».
+- Not implied: P7-S4 not closed (P07 remains separate), no Phase 7 delivery, no push, PR, or merge, no GitHub Project change. Tests rerun: NO. Application code modified: NO.
