@@ -1,22 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
-import { ApiClientError, type MaintidocApiClient } from '../../shared/api/client';
-import type { TicketCreationResult, TicketDraftPreview } from '../../shared/api/types';
+import { ApiClientError, type MaintidocApiClient, type TicketDraftPreview } from '../../../shared/api';
+import { t } from '../../../shared/i18n';
+import { Loading, Notice, isAborted, toProblem, type Problem } from '../../../shared/ui';
+import type { TicketFlow } from '../../auth';
 import { ConfirmTicketDialog, type OpenTickets } from './ConfirmTicketDialog';
-import { Loading, Notice, isAborted, toProblem, type Problem } from './Notice';
 
-/** Kept in memory by the application, never in browser storage. */
-export interface TicketFlow {
-  preview: TicketDraftPreview;
-  receipt?: TicketCreationResult;
-  /** Unsaved fields. */
-  texts?: { title: string; description: string };
-  /** The content differs from the first server draft. */
-  changed?: boolean;
-  /** An approval was sent and its result is unknown: only the same approval may be sent again. */
-  uncertain?: boolean;
-}
-
-interface Props {
+interface TicketCardProps {
   api: MaintidocApiClient;
   turnId: string;
   /** The verified answer is displayed: a draft repeats its statements, so it is shown under the same condition. */
@@ -33,16 +22,7 @@ interface Props {
   onDenied: (turnId: string) => void;
 }
 
-const UNCERTAIN =
-  'Le résultat est incertain : le ticket a peut-être été créé. ' +
-  'Approuvez de nouveau ce même brouillon, sans le modifier : aucun doublon ne sera créé.';
-const SOURCE_REFUSED =
-  'La réponse source a expiré ou vos droits ont changé. Posez de nouveau la question pour proposer un ticket.';
-const CHECK_TICKETS =
-  'Le ticket a peut-être déjà été créé : vérifiez les tickets ouverts de l’équipement avant d’en proposer un autre.';
-const APPROVED_ELSEWHERE = 'Ce brouillon est déjà approuvé ou fermé. ' + CHECK_TICKETS;
-
-export function TicketCard(props: Props) {
+export function TicketCard(props: TicketCardProps) {
   const { api, turnId, answerVisible, proposable, creatable, equipmentId, onEquipment, flow, onFlow } = props;
   const preview = flow?.preview;
   const title = flow?.texts?.title ?? preview?.ticket.title ?? '';
@@ -71,14 +51,13 @@ export function TicketCard(props: Props) {
     if (confirming) {
       wasConfirmingRef.current = true;
     } else if (wasConfirmingRef.current && busy === null) {
-      // The button was disabled while the dialog opened, so the browser cannot give the focus back itself.
       wasConfirmingRef.current = false;
       reviewRef.current?.focus();
     }
   }, [confirming, busy]);
 
   useEffect(() => {
-    if (!answerVisible) setConfirming(false); // A dialog must not come back by itself with the answer.
+    if (!answerVisible) setConfirming(false);
   }, [answerVisible]);
 
   const accept = (next: TicketDraftPreview, changed: boolean) => onFlow(turnId, { preview: next, changed });
@@ -97,15 +76,16 @@ export function TicketCard(props: Props) {
   const fail = async (error: unknown, approval: boolean) => {
     const status = error instanceof ApiClientError ? error.status : 0;
     const code = error instanceof ApiClientError ? error.code : null;
-    // Only a definite refusal ends the doubt about an approval already sent.
-    if (approval && (status === 0 || status === 401 || status === 429 || status >= 500 || code === 'DRAFT_BUSY')) return;
+    if (approval && (status === 0 || status === 401 || status === 429 || status >= 500 || code === 'DRAFT_BUSY')) {
+      return;
+    }
     if (isAborted(error) || status === 401) return;
     let shown = toProblem(error);
     if (status === 403 || status === 404) {
       onFlow(turnId, null);
       if (status === 403) props.onDenied(turnId);
-      if (status === 403) shown = { ...shown, message: SOURCE_REFUSED };
-      if (approval) shown = { ...shown, message: `${shown.message} ${CHECK_TICKETS}` };
+      if (status === 403) shown = { ...shown, message: t('tickets.error.source_refused') };
+      if (approval) shown = { ...shown, message: `${shown.message} ${t('tickets.error.check_tickets')}` };
     } else if (preview && ['DRAFT_CONFLICT', 'APPROVAL_INVALID', 'APPROVAL_EXPIRED'].includes(code ?? '')) {
       try {
         accept(await api.getTicketDraft(preview.draft_id), true);
@@ -147,26 +127,25 @@ export function TicketCard(props: Props) {
   };
 
   const propose = () =>
-    run('Préparation du brouillon…', async () => {
+    run(t('tickets.busy.preparing'), async () => {
       accept(await api.createTicketDraft({ equipment_id: equipmentId, source_turn_id: turnId }), false);
     });
 
   const remove = (draftId: string) =>
     api.revokeTicketDraft(draftId).catch((error: unknown) => {
       if (error instanceof ApiClientError && error.code === 'DRAFT_CONFLICT') {
-        throw new ApiClientError(APPROVED_ELSEWHERE, 409, 'ALREADY_APPROVED');
+        throw new ApiClientError(t('tickets.error.approved_elsewhere'), 409, 'ALREADY_APPROVED');
       }
       throw error;
     });
 
   const changeEquipment = (current: TicketDraftPreview, equipment: string) =>
-    run('Changement d’équipement…', async () => {
-      // The server binds a draft to its equipment: create the new draft, then remove the old one.
+    run(t('tickets.busy.changing_equipment'), async () => {
       let next = await api.createTicketDraft({ equipment_id: equipment, source_turn_id: turnId });
       try {
         await remove(current.draft_id);
       } catch (error) {
-        await api.revokeTicketDraft(next.draft_id).catch(() => undefined); // Otherwise it expires on its own.
+        await api.revokeTicketDraft(next.draft_id).catch(() => undefined);
         throw error;
       }
       const texts = { title, description };
@@ -182,7 +161,7 @@ export function TicketCard(props: Props) {
     });
 
   const review = (current: TicketDraftPreview) =>
-    run('Actualisation de l’aperçu…', async () => {
+    run(t('tickets.busy.refreshing'), async () => {
       const next = await save(current);
       checkOpenTickets(next.ticket.equipment_id);
       setConfirming(true);
@@ -190,9 +169,8 @@ export function TicketCard(props: Props) {
 
   const approve = (displayed: TicketDraftPreview) =>
     run(
-      'Enregistrement du ticket dans la GMAO…',
+      t('tickets.busy.approving'),
       async () => {
-        // Recorded before sending: whatever interrupts the page, this draft is not replaced by another.
         onFlow(turnId, { preview: displayed, changed: flow?.changed, uncertain: true });
         const result = await api.approveTicketDraft(displayed);
         announceRef.current = true;
@@ -204,23 +182,25 @@ export function TicketCard(props: Props) {
     );
 
   const discard = (current: TicketDraftPreview) =>
-    run('Suppression du brouillon…', async () => {
+    run(t('tickets.busy.discarding'), async () => {
       await remove(current.draft_id);
       onFlow(turnId, null);
     });
 
   if (receipt) {
     return (
-      <div className="ticket-card ticket-created" ref={receiptRef} tabIndex={-1} role="status" data-testid="ticket-receipt">
-        <h3>Ticket créé</h3>
+      <div
+        className="ticket-card ticket-created"
+        ref={receiptRef}
+        tabIndex={-1}
+        role="status"
+        data-testid="ticket-receipt"
+      >
+        <h3>{t('tickets.receipt_heading')}</h3>
         <p>
           <strong data-testid="ticket-id">{receipt.ticket.ticket_id}</strong> — {receipt.equipment_id}
         </p>
-        <p>
-          {receipt.replayed
-            ? 'Ce ticket existait déjà pour cette approbation : aucun doublon n’a été créé.'
-            : 'Ticket fictif enregistré dans le service de démonstration.'}
-        </p>
+        <p>{receipt.replayed ? t('tickets.receipt_replayed') : t('tickets.receipt_created')}</p>
       </div>
     );
   }
@@ -229,21 +209,26 @@ export function TicketCard(props: Props) {
   if (!preview) {
     return (
       <div className="ticket-card" data-testid="ticket-proposal">
-        <label htmlFor={`ticket-equipment-${turnId}`}>Équipement concerné par le ticket</label>
+        <label htmlFor={`ticket-equipment-${turnId}`}>{t('tickets.proposal_equipment_label')}</label>
         <select
           id={`ticket-equipment-${turnId}`}
           value={creatable.includes(equipmentId) ? equipmentId : ''}
           disabled={busy !== null}
           onChange={(event) => event.target.value && onEquipment(event.target.value)}
         >
-          <option value="">Choisir l’équipement…</option>
+          <option value="">{t('tickets.proposal_choose_equipment')}</option>
           {creatable.map((id) => (
             <option key={id}>{id}</option>
           ))}
         </select>
         <div className="composer-actions">
-          <button type="button" disabled={busy !== null || !creatable.includes(equipmentId)} onClick={() => void propose()}>
-            Proposer un ticket
+          <button
+            type="button"
+            className="touch-target"
+            disabled={busy !== null || !creatable.includes(equipmentId)}
+            onClick={() => void propose()}
+          >
+            {t('tickets.propose_btn')}
           </button>
         </div>
         {busy && <Loading>{busy}</Loading>}
@@ -254,12 +239,16 @@ export function TicketCard(props: Props) {
 
   return (
     <div className="ticket-card" data-testid="ticket-draft">
-      <h3>Proposition de ticket de maintenance</h3>
+      <h3>{t('tickets.draft_heading')}</h3>
       <fieldset disabled={busy !== null}>
         <legend className="conversation-item-meta">
-          Brouillon <span data-testid="draft-revision">révision {preview.revision}</span> — {uncertain ? 'résultat à confirmer' : 'rien n’est encore créé'}
+          {t('tickets.draft_legend_prefix')}{' '}
+          <span data-testid="draft-revision">
+            {t('tickets.draft_revision', { revision: preview.revision })}
+          </span>{' '}
+          — {uncertain ? t('tickets.draft_state_uncertain') : t('tickets.draft_state_not_created')}
         </legend>
-        <label htmlFor={`draft-equipment-${turnId}`}>Équipement</label>
+        <label htmlFor={`draft-equipment-${turnId}`}>{t('tickets.field_equipment')}</label>
         <select
           id={`draft-equipment-${turnId}`}
           value={preview.ticket.equipment_id}
@@ -270,9 +259,15 @@ export function TicketCard(props: Props) {
             <option key={id}>{id}</option>
           ))}
         </select>
-        <label htmlFor={`draft-title-${turnId}`}>Titre</label>
-        <input id={`draft-title-${turnId}`} maxLength={250} value={title} disabled={uncertain} onChange={(event) => write({ title: event.target.value, description })} />
-        <label htmlFor={`draft-description-${turnId}`}>Description</label>
+        <label htmlFor={`draft-title-${turnId}`}>{t('tickets.field_title')}</label>
+        <input
+          id={`draft-title-${turnId}`}
+          maxLength={250}
+          value={title}
+          disabled={uncertain}
+          onChange={(event) => write({ title: event.target.value, description })}
+        />
+        <label htmlFor={`draft-description-${turnId}`}>{t('tickets.field_description')}</label>
         <textarea
           id={`draft-description-${turnId}`}
           maxLength={4000}
@@ -282,33 +277,45 @@ export function TicketCard(props: Props) {
         />
         {(edited || flow?.changed) && (
           <p className="notice notice-warn" role="status" data-testid="revalidation">
-            Contenu modifié — nouvelle validation requise
+            {t('tickets.revalidation_required')}
           </p>
         )}
         <div className="composer-actions">
-          <button ref={reviewRef} type="button" disabled={blank} onClick={() => void review(preview)}>
-            Vérifier et approuver…
+          <button
+            ref={reviewRef}
+            type="button"
+            className="touch-target"
+            disabled={blank}
+            onClick={() => void review(preview)}
+          >
+            {t('tickets.review_and_approve')}
           </button>
           {edited && (
             <button
               type="button"
-              className="button-secondary"
+              className="button-secondary touch-target"
               disabled={blank}
-              onClick={() => void run('Actualisation de l’aperçu…', async () => void (await save(preview)))}
+              onClick={() => void run(t('tickets.busy.refreshing'), async () => void (await save(preview)))}
             >
-              Actualiser l’aperçu
+              {t('tickets.refresh_preview')}
             </button>
           )}
           {!uncertain && (
-            <button type="button" className="button-secondary" onClick={() => void discard(preview)}>
-              Annuler le brouillon
+            <button
+              type="button"
+              className="button-secondary touch-target"
+              onClick={() => void discard(preview)}
+            >
+              {t('tickets.discard_draft')}
             </button>
           )}
         </div>
       </fieldset>
       {busy && !confirming && <Loading>{busy}</Loading>}
       {problem && <Notice problem={problem} />}
-      {uncertain && busy === null && <Notice problem={{ kind: 'unavailable', message: UNCERTAIN }} />}
+      {uncertain && busy === null && (
+        <Notice problem={{ kind: 'unavailable', message: t('tickets.error.uncertain') }} />
+      )}
       {confirming && (
         <ConfirmTicketDialog
           preview={preview}

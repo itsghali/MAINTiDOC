@@ -1,3 +1,4 @@
+import { t, translateErrorCode } from '../i18n';
 import type {
   ApproveTicketRequest,
   Channel,
@@ -9,6 +10,7 @@ import type {
   EquipmentHistory,
   EquipmentTickets,
   HealthStatus,
+  JobStatusResponse,
   RuntimeStatus,
   SavedSessionEntry,
   SessionInfo,
@@ -16,7 +18,6 @@ import type {
   TicketDraftPreview,
   TicketDraftRevoked,
   TicketEquipment,
-  TicketErrorCode,
   TurnSubmissionResponse,
   VerifiedAnswer,
 } from './types';
@@ -31,45 +32,6 @@ export class ApiClientError extends Error {
     this.code = code;
   }
 }
-
-const ERROR_MESSAGES: Record<string, string> = {
-  AUTHENTICATION_REQUIRED: 'Connexion nécessaire.',
-  ACCESS_DENIED: 'Accès refusé sous vos droits actuels.',
-  USER_REQUEST_ACTIVE: 'Une demande est déjà en cours pour votre compte.',
-  USER_QUOTA_EXCEEDED: 'Quota utilisateur atteint. Réessayez plus tard.',
-  JOB_CAPACITY_EXCEEDED: 'File de traitement pleine. Réessayez dans un instant.',
-  CONVERSATION_CONFLICT: 'Conflit de requête détecté pour cet identifiant de tour.',
-  INVALID_IMAGE: 'Photographie invalide (JPEG, PNG ou WEBP attendu).',
-  RESOURCE_LIMIT: 'Limite de taille ou de ressource dépassée (8 Mo maximum).',
-  UNTRUSTED_DATA: 'Contenu rejeté par la garde de sécurité.',
-  SENSITIVE_DATA: 'Donnée sensible bloquée par la garde de sécurité.',
-  EXECUTION_CANCELLED: 'Demande annulée.',
-  ENCODING_FAILED: 'Erreur d’encodage ou de mémoire du worker local.',
-  MODEL_UNAVAILABLE: 'Modèle local indisponible ou en cours de chargement.',
-  STORAGE_UNAVAILABLE: 'Stockage documentaire temporairement indisponible.',
-  EXECUTION_FAILED: 'Échec du traitement de la demande.',
-  EXECUTION_INTERRUPTED: 'Traitement interrompu avant complétion.',
-  CONSISTENCY_FAILED: 'Contrôle d’intégrité refusé.',
-  DOCUMENT_NOT_INDEXED: 'Aucun document indexé autorisé.',
-  SERVICE_UNAVAILABLE: 'Service temporairement indisponible. Réessayez.',
-};
-
-/** Ticket codes that no other route returns, or whose meaning differs in the ticket flow. */
-const TICKET_ERROR_MESSAGES: Partial<Record<TicketErrorCode, string>> = {
-  DRAFT_NOT_FOUND: 'Ce brouillon a expiré ou a été supprimé. Proposez un nouveau ticket.',
-  EQUIPMENT_NOT_FOUND: 'Équipement inconnu du service de maintenance.',
-  DRAFT_CONFLICT: 'Le brouillon a changé. Relisez l’aperçu actualisé avant de l’approuver.',
-  DRAFT_BUSY: 'Une autre opération est en cours sur ce brouillon. Réessayez.',
-  APPROVAL_INVALID: 'Cette approbation n’est plus valable. Relisez l’aperçu avant de l’approuver.',
-  APPROVAL_EXPIRED: 'L’approbation a expiré. Relisez l’aperçu avant de l’approuver.',
-  APPROVAL_REQUIRED: 'Une approbation explicite est nécessaire.',
-  SOURCE_TURN_NOT_VERIFIED: 'Cette réponse ne permet pas de préparer un ticket.',
-  TICKET_LIMIT_REACHED: 'Cet équipement a trop de tickets ouverts. Aucun ticket n’a été créé.',
-  BODY_TOO_LARGE: 'Le texte du ticket est trop long. Raccourcissez la description.',
-  INVALID_ARGUMENTS: 'Contenu du ticket invalide. Vérifiez l’équipement, le titre et la description.',
-  STORAGE_INVALID: 'Service de maintenance indisponible.',
-  MAINTENANCE_UNAVAILABLE: 'Service de maintenance indisponible.',
-};
 
 export function createRequestId(): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
@@ -107,10 +69,10 @@ export class MaintidocApiClient {
       });
     } catch (error) {
       if (options.signal?.aborted) throw error;
-      throw new ApiClientError('Connexion indisponible. Réessayez.', 0, 'NETWORK_ERROR');
+      throw new ApiClientError(t('error.NETWORK_ERROR'), 0, 'NETWORK_ERROR');
     }
     if (startedEpoch !== this.epoch) {
-      throw new ApiClientError('Session modifiée. Reconnectez-vous.', 401, 'SESSION_CHANGED');
+      throw new ApiClientError(t('error.SESSION_CHANGED'), 401, 'SESSION_CHANGED');
     }
     if (!response.ok) {
       let code = 'SERVICE_UNAVAILABLE';
@@ -126,17 +88,7 @@ export class MaintidocApiClient {
         this.clearSession();
         this.onAuthLost?.();
       }
-      const fallback =
-        response.status === 401
-          ? 'Connexion nécessaire.'
-          : response.status === 403
-            ? 'Accès refusé sous vos droits actuels.'
-            : 'Traitement indisponible. Réessayez.';
-      throw new ApiClientError(
-        ERROR_MESSAGES[code] ?? TICKET_ERROR_MESSAGES[code as TicketErrorCode] ?? fallback,
-        response.status,
-        code
-      );
+      throw new ApiClientError(translateErrorCode(code, response.status), response.status, code);
     }
     const result = (await response.json()) as T;
     if (startedEpoch !== this.epoch || options.signal?.aborted) {
@@ -222,13 +174,20 @@ export class MaintidocApiClient {
     );
   }
 
-  getJobStatus(jobId: string, signal: AbortSignal): Promise<{ status: string }> {
-    return this.request('/api/v1/jobs/' + encodeURIComponent(jobId) + '?include_result=false', { signal });
+  getJobStatus(jobId: string, signal: AbortSignal): Promise<JobStatusResponse> {
+    return this.request<JobStatusResponse>(
+      '/api/v1/jobs/' + encodeURIComponent(jobId) + '?include_result=false',
+      { signal }
+    );
+  }
+
+  jobEventsUrl(jobId: string): string {
+    return '/api/v1/jobs/' + encodeURIComponent(jobId) + '/events';
   }
 
   uploadPhoto(file: File): Promise<{ id: string; sha256: string }> {
     if (file.size > 8_000_000) {
-      throw new ApiClientError('Photographie trop volumineuse (8 Mo maximum).', 413, 'RESOURCE_LIMIT');
+      throw new ApiClientError(t('error.PHOTO_TOO_LARGE'), 413, 'RESOURCE_LIMIT');
     }
     return this.request<{ id: string; sha256: string }>('/api/v1/photos', {
       method: 'POST',

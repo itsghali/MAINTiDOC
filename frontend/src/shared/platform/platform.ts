@@ -1,4 +1,5 @@
 import type { Channel } from '../api/types';
+import { t } from '../i18n';
 
 export interface PlatformAdapter {
   readonly isDesktopTauri: boolean;
@@ -14,7 +15,7 @@ export function detectPlatform(): PlatformAdapter {
   return {
     isDesktopTauri: isTauri,
     channel: isTauri ? 'desktop_tauri' : 'web',
-    platformLabel: isTauri ? 'Desktop Windows (Tauri 2)' : 'Web',
+    platformLabel: isTauri ? t('platform.desktop_tauri') : t('platform.web'),
     loginHref: '/auth/login',
   };
 }

@@ -2,6 +2,26 @@ export type Channel = 'web' | 'desktop_tauri' | 'telegram' | 'voice' | 'avatar' 
 
 export type TurnState = 'queued' | 'running' | 'cancelling' | 'complete' | 'failed' | 'cancelled';
 
+export type JobStage =
+  | 'queued'
+  | 'running'
+  | 'retrieving'
+  | 'reranking'
+  | 'analyzing_image'
+  | 'generating'
+  | 'verifying'
+  | 'cancelling'
+  | 'complete'
+  | 'failed'
+  | 'cancelled';
+
+export interface JobStatusResponse {
+  job_id?: string;
+  status: string;
+  stage?: JobStage | null;
+  error?: string | null;
+}
+
 export interface TransientImageRef {
   photo_id: string;
   photo_sha256: string | null;
@@ -21,6 +41,11 @@ export interface VerifiedEvidence {
   source_sha256: string;
   kind: 'text' | 'visual';
   text?: string | null;
+  /** Optional fields reserved for P08b backend enrichment. */
+  element_id?: string | null;
+  bbox?: [number, number, number, number] | null;
+  page_width?: number | null;
+  page_height?: number | null;
 }
 
 export interface CalculationPresentation {
@@ -112,6 +137,8 @@ export interface SessionInfo {
 export interface DocumentEntry {
   source_sha256: string;
   name: string;
+  /** Optional total page count reserved for P08b backend enrichment. */
+  page_count?: number | null;
 }
 
 export interface SavedSessionEntry {
@@ -150,15 +177,17 @@ export interface EquipmentHistory {
   records: string[];
 }
 
+export interface EquipmentTicket {
+  ticket_id: string;
+  title: string;
+  description: string;
+  status: 'open' | 'in_progress';
+}
+
 export interface EquipmentTickets {
   equipment_id: string;
   demo_fictional: true;
-  tickets: Array<{
-    ticket_id: string;
-    title: string;
-    description: string;
-    status: 'open' | 'in_progress';
-  }>;
+  tickets: EquipmentTicket[];
 }
 
 /** P7-S3 ticket flow. Contract: scripts/phase7/P7-S3_CONTRACTS.md. The approval token never reaches the client. */
@@ -194,7 +223,7 @@ export interface ApproveTicketRequest {
 export interface TicketCreationResult {
   equipment_id: string;
   demo_fictional: true;
-  ticket: EquipmentTickets['tickets'][number];
+  ticket: EquipmentTicket;
   replayed: boolean;
 }
 
