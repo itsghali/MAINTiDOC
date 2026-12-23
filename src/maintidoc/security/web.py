@@ -99,6 +99,8 @@ def from_environment():
     jobs=Jobs(governance,documentary)
     conv_store=ConversationStore(governance.root/'conversations-v1',codec=governance.codec,retention=policy.retention_seconds)
     conversations=ConversationFacade(conv_store,documentary,jobs=jobs,governance=governance)
+    from .tickets import tickets_from_environment
+    tickets=tickets_from_environment(governance,conversations=conversations)
     startup_prewarm=os.getenv('MAINTIDOC_STARTUP_PREWARM','0')=='1'
     measured=measured_admission_enabled()
     from .readiness import RuntimeReadiness
@@ -179,6 +181,6 @@ def from_environment():
                     group.cancel_scope.cancel()
         finally:
             await anyio.to_thread.run_sync(sessions.close)
-    app=create_app(settings,sessions=sessions,documentary=documentary,governance=governance,jobs=jobs,conversations=conversations,health_state=health_state,runtime_identity=runtime_identity,runtime_base=base)
+    app=create_app(settings,sessions=sessions,documentary=documentary,governance=governance,jobs=jobs,conversations=conversations,health_state=health_state,runtime_identity=runtime_identity,runtime_base=base,ticket_drafts=tickets)
     app.router.lifespan_context=lifespan
     return app

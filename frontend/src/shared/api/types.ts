@@ -160,3 +160,66 @@ export interface EquipmentTickets {
     status: 'open' | 'in_progress';
   }>;
 }
+
+/** P7-S3 ticket flow. Contract: scripts/phase7/P7-S3_CONTRACTS.md. The approval token never reaches the client. */
+export interface TicketPayload {
+  equipment_id: string;
+  title: string;
+  description: string;
+}
+
+/** Send back unchanged in ApproveTicketRequest.displayed; any difference is a 409. */
+export interface TicketDraftPreview {
+  draft_id: string;
+  revision: number;
+  ticket: TicketPayload;
+  content_sha256: string;
+  authority_epoch: number;
+}
+
+export type CreateTicketDraftRequest =
+  | (TicketPayload & { source_turn_id?: never })
+  | { equipment_id: string; source_turn_id: string; title?: never; description?: never };
+
+export interface EditTicketDraftRequest {
+  expected_revision: number;
+  ticket: TicketPayload;
+}
+
+export interface ApproveTicketRequest {
+  displayed: TicketDraftPreview;
+  confirmed: true;
+}
+
+export interface TicketCreationResult {
+  equipment_id: string;
+  demo_fictional: true;
+  ticket: EquipmentTickets['tickets'][number];
+  replayed: boolean;
+}
+
+export interface TicketDraftRevoked {
+  draft_id: string;
+  revoked: true;
+}
+
+export type TicketErrorCode =
+  | 'AUTHENTICATION_REQUIRED'
+  | 'ACCESS_DENIED'
+  | 'DRAFT_NOT_FOUND'
+  | 'EQUIPMENT_NOT_FOUND'
+  | 'DRAFT_CONFLICT'
+  | 'DRAFT_BUSY'
+  | 'APPROVAL_INVALID'
+  | 'APPROVAL_EXPIRED'
+  | 'APPROVAL_REQUIRED'
+  | 'SOURCE_TURN_NOT_VERIFIED'
+  | 'TICKET_LIMIT_REACHED'
+  | 'BODY_TOO_LARGE'
+  | 'INVALID_ARGUMENTS'
+  | 'UNTRUSTED_DATA'
+  | 'SENSITIVE_DATA'
+  | 'USER_QUOTA_EXCEEDED'
+  | 'STORAGE_UNAVAILABLE'
+  | 'STORAGE_INVALID'
+  | 'MAINTENANCE_UNAVAILABLE';

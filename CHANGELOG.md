@@ -5881,3 +5881,26 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - Effect: P7-S2 closed with recorded limits (confirms CHG-0478); human review recorded as **not done (limit)** instead of pending; the two citation-check corrections (`citation-rejects.md`: table-row unit cell for q50-Q49/Q35, supported subset for q50-Q32) **deferred to P10**; **P7-S3 opened**, scope not stated in this decision and to be agreed with the owner before implementation (CHG-0203). CHG-0478's « P7-S3 not opened » is superseded; the CHG-0478 record is kept unchanged and referenced by digest.
 - Record: `data/phase7/s3/opening-approval.json`. Docs: `AGENTS.md`, `LIMITATIONS.md`, `RECOVERY_STATUS.md`. Last entry of the P02c block CHG-0470..0479.
 - Not implied: no Phase 7 delivery, no merge, push or PR, no GitHub Project change, no branch created. Application code modified: NO.
+
+### CHG-0480 - P7-S3 P03: gate checked, dedicated ticket database behind a switch - 2026-12-23
+
+- Sprint gate: CHG-0479 records the owner's exact words « … Ouvrir P7-S3. ». Scope: owner prompt P03 (HTTP draft → preview → edit → approve → create). Branch `feat/p7-s3-ticket-backend` from `f62ff0a`.
+- `src/maintidoc/maintenance/ticket_demo.py`: creates a NEW fictional database (existing files refused) from the Phase 4 initializer, plus `SAN-LAB-2000`, `DEMO-GAZ-001`, `DEMO-GAZ-002` and the table `http_drafts` (keyed subject digest, maintenance user, groups, source turn). Switch `MAINTIDOC_TICKET_DATABASE`: unset ⇒ ticket routes absent, reads as before; an S1-S4 database is refused after a read-only check and never opened for writing by this flow. The ungoverned factory refuses the switch.
+- Application code modified: YES.
+
+### CHG-0481 - P7-S3 P03: authenticated ticket routes, ADR-034 PROPOSED - 2026-12-23
+
+- `src/maintidoc/security/tickets.py`, mounted by `api.py` and `web.py`: `POST/GET/PUT/DELETE /api/v1/ticket-drafts`, `POST …/approve`, `GET /api/v1/tickets`. Reuses `CreationService`, `WorkflowService.completed` and the MCP client/server without changing them.
+- **ADR-034 « HTTP approval binding » (PROPOSED, private note; shared summary in `scripts/phase7/P7-S3_CONTRACTS.md` §6), *FROM PDF §6 p.5*:** the approval token stays on the server; `approve` compares the displayed preview with the current draft, obtains the token and calls MCP `create_ticket` in the same request. Bound to subject, `maintenance_user`, groups, revision, content hash and authority epoch; the draft ID is the idempotency key.
+- Session CSRF on mutations, `mcp` quota per call, metadata-only audit, fixed error codes, content guard on create, edit and approve. A model answer can propose a draft (`source_turn_id`), never approve. No existing security check or Phase 5 control changed.
+- Contracts: `scripts/phase7/P7-S3_CONTRACTS.md`; types in `frontend/src/shared/api/types.ts`. Application code modified: YES.
+
+### CHG-0482 - P7-S3 P03: independent review fixes, evidence, limits - 2026-12-23
+
+- Fresh-context AI review of tasks 2-5: 0 high, 2 medium, 5 low, 2 suspicions; no path found to a duplicate ticket, approval reuse, cross-user access or CSRF bypass. Fixed with regression tests (11 failed before, `pytest-review-red.xml`):
+  - a draft built from an answer now re-authorizes that answer's source on every view, edit, approval and replay (before: still approvable after the document right was revoked);
+  - a creation is audited as done before the final identity check (before: audited 403 although the ticket existed, if the account was revoked meanwhile);
+  - lock wait 30 s → 5 s with its own code `DRAFT_BUSY`; `TICKET_LIMIT_REACHED` before the 100-ticket read limit; drafts whose approve body would exceed 8192 bytes refused at creation/edit; control, bidi and invisible characters refused; error contract of `GET /tickets` corrected; test added for the final identity check.
+- **Evidence** (`data/phase7/s3/p03/`, local): ticket tests **67 passed** (`pytest-p7s3.xml`, SHA-256 `4aaeb24d973806e3…`); full regression, stores down (`PYTHONPATH=src;.;scripts/phase1`, `pytest tests/ --ignore=tests/test_s4_contracts.py`): **1923 passed, 90 skipped, 0 failed, 0 errors**, 267.2 s (`pytest-full-final.xml`, `a22b424612c730c6…`; 89 skips need the stores or the S4 harness, 1 needs file symlinks); frontend build OK. Live run `live-20261223T154021677590Z/live.json` (`458f21e712108a80…`): loopback HTTP → real MCP process, one FICTITIOUS ticket, replay returns the same ticket, 0 real tickets, 0 model calls, automated TEST_ONLY gestures; run on `f62ff0a` plus the code committed here (file digests in the record).
+- **Limits:** live run used a fictional RSA issuer, not Keycloak, and no browser; the governed web factory was not started with the switch. Drafts have no expiry and are outside the P5-S5 purge/export/erase; drafts from an answer become unusable when the conversation expires. The HTTP middleware still classifies these paths as `unknown` (two audit rows per call). A stalled MCP process can still occupy HTTP slots; the 100-ticket check is not atomic across drafts. Who may approve by role is undecided. Other limits: contracts §7.
+- No push, PR or merge; P7-S3 not closed. Application code modified: YES. **P03 Awaiting Validation.**

@@ -1,6 +1,7 @@
 """Read-only authenticated API increment. It does not expose the local-owner UI."""
 from dataclasses import dataclass,field
 import logging
+import os
 from typing import Annotated
 
 import anyio
@@ -62,10 +63,12 @@ def readiness_summary(readiness):
     }}
 
 
-def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None,conversations=None,health_state=None,runtime_identity=None,runtime_base=None):
-    import os
+def create_app(settings: Settings, *, reader=None, sessions=None, documentary=None,governance=None,jobs=None,photos=None,privacy_admins=None,conversations=None,health_state=None,runtime_identity=None,runtime_base=None,ticket_drafts=None):
+    if ticket_drafts is not None and governance is None:
+        raise ValueError('Ticket routes require governance (quotas and audit)')
     auth = Authenticator(settings)
-    reader = reader or MCPReads(settings.maintenance_database)
+    # Same database for MCP reads and creation; the read-only one is then never opened.
+    reader = reader or MCPReads(ticket_drafts.database if ticket_drafts is not None else settings.maintenance_database)
     admin_subjects = frozenset(
         privacy_admins if privacy_admins is not None
         else [s.strip() for s in os.getenv('MAINTIDOC_PRIVACY_ADMIN_SUBJECTS', '').split(',') if s.strip()]
@@ -493,10 +496,17 @@ def create_app(settings: Settings, *, reader=None, sessions=None, documentary=No
                 )
             )
 
+        if ticket_drafts is not None:
+            from .tickets import mount
+            mount(app, ticket_drafts, dependency=dependency, guard=guard, csrf_check=check_mutation_csrf,
+                  read_tickets=equipment, scoped=scoped if documentary is not None else None)
+
         app.add_middleware(GovernedHTTP,governance=governance)
     return app
 
 
 def from_environment():
     """Uvicorn factory; missing config fails startup rather than enabling a demo user."""
+    if os.getenv('MAINTIDOC_TICKET_DATABASE'):
+        raise ValueError('Ticket creation requires the governed web factory')
     return create_app(Settings.from_environment())
