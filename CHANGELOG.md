@@ -6013,3 +6013,10 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
   - S2 20/20 and S3 16/16, 585.46 s, on a temporary project with the Qdrant key required (`live-02/s2-s3.xml`, `64708b89314e69a0…`), removed afterwards. Free space on C: 14.2 GB before and after.
 - **Limit:** the new Qdrant retry was not exercised live: the slowest of 2850 logged requests took 0.77 s and none failed. It is covered by unit tests only.
 - S4 live tests (opt-in) not run. Application code modified: NO. No push, PR or merge. **P07 Awaiting Validation.**
+
+### CHG-0527 - P7-S4 P07 accepted by the owner with limits - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « Accepter la sécurité opérationnelle P07 avec limites : aucune sauvegarde réelle tant qu'un disque sain n'est pas fourni (RPO 24 h non atteint, archives non chiffrées) ; rétention des sauvegardes 30 jours ; clé Qdrant activée sur les magasins existants seulement après P20 ; volumes MinIO anciens encore root (dont maintidoc-ui-local : ne pas recréer son conteneur MinIO avant sauvegarde et migration de propriétaire) ; TLS testé par client HTTP seulement, pas navigateur ni magasins ; nouvel essai Qdrant couvert par tests unitaires seulement ; exception d'audit en cas d'afflux (64 refus en attente maximum) acceptée. »
+- Answer to « Accepter la sécurité opérationnelle P7-S4 ? » after the P07 report. Accepted commit: `f6df7e6` (CHG-0520..0526). P07 is no longer « Awaiting Validation ».
+- Decides two open points of `scripts/phase7/SECURITY_OPS.md`: the 30-day backup retention is no longer a proposal, and the audit exception under a flood is accepted.
+- Not implied: P7-S4 not closed, no next item or sprint opened, no push, PR or merge. Tests rerun: NO. Application code modified: NO.
