@@ -10,7 +10,24 @@ import uuid
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
-MAINTENANCE = Path("data/benchmarks/maintenance")
+DEFAULT_MAINTENANCE = "data/benchmarks/maintenance"
+
+
+def data_location(variable, default, environ=None):
+    """P02b (CHG-0469): opt-in data location for an isolated qualification store.
+
+    A relative POSIX path inside ``data/`` (no ``..``); default unchanged.
+    ``manual_processing`` refuses an override with the default owner store project.
+    """
+    value = (os.environ if environ is None else environ).get(variable, default)
+    parts = Path(value).parts
+    if (not value or "\\" in value or Path(value).is_absolute() or not parts or parts[0] != "data"
+            or ".." in parts or len(value) > 200):
+        raise ValueError("INVALID_CONFIG")
+    return Path(value)
+
+
+MAINTENANCE = data_location("MAINTIDOC_UI_CATALOGUE_DIR", DEFAULT_MAINTENANCE)
 MAX_BYTES = 50_000_000
 MAX_PAGES = 500
 MAX_RENDER_PIXELS = 25_000_000

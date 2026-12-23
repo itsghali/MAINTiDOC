@@ -12,7 +12,7 @@ import time
 import uuid
 from zoneinfo import ZoneInfo
 
-from manual_import import ROOT, MAINTENANCE, ManualImportError, catalogue_lock, read_registered_source
+from manual_import import ROOT, MAINTENANCE, DEFAULT_MAINTENANCE, ManualImportError, catalogue_lock, data_location, read_registered_source
 from presentation_data import COLLECTIONS, SOURCE_SHA, counts, digest
 
 sys.path.insert(0, str(ROOT / "src"))
@@ -44,7 +44,12 @@ def store_project(environ=None):
 
 
 PROJECT = store_project()
-LIVE = Path("data/presentation/live")
+DEFAULT_LIVE = "data/presentation/live"
+LIVE = data_location("MAINTIDOC_UI_LIVE_DIR", DEFAULT_LIVE)
+# P02b (CHG-0469): another catalogue/state location is accepted only with an isolated
+# store project, so the owner's store is never paired with a different catalogue.
+if (MAINTENANCE != Path(DEFAULT_MAINTENANCE) or LIVE != Path(DEFAULT_LIVE)) and PROJECT == DEFAULT_PROJECT:
+    raise ManualImportError("INVALID_CONFIG")
 PORTS = {"MAINTIDOC_S4_PG_PORT": "15490", "MAINTIDOC_S4_MINIO_PORT": "19190",
          "MAINTIDOC_S4_CONSOLE_PORT": "19191", "MAINTIDOC_S4_QDRANT_PORT": "16390"}
 
@@ -125,7 +130,7 @@ def service_binding_stamp():
     """
     from maintidoc.config import get_runtime_settings
     try:
-        return (str(ROOT.resolve()), tuple(sorted(PORTS.items())), "maintidoc-ui", PROJECT,
+        return (str(ROOT.resolve()), tuple(sorted(PORTS.items())), "maintidoc-ui", PROJECT, MAINTENANCE.as_posix(), LIVE.as_posix(),
                 str(get_runtime_settings().model_root),
                 hashlib.sha256((ROOT / ".env.s1").read_bytes()).digest(),
                 hashlib.sha256((ROOT / "data/phase1/s1/environment.json").read_bytes()).digest())
