@@ -10,8 +10,8 @@ Code gelé `e4f3a59`, mêmes magasins, modèle (`qwen3.5:4b-q8_0`), profil et ca
 - **Mesure par changement incomplète :** F2 et F3b n’ont pas été mesurés seuls sur Q50 (décision du propriétaire « Oui, raccourcir ») ; leur effet sur les cas visés est établi par les traces du run avec tous les correctifs.
 - **Latence du magasin de 17 documents dépendante de l’hôte :** pendant les runs base/F1/F2, la mémoire libre est tombée à 10,8 / 2,6 Go (applications ouvertes) contre 14,5 Go pour le run final ; toutes les étapes indépendantes des correctifs ralentissent. Ces écarts ne sont attribués à aucun changement.
 - **Variation d’un run à l’autre :** à code égal, q50-Q17/Q18 et warm-4 passent de faux à justes, et Q42/Q43/Q50 de justes à non-réponses, entre P02b et P02c (y compris en base). Une différence de 1 à 3 réponses sur Q50 n’est pas significative avec un run unique.
-- **Revue humaine en attente** (« human review pending ») : fiche `data/phase7/s2/p02b/review-pack/review-sheet.csv` (32 cas) envoyée au propriétaire, verdicts non revenus à la fin de la requalification ; aucun accord humain-agent publié.
-- **Contrôles de citation inchangés :** deux rejets jugés corrigeables (cellule d’unité d’une ligne de tableau, Q49/Q35 ; sous-ensemble validé quand une affirmation annexe est rejetée, Q32) nécessitent un accord distinct du propriétaire.
+- **Revue humaine non faite (limite)**, décision du propriétaire CHG-0479 : la fiche `data/phase7/s2/p02b/review-pack/review-sheet.csv` (32 cas) n’a pas été remplie ; aucun accord humain-agent publié ; toutes les exactitudes P02c sont des revues par agent IA.
+- **Contrôles de citation inchangés :** les deux corrections possibles (cellule d’unité d’une ligne de tableau, Q49/Q35 ; sous-ensemble validé quand une affirmation annexe est rejetée, Q32) sont **reportées à P10** (décision du propriétaire CHG-0479).
 - Mélange d’équipements : 0 réponse sur 245 tours avec affirmations. Précision des citations 87/95 (91,6 %), légèrement sous P02b (91,9 %).
 
 [Revue R8, section P02c](scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md#p02c-frozen-requalification---chg-0470--chg-0477-2026-12-23)

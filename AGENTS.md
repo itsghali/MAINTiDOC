@@ -1,5 +1,9 @@
 # AGENTS.md — Global AI & Contributor Governance
 
+## Clôture P7-S2 avec limites et ouverture P7-S3 — CHG-0479 — 2026-12-23
+
+**OWNER INSTRUCTION / MANDATORY.** Accord exact : « Clore P7-S2 avec limites : R8 NOT_QUALIFIED (exactitude 66 % sur 17 documents, P50 chaud 10,6 s corpus B, 0 réponse mélangée), cause dominante côté modèle ; revue humaine non faite (limite) ; corrections de la vérification des citations (Q49/Q35, Q32) reportées à P10. Ouvrir P7-S3. » **P7-S2 CLÔTURÉ avec limites** (R8 `NOT_QUALIFIED`) ; revue humaine **non faite (limite)** ; corrections de la vérification des citations (q50-Q49/Q35, q50-Q32) **reportées à P10**. **P7-S3 OUVERT** ; périmètre non précisé dans cette décision, à arrêter avec le propriétaire avant implémentation. Complète et précise CHG-0478 sur la revue humaine et les corrections de citation, et remplace son « P7-S3 non ouvert ». Accord : `data/phase7/s3/opening-approval.json`. Non impliqué : Phase 7 non livrée, aucun merge/push/PR, aucune modification du GitHub Project. Code applicatif modifié : NON.
+
 ## Clôture humaine P7-S2 — CHG-0478 — 2026-12-23
 
 **OWNER INSTRUCTION / MANDATORY.** Accord exact : « Close P7-S2 », en réponse à « Clore P7-S2 ou garder P7-S2 ouvert ? » après le rapport P02c (CHG-0470..0477). **P7-S2 CLÔTURÉ avec limites enregistrées** ; R8 reste `NOT_QUALIFIED` : exactitude 66,0 % (70/106) sur les cohortes du magasin de 17 documents contre 90 %, P50 chaud de la réponse complète 10,63 s (corpus B) et 17,27 s (17 documents) contre 7 s (cible P08 redéfinie : premier contenu visible ≤ 7 s avec SSE, CHG-0471), revue humaine en attente, correctifs P02c non retenus (désactivés). Accord lié aux preuves : `data/phase7/s2/closure-approval.json`. Non impliqué : **P7-S3 NON OUVERT**, Phase 7 non livrée, aucun merge/push/PR, aucune modification du GitHub Project. P5-S7 et la requalification live P5-S6 restent des limites ouvertes (CHG-0341). Code applicatif modifié dans cette clôture : NON.

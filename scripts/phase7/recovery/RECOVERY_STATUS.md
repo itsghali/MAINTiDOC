@@ -7,6 +7,10 @@
 **R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
 **Evidence** — [R9 model comparison](R9_MODEL_COMPARISON.md), [R8 qualification review](R8_QUALIFICATION_REVIEW.md), [R7 grounded generation](R7_GROUNDED_GENERATION.md), [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
 
+## P7-S2 closed with limits, P7-S3 opened - CHG-0479 (2026-12-23)
+
+Owner decision, word for word: « Clore P7-S2 avec limites : R8 NOT_QUALIFIED (exactitude 66 % sur 17 documents, P50 chaud 10,6 s corpus B, 0 réponse mélangée), cause dominante côté modèle ; revue humaine non faite (limite) ; corrections de la vérification des citations (Q49/Q35, Q32) reportées à P10. Ouvrir P7-S3. » Human review recorded as not done (limit); citation-check corrections deferred to P10; **P7-S3 open** (scope to be defined with the owner). [Record](../../../data/phase7/s3/opening-approval.json).
+
 ## P7-S2 closure - CHG-0478 (2026-12-23)
 
 **Owner decision « Close P7-S2 ».** P7-S2 **closed with recorded limits**; R8 stays `NOT_QUALIFIED` (accuracy 66.0 % on the 17-document cohorts, warm full-answer P50 10.63 s / 17.27 s, human review pending). [Record](../../../data/phase7/s2/closure-approval.json). P7-S3 not opened; no merge, push or PR.
