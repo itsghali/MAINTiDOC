@@ -24,6 +24,10 @@ LEGACY_VALIDATION_TAGS = (
 )
 REDISTRIBUTION_LOCAL_ONLY = "local use only, not redistributed"
 DEFAULT_PAGE_CAP = 50
+OWNER_AUTHORIZATION_DECISION = (
+    "SAN-LAB 2000 : document pédagogique fictif créé pour le projet, usage local uniquement. "
+    "Searchline Excel MAN0530, Honeywell FFM, Series 3000 MkII, MK V : usage local uniquement, non redistribués."
+)
 
 # Canonical SHA-256 -> final corpus assignment for the owner's Corpus B manuals.
 ACTIVE_CORPUS_SPECS: dict[str, dict[str, Any]] = {
@@ -31,6 +35,7 @@ ACTIVE_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "document_id": "ui-caec09fa5cadf68924ac1c75194498aaa9329d8c5e5cf1071939b3b50002b3f9",
         "family": "SAN_2000",
         "equipment_type": "SAN_2000",
+        "max_pages_override": None,
         "title": "MAINTiDOC / SAN-LAB 2000 — Manuel de Maintenance d'un Système SAN (Projet Intégrateur)",
         "models": ["SAN-LAB-2000"],
         "language": "fr",
@@ -39,8 +44,8 @@ ACTIVE_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "catalogue_ids_p04": ["SAN-LAB-2000"],
         "path": "data/benchmarks/maintenance/imports/caec09fa5cadf68924ac1c75194498aaa9329d8c5e5cf1071939b3b50002b3f9.pdf",
         "source_authorization_ref": (
-            "Owner-submitted local PDF import (2026-11-10); fictitious pedagogical "
-            "manual created for MAINTiDOC; redistribution authorization pending owner confirmation."
+            "Owner decision 2026-12-23 (CHG-0496): « SAN-LAB 2000 : document pédagogique fictif "
+            "créé pour le projet, usage local uniquement. »"
         ),
         "legacy_equipment_types": ["local_maintenance_validation"],
     },
@@ -48,6 +53,7 @@ ACTIVE_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "document_id": "ui-33a6a2999c1d8b0b61dc257675472da4573118c40ad3fc8ad1e95f4757435f94",
         "family": "SEARCHLINE_EXCEL",
         "equipment_type": "SEARCHLINE_EXCEL",
+        "max_pages_override": 110,
         "title": "Searchline Excel — Détecteurs de gaz infrarouges — Manuel Technique (MAN0530 Issue 12 FR)",
         "manufacturer": "Honeywell Analytics",
         "manual_reference": "MAN0530",
@@ -61,8 +67,8 @@ ACTIVE_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "catalogue_ids_p04": ["DEMO-GAZ-001"],
         "path": "data/benchmarks/maintenance/11065_Searchline Excel_Tech Handbook_MAN0530_Issue12_1012_FR.pdf",
         "source_authorization_ref": (
-            "Owner-authorized local project registration (CHG-0084, 2026-11-05); "
-            "no public redistribution rights asserted; redistribution authorization pending owner confirmation."
+            "Owner decision 2026-12-23 (CHG-0496): « Searchline Excel MAN0530, Honeywell FFM, "
+            "Series 3000 MkII, MK V : usage local uniquement, non redistribués. » (CHG-0084 registration)"
         ),
         "legacy_equipment_types": ["local_maintenance_validation"],
     },
@@ -87,8 +93,8 @@ EXCLUDED_CORPUS_SPECS: dict[str, dict[str, Any]] = {
             "DEMO-MASQUE-RU6500",
         ],
         "source_authorization_ref": (
-            "Owner-authorized local evaluation document (Phase 1 S1-S4); "
-            "no public redistribution rights asserted."
+            "Owner decision 2026-12-23 (CHG-0496): « Searchline Excel MAN0530, Honeywell FFM, "
+            "Series 3000 MkII, MK V : usage local uniquement, non redistribués. » (Phase 1 S1-S4 evaluation)"
         ),
     },
     "c370dbd7c16a6471a3c5f9f561645d6882f19e467ddf25a32f86fc95b2cfac30": {
@@ -101,8 +107,8 @@ EXCLUDED_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "legacy_equipment_types": ["local_maintenance_validation"],
         "legacy_catalogue_ids_p04": [],
         "source_authorization_ref": (
-            "Owner-submitted local PDF import (2026-12-13); "
-            "no public redistribution rights asserted."
+            "Owner decision 2026-12-23 (CHG-0496): « Searchline Excel MAN0530, Honeywell FFM, "
+            "Series 3000 MkII, MK V : usage local uniquement, non redistribués. » (2026-12-13 import)"
         ),
     },
     "b10aef12d4925774e79a3a58816a939ef322a045050ab4808d97de54f2237839": {
@@ -115,7 +121,8 @@ EXCLUDED_CORPUS_SPECS: dict[str, dict[str, Any]] = {
         "legacy_equipment_types": [],
         "legacy_catalogue_ids_p04": [],
         "source_authorization_ref": (
-            "No owner registration or authorization reference on record (Manualslib PDF on disk)."
+            "Owner decision 2026-12-23 (CHG-0496): « Searchline Excel MAN0530, Honeywell FFM, "
+            "Series 3000 MkII, MK V : usage local uniquement, non redistribués. » (unregistered on disk)"
         ),
     },
 }
@@ -220,8 +227,10 @@ def validate_manifest(
             errors.append(f"{label} truncated flag must be False")
         if pages.get("default_cap") != DEFAULT_PAGE_CAP:
             errors.append(f"{label} default_cap must be {DEFAULT_PAGE_CAP}")
-        if pages.get("total", 0) > DEFAULT_PAGE_CAP and not pages.get("explicit_override"):
-            errors.append(f"{label} exceeds default page cap without explicit_override=True")
+        if pages.get("total", 0) > DEFAULT_PAGE_CAP:
+            override = pages.get("max_pages_override")
+            if not pages.get("explicit_override") or type(override) is not int or override < pages.get("total", 0):
+                errors.append(f"{label} exceeds default page cap without valid explicit max_pages_override >= total")
 
         redistribution = doc.get("redistribution_status")
         if redistribution != REDISTRIBUTION_LOCAL_ONLY and not doc.get("redistribution_authorization_ref"):

@@ -5,11 +5,15 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import sys
 import tempfile
 import uuid
 from zoneinfo import ZoneInfo
 
 ROOT = Path(__file__).resolve().parents[2]
+if str(ROOT / "src") not in sys.path:
+    sys.path.insert(0, str(ROOT / "src"))
+from maintidoc.corpus_manifest import FINAL_FAMILIES  # noqa: E402
 DEFAULT_MAINTENANCE = "data/benchmarks/maintenance"
 
 
@@ -99,9 +103,13 @@ def catalogue_lock(directory):
                 fcntl.flock(handle, fcntl.LOCK_UN)
 
 
-def register_pdf(raw, filename, authorized, root=ROOT):
+def register_pdf(raw, filename, authorized, root=ROOT, *, family=None):
     if authorized is not True:
         raise ManualImportError("AUTHORIZATION_REQUIRED")
+    if family is None or (isinstance(family, str) and not family.strip()):
+        raise ManualImportError("FAMILY_REQUIRED")
+    if not isinstance(family, str) or family not in FINAL_FAMILIES:
+        raise ManualImportError("INVALID_FAMILY")
     inspection = inspect_pdf(raw, filename)
     directory = (root / MAINTENANCE).resolve()
     try:
@@ -134,12 +142,13 @@ def register_pdf(raw, filename, authorized, root=ROOT):
             document = dict(inspection, document_id="import-" + inspection["sha256"],
                             path=target.relative_to(root.resolve()).as_posix(),
                             label=inspection["original_filename"], registered_at=now,
+                            family=family, equipment_type=family,
                             status="SOURCE_REGISTERED_NOT_INGESTED_NOT_INDEXED",
                             registration_authority="Local owner explicitly submitted the PDF import form.",
                             usage_authorization="Owner confirms authorized local project use; no public redistribution rights asserted.",
                             authorized_groups=None,
                             authorization_status="TBD before service ingestion; no ACL inferred from document.",
-                            final_equipment_family_status="TBD; no final corpus approval inferred.",
+                            final_equipment_family_status="Assigned explicitly at import (" + family + ").",
                             streamlit_status="SOURCE_IMPORT_ONLY_NO_INDEX_EXPORT")
             catalogue["documents"].append(document)
             catalogue.update(updated_at=now, timezone="Africa/Casablanca", change="CHG-0085")

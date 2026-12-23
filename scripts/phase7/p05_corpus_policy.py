@@ -210,7 +210,7 @@ def _update_catalogue_file(catalogue_path: Path, *, save_backup: bool) -> None:
             history.append(old_tag)
         if sha in ACTIVE_CORPUS_SPECS:
             spec = ACTIVE_CORPUS_SPECS[sha]
-            total = int(entry["pages"])
+            override = spec.get("max_pages_override")
             entry.update(
                 family=spec["family"],
                 equipment_type=spec["equipment_type"],
@@ -218,7 +218,9 @@ def _update_catalogue_file(catalogue_path: Path, *, save_backup: bool) -> None:
                 equipment_ids_p03=list(spec["equipment_ids_p03"]),
                 corpus_status="ACTIVE_FINAL_CORPUS",
                 default_page_cap=DEFAULT_MAX_PAGES,
-                page_cap_override=total > DEFAULT_MAX_PAGES,
+                max_pages_override=override,
+                page_cap_override=override is not None,
+                source_authorization_ref=spec["source_authorization_ref"],
                 redistribution_status=REDISTRIBUTION_LOCAL_ONLY,
                 authorization_status="Fixed local owner demonstration profile; final P05 family tag applied.",
             )
@@ -232,6 +234,7 @@ def _update_catalogue_file(catalogue_path: Path, *, save_backup: bool) -> None:
                 exclusion_reason=spec["exclusion_reason"],
                 exclusion_method=spec["exclusion_method"],
                 equipment_type_history=history,
+                source_authorization_ref=spec["source_authorization_ref"],
                 redistribution_status=REDISTRIBUTION_LOCAL_ONLY,
             )
     catalogue["updated_at"] = now()

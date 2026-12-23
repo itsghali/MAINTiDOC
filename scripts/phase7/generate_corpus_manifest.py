@@ -26,6 +26,7 @@ from maintidoc.corpus_manifest import (  # noqa: E402
     EXCLUDED_CORPUS_SPECS,
     FINAL_FAMILIES,
     LEGACY_VALIDATION_TAGS,
+    OWNER_AUTHORIZATION_DECISION,
     REDISTRIBUTION_LOCAL_ONLY,
     SCHEMA_REVISION,
     sha256_file,
@@ -151,9 +152,10 @@ def build_manifest(root: Path = ROOT) -> dict:
                 "pages": {
                     "total": total,
                     "indexed": total,
-                    "page_cap": total,
+                    "page_cap": spec["max_pages_override"] if spec.get("max_pages_override") is not None else DEFAULT_PAGE_CAP,
+                    "max_pages_override": spec.get("max_pages_override"),
                     "default_cap": DEFAULT_PAGE_CAP,
-                    "explicit_override": total > DEFAULT_PAGE_CAP,
+                    "explicit_override": spec.get("max_pages_override") is not None,
                     "truncated": False,
                 },
                 "equipment_ids_p03": list(spec["equipment_ids_p03"]),
@@ -199,7 +201,8 @@ def build_manifest(root: Path = ROOT) -> dict:
     manifest = {
         "schema_revision": SCHEMA_REVISION,
         "generated_at": datetime.now(timezone.utc).isoformat(),
-        "change": "CHG-0491",
+        "change": "CHG-0496",
+        "owner_authorization_decision": OWNER_AUTHORIZATION_DECISION,
         "requirement_trace": {
             "two_families": "DATA-002 / AC-001 (FROM PDF §2, p1, MANDATORY)",
             "redistribution": "FROM PDF §2, p2 (MANDATORY)",
@@ -271,13 +274,14 @@ def build_manifest(root: Path = ROOT) -> dict:
         "active_documents": active_documents,
         "excluded_documents": excluded_documents,
         "qualification_fixtures_excluded": load_qual_fixtures(root),
-        "owner_pending_authorization_questions": [
+        "owner_pending_authorization_questions": [],
+        "owner_authorization_answers": [
             {
                 "sha256": d["sha256"],
                 "title": d["title"],
                 "status": "active" if "family" in d else "excluded",
-                "current_label": REDISTRIBUTION_LOCAL_ONLY,
-                "question": "Provide formal redistribution authorization reference, or confirm 'local use only, not redistributed'.",
+                "redistribution_status": REDISTRIBUTION_LOCAL_ONLY,
+                "authorization_ref": d["source_authorization_ref"],
             }
             for d in (active_documents + excluded_documents)
         ],

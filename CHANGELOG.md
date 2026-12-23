@@ -5924,3 +5924,28 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - **Final clean full stores-down regression** (`PYTHONPATH=src;.;scripts/phase1`, `pytest tests/ --ignore=tests/test_s4_contracts.py -q`): **1862 passed, 90 skipped, 0 failed, 0 errors, 1 warning** (expected Qdrant client version warning on redirect sentinel) in 210.53 s (`data/phase7/s4/p05/pytest-full-stores-down-final.xml`). The 90 skipped are live-stack tests (stores down) and pre-existing skips, not counted as passed.
 - **Disk & safety check:** `C:` free space `17.61 GB`; `maintidoc-ui-local` containers stopped after verification; main folder untouched on `feat/p7-s3-ticket-backend`.
 - **Owner gates pending:** redistribution authorization references for the 5 local manuals (task 5); decision **« Figer le corpus final ? »**. Nothing pushed, merged, or closed. Status: **Awaiting Validation**.
+
+### CHG-0494 - P7-S4 P05: strict 50-page cap (no auto-allow) and explicit Searchline override - 2026-12-23
+
+- **Fix (test first):** `scripts/phase1/manual_processing.py` `resolve_page_cap()` no longer auto-allows documents over `DEFAULT_MAX_PAGES` (50): any document with `pages > 50` and no explicit integer `max_pages_override >= pages` raises `IngestionError("RESOURCE_LIMIT")`; invalid/boolean/non-positive overrides raise `INVALID_CONFIG`.
+- **Searchline explicit override:** `ACTIVE_CORPUS_SPECS`, `data/corpus/CORPUS_MANIFEST.json`, `scripts/phase7/p05_corpus_policy.py`, and the worktree copy of `data/benchmarks/maintenance/catalogue.json` record `"max_pages_override": 110` for Searchline Excel (`33a6a299...`), `explicit_override: true`, and `None` / `false` for SAN-LAB 2000 (9 pages). `validate_manifest()` rejects documents over 50 pages missing an explicit integer `max_pages_override >= total`.
+- Application code modified: YES (`src/maintidoc/corpus_manifest.py`).
+
+### CHG-0495 - P7-S4 P05: explicit family choice required at PDF import - 2026-12-23
+
+- **Fix (test first):** `scripts/phase1/manual_import.py` `register_pdf(raw, filename, authorized, root=ROOT, *, family=None)` now enforces server-side that `family` is explicitly provided (`FAMILY_REQUIRED` if missing/blank) and belongs to `FINAL_FAMILIES = ("SAN_2000", "SEARCHLINE_EXCEL")` (`INVALID_FAMILY` otherwise), recording both `family` and `equipment_type` in the registered catalogue entry so new PDFs with unknown hashes are accepted under the chosen family instead of failing with `INVALID_METADATA`.
+- **UI:** `streamlit_app.py` adds selectbox `import_equipment_family` (blank default) in the import popover and displays clear French refusal messages for `FAMILY_REQUIRED` and `INVALID_FAMILY`.
+- **Note:** historical helper `scripts/phase6/s4_series_rehearsal.py` calls `register_pdf` without `family` (Series 3000 MkII is excluded from the final two-family corpus, so it is now intentionally refused).
+
+### CHG-0496 - P7-S4 P05: owner authorization answers recorded verbatim - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « SAN-LAB 2000 : document pédagogique fictif créé pour le projet, usage local uniquement. Searchline Excel MAN0530, Honeywell FFM, Series 3000 MkII, MK V : usage local uniquement, non redistribués. »
+- Recorded in `src/maintidoc/corpus_manifest.py` (`OWNER_AUTHORIZATION_DECISION` and per-document `source_authorization_ref`), `data/corpus/CORPUS_MANIFEST.json` (regenerated, SHA-256 `db45d2356b03bc6f49412c79482d17bf12da472baf968e439990dec6336e4651`), and the worktree copy of `data/benchmarks/maintenance/catalogue.json`. All 5 manuals keep `"redistribution_status": "local use only, not redistributed"`. Pending authorization questions cleared.
+
+### CHG-0497 - P7-S4 P05: test-first verification, full regression, and SHA-256-verified evidence copy to main - 2026-12-23
+
+- **Before-fix (red phase):** `pytest tests/test_corpus_manifest.py tests/test_manual_import.py -q` → **15 failed, 8 passed in 9.99 s** (`data/phase7/s4/p05/pytest-p05b-before-fix.xml`, SHA-256 `3156f21b3060a9f858ea750deb08ba29eb7561d62550e1e224ba197556a7a324`).
+- **After-fix targeted:** **23 passed in 11.18 s** (`data/phase7/s4/p05/pytest-p05b-after-fix.xml`, SHA-256 `a0fa739780cc09e5c2aeb5989e482a`).
+- **Full stores-down regression** (`PYTHONPATH=src;.;scripts/phase1`, `pytest tests/ --ignore=tests/test_s4_contracts.py -q`): **1866 passed, 90 skipped, 0 failed, 0 errors, 1 warning** (expected Qdrant client version warning on redirect sentinel) in 184.93 s (`data/phase7/s4/p05/pytest-full-stores-down-p05b.xml`, SHA-256 `14f054431a556a1cbe8935be071548d59036af9cec5f053d5f868556760a55d5`). Skipped 90 are live-stack and pre-existing skips, not counted as passed.
+- **Evidence copied (not moved) to main folder `data/`:** 13 files across `data/corpus/` (including `data/corpus/migrations/`) and `data/phase7/s4/p05/`, each verified by matching SHA-256. No other path in the main folder touched.
+- **Owner decision pending:** **« Figer le corpus final ? »**. Nothing pushed, merged, or closed. Status: **Awaiting Validation**.

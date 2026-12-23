@@ -10,6 +10,7 @@ from manual_import import ManualImportError, read_registered_source, register_pd
 from image_import import registered_images, register_image, read_registered_image
 from assistant_ui import panel as assistant_panel
 from manual_processing import documents, state as processing_state, process, load_live, GROUP, FAMILY
+from maintidoc.corpus_manifest import FINAL_FAMILIES
 from maintidoc.ingestion.model import IngestionError
 
 st.set_page_config(page_title="MaintiDoc | Manuels", page_icon="📚", layout="wide", initial_sidebar_state="expanded")
@@ -47,17 +48,23 @@ def importer():
     with st.popover("Ajouter un fichier"):
         uploaded = st.file_uploader("PDF, JPG ou PNG", type=["pdf", "jpg", "jpeg", "png"],
                                     max_upload_size=50, key="new_file")
+        selected_family = st.selectbox(
+            "Famille d’équipement (obligatoire pour un PDF)",
+            options=["", *FINAL_FAMILIES],
+            format_func=lambda v: "— Choisir la famille —" if not v else v,
+            key="import_equipment_family",
+        )
         authorized = st.checkbox("Je suis autorisé à utiliser ce fichier dans le projet.", key="file_usage_authorized")
         if uploaded is None or not authorized:
             st.session_state.pop("last_file_attempt", None)
             return
         raw = uploaded.getvalue()
-        signature = (hashlib.sha256(raw).hexdigest(), uploaded.name)
+        signature = (hashlib.sha256(raw).hexdigest(), uploaded.name, selected_family)
         if st.session_state.get("last_file_attempt") != signature:
             st.session_state["last_file_attempt"] = signature
             try:
                 if raw.startswith(b"%PDF-"):
-                    result = register_pdf(raw, uploaded.name, True)
+                    result = register_pdf(raw, uploaded.name, True, family=selected_family or None)
                     st.session_state["last_manual_import"] = result
                     prepare_manual(result["document"])
                     st.success("PDF ajouté." if result["created"] else "Ce PDF est déjà présent.")
@@ -71,6 +78,8 @@ def importer():
                     raise ManualImportError("INVALID_FILE")
             except ManualImportError as error:
                 messages = {
+                    "FAMILY_REQUIRED": "Import PDF refusé : choisis explicitement une famille d’équipement (SAN_2000 ou SEARCHLINE_EXCEL).",
+                    "INVALID_FAMILY": "Import PDF refusé : famille d’équipement invalide (seules SAN_2000 et SEARCHLINE_EXCEL sont autorisées).",
                     "TOO_LARGE": "Le PDF dépasse la limite de 50 Mo.",
                     "IMAGE_TOO_LARGE": "La photo dépasse la limite de 20 Mo.",
                     "TOO_MANY_PAGES": "Le PDF dépasse la limite de 500 pages.",

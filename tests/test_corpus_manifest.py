@@ -49,16 +49,54 @@ def test_default_page_cap_is_50_and_searchline_requires_explicit_override():
     san_cap, san_override = manual_processing.resolve_page_cap({"pages": 9})
     assert (san_cap, san_override) == (50, False)
 
-    searchline_cap, searchline_override = manual_processing.resolve_page_cap({"pages": 110})
-    assert (searchline_cap, searchline_override) == (110, True)
+    # 50 pages fits the default cap without override.
+    assert manual_processing.resolve_page_cap({"pages": 50}) == (50, False)
 
-    with pytest.raises(IngestionError) as exc:
-        manual_processing.resolve_page_cap({"pages": 110, "max_pages_override": 50})
-    assert exc.value.code == "RESOURCE_LIMIT"
+    # 51 pages without an explicit max_pages_override MUST be refused (no auto-allow).
+    with pytest.raises(IngestionError) as exc_no_override:
+        manual_processing.resolve_page_cap({"pages": 51})
+    assert exc_no_override.value.code == "RESOURCE_LIMIT"
 
-    with pytest.raises(IngestionError) as exc:
+    # 51 pages WITH an explicit max_pages_override is accepted.
+    assert manual_processing.resolve_page_cap({"pages": 51, "max_pages_override": 51}) == (51, True)
+    assert manual_processing.resolve_page_cap({"pages": 51, "max_pages_override": 60}) == (60, True)
+
+    # Override below page count MUST be refused.
+    with pytest.raises(IngestionError) as exc_too_low:
+        manual_processing.resolve_page_cap({"pages": 51, "max_pages_override": 50})
+    assert exc_too_low.value.code == "RESOURCE_LIMIT"
+
+    # Searchline (110 pages) without override MUST be refused; with explicit 110 accepted.
+    with pytest.raises(IngestionError) as exc_sl:
+        manual_processing.resolve_page_cap({"pages": 110})
+    assert exc_sl.value.code == "RESOURCE_LIMIT"
+    assert manual_processing.resolve_page_cap({"pages": 110, "max_pages_override": 110}) == (110, True)
+
+    # Non-integer / boolean overrides MUST be refused.
+    for bad_override in (True, False, "110", 0, -5):
+        with pytest.raises(IngestionError) as exc_bad:
+            manual_processing.resolve_page_cap({"pages": 51, "max_pages_override": bad_override})
+        assert exc_bad.value.code in ("RESOURCE_LIMIT", "INVALID_CONFIG")
+
+    with pytest.raises(IngestionError) as exc_zero:
         manual_processing.resolve_page_cap({"pages": 0})
-    assert exc.value.code == "INVALID_PDF"
+    assert exc_zero.value.code == "INVALID_PDF"
+
+
+def test_searchline_explicit_override_and_owner_authorizations_recorded():
+    manifest = _require_manifest()
+    by_family = {d["family"]: d for d in manifest["active_documents"]}
+    assert by_family["SEARCHLINE_EXCEL"]["pages"]["max_pages_override"] == 110
+    assert by_family["SEARCHLINE_EXCEL"]["pages"]["explicit_override"] is True
+    assert by_family["SAN_2000"]["pages"]["max_pages_override"] is None
+    assert by_family["SAN_2000"]["pages"]["explicit_override"] is False
+
+    # Owner authorization answers (2026-12-23) recorded verbatim.
+    auth_note = manifest["owner_authorization_decision"]
+    assert "SAN-LAB 2000 : document pédagogique fictif créé pour le projet, usage local uniquement." in auth_note
+    assert "usage local uniquement, non redistribués" in auth_note
+    assert by_family["SAN_2000"]["redistribution_status"] == REDISTRIBUTION_LOCAL_ONLY
+    assert by_family["SEARCHLINE_EXCEL"]["redistribution_status"] == REDISTRIBUTION_LOCAL_ONLY
 
 
 def test_equipment_type_replaces_legacy_validation_tags():

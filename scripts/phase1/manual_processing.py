@@ -39,20 +39,20 @@ DEFAULT_PROJECT = "maintidoc-ui-local"
 
 
 def resolve_page_cap(document):
-    """Return explicit (max_pages, override_applied) for a document; no silent truncation."""
+    """Return explicit (max_pages, override_applied); never auto-allow > 50 pages."""
     total = int(document["pages"])
     if total <= 0:
         raise IngestionError("INVALID_PDF")
-    if total <= DEFAULT_MAX_PAGES:
-        return DEFAULT_MAX_PAGES, False
     override = document.get("max_pages_override")
     if override is not None:
-        cap = int(override)
-        if cap < total:
+        if type(override) is not int or override <= 0:
+            raise IngestionError("INVALID_CONFIG")
+        if override < total:
             raise IngestionError("RESOURCE_LIMIT")
-        return cap, True
-    # Explicit per-document allowance for registered multi-page manuals (e.g. Searchline 110p).
-    return total, True
+        return override, True
+    if total <= DEFAULT_MAX_PAGES:
+        return DEFAULT_MAX_PAGES, False
+    raise IngestionError("RESOURCE_LIMIT")
 
 
 def store_project(environ=None):
