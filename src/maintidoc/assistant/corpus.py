@@ -536,6 +536,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
             execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
                              candidate_rerank_fallback='reranker_memory_limit',
                              ranking_mode='unscored_degraded')
+            if ACTIVE.get() is not None:
+                ACTIVE.get().count(reranker_degraded=1)
         elif depth:
             from maintidoc.assistant.rerank_representation import generic_reranker_text
             representations = {cid: generic_reranker_text(by_id[cid].payload, question, banners)
@@ -555,6 +557,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                 execution.update(candidate_generic_route='degraded', candidate_rerank_depth=0,
                                  candidate_rerank_fallback='reranker_memory_limit',
                                  ranking_mode='unscored_degraded')
+                if ACTIVE.get() is not None:
+                    ACTIVE.get().count(reranker_degraded=1)
             except (ValueError, TypeError, KeyError):
                 raise IngestionError('CONSISTENCY_FAILED') from None
         if scores:
@@ -689,6 +693,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                     execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
                     execution['ranking_mode'] = 'unscored_degraded'
                     depth = 0
+                    if ACTIVE.get() is not None:
+                        ACTIVE.get().count(reranker_degraded=1)
                 else:
                     track_passages('rerank.input', (by_id[cid].payload for cid in ids[:depth]))
                     try:
@@ -697,6 +703,8 @@ def rank_candidate_corpus(app, index, folder, question, candidates, texts, retri
                         execution['candidate_rerank_fallback'] = 'reranker_memory_limit'
                         execution['ranking_mode'] = 'unscored_degraded'
                         depth = 0
+                        if ACTIVE.get() is not None:
+                            ACTIVE.get().count(reranker_degraded=1)
             # For a uniquely matched explicit manual and component, retain one
             # scored direct reference passage at the front of the context. All
             # other candidates and neural scores remain available to review.

@@ -76,7 +76,12 @@ COUNTS = frozenset({'candidate_count', 'result_count', 'index_count', 'page_coun
                     'worker_reused', 'cache_hits', 'cache_misses', 'rerank_count',
                     'http_status', 'turn_count',
                     'admission_warm', 'admission_warming', 'admission_degraded',
-                    'memory_admitted', 'memory_refused', 'memory_measured'})
+                    'memory_admitted', 'memory_refused', 'memory_measured',
+                    'citations_verified', 'citations_total', 'reranker_degraded'})
+SPAN_TAG_ALLOWLIST = {
+    'route': frozenset({'documentary', 'maintenance', 'photo', 'http', 'unknown'}),
+    'decision': frozenset({'answer', 'answered', 'clarify', 'abstain', 'refused', 'error'}),
+}
 MEASUREMENTS = frozenset({
     'load_duration_ns', 'prompt_eval_duration_ns', 'eval_duration_ns', 'total_duration_ns',
     'prompt_eval_count', 'eval_count', 'eval_tokens_per_second', 'model_loading_seconds', 'inference_api_seconds',
@@ -411,6 +416,11 @@ def observer():
                 config = Config()
             _default = Observer(config)
             atexit.register(_default.close)
+            try:
+                from maintidoc.metrics import ensure_metrics_server_started
+                ensure_metrics_server_started()
+            except Exception:
+                warnings.warn('OBSERVABILITY_METRICS_SERVER_FAILED_DISABLED', RuntimeWarning)
         return _default
 
 
@@ -447,8 +457,16 @@ class Span:
     started: float
     sampled: bool
     metadata: dict = field(default_factory=dict)
+    tags: dict = field(default_factory=dict)
     status: str = 'ok'
     failure: dict | None = None
+
+    def tag(self, **values):
+        """Bounded low-cardinality enum tags only; free text is rejected silently."""
+        for key, value in values.items():
+            allowed = SPAN_TAG_ALLOWLIST.get(key)
+            if allowed is not None and isinstance(value, str) and value in allowed:
+                self.tags[key] = value
 
     def fingerprint(self, key, value):
         if key == 'runtime_sha256' and isinstance(value,str) and len(value)==64:
@@ -515,17 +533,38 @@ def span(name, *, correlation_id_override=None):
                    parent.dotted_order + '.' + order if parent else order,
                    now.isoformat(), time.perf_counter(), sampled)
     token = ACTIVE.set(current)
+    error_code = None
+    try:
+        from maintidoc.metrics import on_span_start
+        on_span_start(name)
+    except Exception:
+        pass
     try:
         with _automatic_tracing_disabled():
             yield current
     except BaseException as error:
         current.status = 'error'
+        raw_code = getattr(error, 'code', None)
+        if isinstance(raw_code, str):
+            error_code = raw_code
         if current.failure is None:
             current.failure = describe_failure(error)
         raise
     finally:
         ACTIVE.reset(token)
         duration = (time.perf_counter()-current.started)*1000
+        try:
+            from maintidoc.metrics import on_span_end
+            on_span_end(
+                name,
+                duration_ms=duration,
+                status=current.status,
+                metadata=current.metadata,
+                tags=current.tags,
+                error_code=error_code,
+            )
+        except Exception:
+            pass
         if (capture := CAPTURE.get()) is not None:
             capture.record(dict(operation=name, elapsed_ms=duration,
                                 start_ms=(current.started - capture.started)*1000, status=current.status,
@@ -578,6 +617,7 @@ def worker_environment(environment):
     return {**{k:v for k,v in environment.items() if k.upper() in allowed},
             **configuration,
             **runtime.offline_environment(),
-            'MAINTIDOC_OBSERVABILITY_MODE': 'off', 'LANGSMITH_TRACING': 'false',
+            'MAINTIDOC_OBSERVABILITY_MODE': 'off', 'MAINTIDOC_METRICS_ENABLED': '0',
+            'LANGSMITH_TRACING': 'false',
             'MAINTIDOC_NETWORK_PROFILE':'offline-v1',
             'LANGCHAIN_TRACING_V2': 'false'}

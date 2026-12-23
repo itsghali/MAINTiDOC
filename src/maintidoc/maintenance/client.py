@@ -56,9 +56,24 @@ async def create_ticket(client: Client, equipment_id: str, title: str, descripti
         raise MaintenanceError('INVALID_ARGUMENTS') from None
     result = await client.call_tool('create_ticket', args.model_dump())
     try:
-        data = CreationResult.model_validate(result_data(result))
+        raw = result_data(result)
+    except MaintenanceError as exc:
+        if exc.code in {'APPROVAL_REQUIRED', 'APPROVAL_INVALID', 'APPROVAL_EXPIRED', 'DRAFT_CONFLICT', 'ACCESS_DENIED'}:
+            try:
+                from maintidoc.metrics import record_ticket_approval_refusal
+                record_ticket_approval_refusal(exc.code)
+            except Exception:
+                pass
+        raise
+    try:
+        data = CreationResult.model_validate(raw)
     except ValidationError:
         raise MaintenanceError('MCP_INVALID_RESPONSE') from None
     if data.equipment_id != equipment_id or data.ticket.title != title or data.ticket.description != description:
         raise MaintenanceError('MCP_RESPONSE_MISMATCH')
+    try:
+        from maintidoc.metrics import record_ticket_created
+        record_ticket_created(replayed=bool(data.replayed))
+    except Exception:
+        pass
     return data.model_dump()

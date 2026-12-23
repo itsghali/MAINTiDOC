@@ -284,6 +284,8 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
                      Path(app.__file__),app.ROOT/'scripts/phase1/assistant_ui.py']:
             if path.is_file():shutil.copy2(path,snapshot/path.name)
     budget=Budget(); prepared={}; attachments=[]; generation={}; verification={}
+    if ACTIVE.get() is not None:
+        ACTIVE.get().tag(route='photo' if photo_sha else ('documentary' if documentary_only else 'maintenance'))
     generic_documentary = (corpus_mode and documentary_only
                            and getattr(app, 'CANDIDATE_GENERIC_RANKING', False) is True)
     part_scope_required = (not generic_documentary and corpus_mode and documentary_only and not photo_sha and not visual_query.strip()
@@ -791,10 +793,22 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             if item['evidence_id'] == claim['source_id']]
         from maintidoc.assistant.corpus import diagnostic_evidence_stage
         diagnostic_evidence_stage(app, question, 'citation.quote', quotes)
+        if ACTIVE.get() is not None:
+            raw_decision = final.get('status') or answer.get('decision') or 'answered'
+            ACTIVE.get().tag(decision='answered' if raw_decision == 'answer' else raw_decision)
+            ACTIVE.get().count(model_calls=budget.model, mcp_calls=budget.mcp)
+            claims = answer.get('claims') or []
+            if claims:
+                ACTIVE.get().count(citations_verified=len(claims), citations_total=len(claims))
+            elif verification.get('validation_refusal') == 'UNSUPPORTED_CITATION':
+                ACTIVE.get().count(citations_verified=0, citations_total=1)
         with span('request.artifacts'):
             write_text(folder/'result.json',json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
         return result
     except Exception as error:
+        if ACTIVE.get() is not None:
+            ACTIVE.get().tag(decision='error')
+            ACTIVE.get().count(model_calls=budget.model, mcp_calls=budget.mcp)
         result.update(status='FAILED',error=error.code if isinstance(error,IngestionError) else 'ASSISTANT_FAILED',
                       execution=dict(budget=dict(model=budget.model,mcp=budget.mcp,events=budget.events)))
         if isinstance(error, IngestionError) and error.reason:
