@@ -136,6 +136,6 @@ Réserves conservées :167tests ciblés et5parcours réels PASS ; latences neuro
 **Phase3 admissible pour cadrage, NON DÉMARRÉE ; aucune livraison ultérieure validée.** Code applicatif modifié dans cette décision : NON (aucun plafond global60s n'était implémenté) ; tests/modèles relancés : NON. Preuves et révision testée recontrôlées inchangées. Aucun staging/commit/push ; notes privées et décision sauvegardées séparément. Les mentions antérieures de plafond60s obligatoire/écart ouvert ou de phase2 non livrée décrivent l'état historique avant cette instruction.
 
 
-## Sécurité opérationnelle P7-S4 — CHG-0520..0525
+## Sécurité opérationnelle P7-S4 — CHG-0520..0526
 
 Limites détaillées : [SECURITY_OPS.md](scripts/phase7/SECURITY_OPS.md) §5. Principales : sauvegarde réelle non faite faute de disque sain ; TLS testé en local seulement (application et Keycloak), sans TLS pour PostgreSQL, MinIO et Qdrant ; la plupart des anciens volumes MinIO appartiennent encore à root ; index antérieurs exclus de la sauvegarde logique jusqu'à reconstruction. Aucune certification.

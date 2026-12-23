@@ -6005,3 +6005,11 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
   - TLS with real Keycloak and proxy: 14/14 after the review fixes (`tls-02/`, `d82a26963f833ac0…`), with an HTTP client, not a browser. Real ClamAV: clean file accepted, EICAR refused (`malware-live-02.xml`).
 - **Not done:** live S1/S2/S3. The PC was shut down at 18:07 and Docker Desktop did not start again. The Qdrant and MinIO client changes are therefore checked only by unit tests and by the drill.
 - **Limits:** `scripts/phase7/SECURITY_OPS.md` §5. P07 is not complete. No push, PR or merge. Application code modified: YES.
+
+### CHG-0526 - P7-S4 P07: live S1/S2/S3 on the committed code - 2026-12-23
+
+- Completes the "Not done" item of CHG-0525. **65 passed, 0 failed, 0 skipped** on `c5d958d`, real stores and models, after the owner had restarted Docker Desktop:
+  - S1 29/29, 91.92 s, on `maintidoc-s1` (`live-02/s1.xml`, `c8f07ffff6be69ab…`). Its MinIO container was recreated on the new image as uid 1000; the data volumes are kept.
+  - S2 20/20 and S3 16/16, 585.46 s, on a temporary project with the Qdrant key required (`live-02/s2-s3.xml`, `64708b89314e69a0…`), removed afterwards. Free space on C: 14.2 GB before and after.
+- **Limit:** the new Qdrant retry was not exercised live: the slowest of 2850 logged requests took 0.77 s and none failed. It is covered by unit tests only.
+- S4 live tests (opt-in) not run. Application code modified: NO. No push, PR or merge. **P07 Awaiting Validation.**

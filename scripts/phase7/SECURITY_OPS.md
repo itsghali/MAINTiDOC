@@ -1,6 +1,6 @@
 # P7-S4 — Security operations (P07)
 
-> Branch `feat/p7-s4-security-ops`, CHG-0520..0529. Status: **in progress**, live S1/S2/S3 not run yet (CHG-0525).
+> Branch `feat/p7-s4-security-ops`, CHG-0520..0529. Status: **Awaiting Validation**.
 > Scope: the local, single-host product with fictitious users and tickets. This is **not** a certification and does not qualify any network exposure. Contract followed: `scripts/phase5/S7_P7_SECURITY_CONTRACT.md` (branch `feat/p5-s7-qualification`).
 
 ## 1. Owner decisions (2026-12-23)
@@ -32,7 +32,7 @@
 | 8 | 120 navigation and 10 inference requests per minute and user | `security/governance.py`, `security/api.py` | `tests/test_p07_access_controls.py` |
 | 9 | Qdrant client timeouts | `indexing/vectors.py`, `recovery/service.py` | `tests/test_p07_vector_store.py` |
 
-Evidence files are local, under `data/phase7/s4/p07/`. Results and counts: CHG-0525.
+Evidence files are local, under `data/phase7/s4/p07/`. Results and counts: CHG-0525 and CHG-0526 (live S1/S2/S3).
 
 ## 3. How to use
 
@@ -83,4 +83,5 @@ Change one credential at a time, with the application stopped. Generate values l
 - **Rate limits** use fixed minutes, so a burst can cross a boundary. Static files and invalid tokens are not counted; the HTTP capacity and the login quota apply. Several busy tabs can reach 120 per minute.
 - **Refused audit.** A request rejected by the HTTP server itself, or a client that disconnects, writes no row. Under a flood, at most 64 refusals wait for their row; the others are refused without one, so that the backlog stays bounded. This departs from "one row each" and needs the owner's acceptance.
 - **Drafts.** Drafts written in clear before this change are refused, shown as unreadable in an export, and still purged or erased. In clear: equipment ID, dates, the content hash, and a created ticket, which is the approved record.
+- **Qdrant retry** never fired in the live run; only unit tests cover it.
 - **PDF web upload** does not exist, so there is no server route to protect.
