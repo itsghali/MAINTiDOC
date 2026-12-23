@@ -26,7 +26,10 @@
 - **Pre-cached Docker image disk footprint (measured 2026-12-23 via `docker images` / `docker image inspect`):**
   - `prom/prometheus:v3.2.1` (`@sha256:6927e091...`): 415 MB virtual / 116.8 MB OCI layers (already cached locally → **0 MB additional download**).
   - `grafana/grafana:11.6.0` (`@sha256:62d2b9d2...`): 873 MB virtual / 181.1 MB OCI layers (already cached locally → **0 MB additional download**).
-- **Runtime RAM / volume disk cost:** 0 MB when the `observability` profile is stopped; capped at `256m` + `256m` when started. Exact live `docker stats` RAM and volume disk bytes will be recorded during the gated P06 live check.
+- **Live runtime RAM / volume disk cost (measured 2026-12-23 via `docker stats --no-stream` and `du -sb`, evidence `data/phase7/s4/p06/live-20261223T164502Z/observability-resources.json`):**
+  - `maintidoc-observability-prometheus-1`: **22.39 MiB RAM** (8.74 % of `256m` cap), `/prometheus` volume **41,384 bytes (~40.4 KiB)**.
+  - `maintidoc-observability-grafana-1`: **80.16 MiB RAM** (31.31 % of `256m` cap), `/var/lib/grafana` volume **30,893,287 bytes (~29.46 MiB)**.
+  - **Combined live overhead:** **102.55 MiB RAM** (~0.10 GiB) and **~29.5 MiB runtime volume disk** while active; **0 MiB** when the opt-in `observability` profile is stopped.
 
 ## Limits & Post-P04 Follow-ups
 

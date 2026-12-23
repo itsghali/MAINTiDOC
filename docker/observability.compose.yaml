@@ -11,7 +11,6 @@ services:
       - "--storage.tsdb.path=/prometheus"
       - "--storage.tsdb.retention.time=24h"
       - "--storage.tsdb.retention.size=256MB"
-      - "--web.enable-lifecycle=false"
     ports:
       - "127.0.0.1:${MAINTIDOC_PROMETHEUS_PORT:-19090}:9090"
     extra_hosts:
