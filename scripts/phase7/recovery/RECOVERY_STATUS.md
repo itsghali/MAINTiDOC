@@ -7,6 +7,15 @@
 **R4 evidence** - [R4 model residency and qualification](R4_MODEL_RESIDENCY.md); local evidence `data/phase7/s2/recovery/r4-local-20261221/`.\
 **Evidence** — [R9 model comparison](R9_MODEL_COMPARISON.md), [R8 qualification review](R8_QUALIFICATION_REVIEW.md), [R7 grounded generation](R7_GROUNDED_GENERATION.md), [R3 acceptance record](../../../data/phase7/s2/recovery/r3-acceptance.json), [R3 authenticated performance](R3_AUTHENTICATED_PERFORMANCE.md), [R2 pipeline parity](R2_PIPELINE_PARITY.md).
 
+## P02b frozen requalification - CHG-0460..0469 (2026-12-22/23)
+
+**Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 open; no P7-S3.** Branch `feat/p7-s2-r8-qualification`, final code `e797b2f`, main folder (no worktree). Owner decisions in CHG-0460 (photographs, voyant-orange reading A, MarketPulse stop, latency options C1/C2/C3 with SSE deferred to P08 / ADR-036).
+- Fixed test-first: deterministic equipment-consistency gate (P02 mixing cases warm-4, Q18, Q39 → 0 mixed answers in replay and live), missing-photo gate (narrowed after two qualification false positives), reporter resolves case sources to SHA-256 (owner set strict 6/12 → 8/12 on the same P02 evidence). Approved latency changes: coalesced in-turn re-checks (owner decision changing a Phase 5 control; end-of-job and display checks kept), parallel adapter construction, request-pooled read connections (first version defective on 17 sources, fixed).
+- **Corpus B, owner set (n = 12):** semantic 12/12, strict 9/12, citations 13/14, warm P50 **10.66 s** (P95 13.07 s), first turn 36.3 s, 0 false abstention.
+- **Qual store (17 docs, n = 106, photo pair not re-run):** semantic 68/106 (70/106 with the Q36/Q50 re-run), citations 79/86, warm P50 **18.33 s**, 0 degraded turn.
+- Regression 1827 passed / 0 failed; live S1/S2/S3 65 passed (29/20/16). Human review pack (seed 20261223) awaiting the owner.
+- [R8 review, P02b section](R8_QUALIFICATION_REVIEW.md#p02b-frozen-requalification---chg-0460--chg-0469-2026-122223).
+
 ## P02 frozen R8 qualification - CHG-0410..0418 (2026-12-22)
 
 **Awaiting Validation. R8 still `NOT_QUALIFIED`; P7-S2 kept open by the owner (« Garder P7-S2 ouvert », CHG-0419); no P7-S3.** Branch `feat/p7-s2-r8-qualification` (frozen code `4f2477b`), now checked out in the main folder.

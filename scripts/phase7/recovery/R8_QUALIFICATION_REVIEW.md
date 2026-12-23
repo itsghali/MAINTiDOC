@@ -1,9 +1,72 @@
 # MAINTiDOC — R8: Complete Authenticated Qualification & P7-S2 Delivery Review
 
 **Date:** 2026-12-21  
-**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** P02 frozen run 2026-12-22 (below): `NOT_QUALIFIED`, gaps measured.  
+**Status:** **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`** P02b frozen requalification 2026-12-23 (below): `NOT_QUALIFIED`, gaps measured and reduced; P02 section kept as history.  
 **Scope:** Final technical qualification review for P7-S2 recovery (`R1–R7` → `R8`). Does **NOT** close P7-S2, merge, push, start P7-S3, or approve any real maintenance ticket.  
 **Evidence directory:** [`data/phase7/s2/recovery/r8-qualification-20261221/`](../../../data/phase7/s2/recovery/r8-qualification-20261221/)
+
+---
+
+## P02b frozen requalification - CHG-0460 .. CHG-0469 (2026-12-22/23)
+
+**Verdict: `NOT_QUALIFIED` — warm P50 ≤ 7 s and ≥ 90 % accuracy on the qualification cohorts still unmet (measured gaps below). Awaiting owner decision. P7-S2 not closed.**
+
+Code: corpus-B owner set on `e797b2f` (final); qualification-store cohorts on `31224b6`, except q50-Q36 / q50-Q50 re-run on `e797b2f` after the photo-gate fix (the other questions are not flagged by either gate version). Freeze records `data/phase7/s2/p02b/freeze{,2,3,4}.json` (fingerprints `d1129aa5…`, `36480fc8…`, `fc74a137…`, `f7c21f8e…`). Regression on `e797b2f`: 1827 passed, 90 skipped (live-stack), 0 failed, 0 errors (`pytest-full-freeze4.xml`; security 299, functional 1528). Same model (`qwen3.5:4b-q8_0`), profile, frozen case files and review method as P02, except the owner set (`r1b-live-cases-v3`: SHA-resolved sources; `owner-orange-followup` expects a clarification by owner decision). Every live run started at ≥ 22 GB free commit (WSL page cache dropped before each run; MarketPulse stopped with owner agreement); 0 degraded-ranking turn, 0 error in the counted runs. Reviews: AI agent independent of the answering model, bound by `answer_sha256`; a P02 verdict reused only for a byte-identical answer; **not a human review** (human pack: `data/phase7/s2/p02b/review-pack/`, seed 20261223, verdicts empty).
+
+### Gap table (owner targets: OWNER / TARGET; PDF p95 < 30 s and citations ≥ 90 %: FROM PDF / TARGET)
+
+| Target | P02 | P02b | n | Gap now |
+| --- | --- | --- | --- | --- |
+| Warm P50 ≤ 7 s, corpus B | 14.57 s (P95 17.19) | **10.66 s** (P95 13.07, interpolated) | 10 warm | +3.66 s |
+| Warm P50 ≤ 7 s, qual store | 31.75 s (P90 40.41) | **18.33 s** (P90 21.85, nearest-rank) | 99 warm | +11.33 s |
+| Accuracy ≥ 90 %, corpus B | semantic 11/12; strict 6/12 | semantic **12/12**; strict **9/12** | 12 | met semantically (AI review); strict 75 % |
+| Accuracy ≥ 90 %, qual cohorts | 62/106 (58.5 %) same cohorts¹ | **68/106 (64.2 %)**; 70/106 (66.0 %) with Q36/Q50 re-run | 106 | −24 points |
+| Citation precision ≥ 90 % | B 13/14; qual 81/88 | B **13/14 (92.9 %)**; qual **79/86 (91.9 %)** (81/89 with the re-run) | claims | met |
+| 0 false abstention, owner core | 1 | **0** | 12 | met (owner decision on the orange follow-up) |
+| Mixed-equipment answers | 3 (warm-4, Q18, Q39) | **0** (replay 120 turns; new runs 0/83 answered) | — | met |
+| Cold first turn, corpus B | 73.15 s | 36.33 s | 1 | no target |
+
+¹ P02 published 62/108 including the photo pair (0/2), not re-run here: owner photographs were not provided (limit recorded).
+
+Strict reporter (keyword rubric) on the qual cohorts: 63/106. False abstentions on expected answers: 21/81 (P02 17/83): warm-4 and q50-Q18 are now `EQUIPMENT_MISMATCH` clarifications instead of wrong-equipment answers (SAN p.5 alarm rows still not retrieved on the 17-document index), q50-Q36/Q50 were the gate regression (fixed, re-run correct), q50-Q20/Q49 citation-rejected abstentions.
+
+### Per cohort (qual store unless stated)
+
+| Cohort | Run | n | Semantic | Citation | Warm P50 / P90 (s) | False abst. |
+| --- | --- | --- | --- | --- | --- | --- |
+| Owner set, **corpus B** | `p02b-cb-allb-20261223T024641Z` | 12 | 12/12 | 13/14 | 10.66 (interp.) / 12.73 | 0/9 |
+| Owner set | `p02b-qual3-owner-20261223T012930Z` | 12 | 11/12 | 10/11 | 17.83 / 20.86 | 1/9 |
+| Q50 | `p02b-qual3-q50-20261223T014002Z` | 50 | 30/50 (32/50 with re-run) | 41/44 | 17.91 / 22.49 | 13/40 |
+| Q36 + Q50 re-run (`e797b2f`) | `p02b-qual4-q50sub-20261223T023620Z` | 2 | 2/2 | 2/3 | – | 0/2 |
+| Holdout | `p02b-qual3-holdout-20261223T020446Z` | 12 | 10/12 | 9/10 | 19.32 / 20.34 | 1/9 |
+| Cross-document | `p02b-qual3-xdoc-20261223T021142Z` | 6 | 2/6 | 3/3 | 20.86 / 21.85 | 2/4 |
+| Fresh-24 | `p02b-qual3-fresh-20261223T021549Z` | 24 | 14/24 | 16/18 | 18.34 / 24.49 | 3/16 |
+| Photo controls | `p02b-qual3-photoctl-20261223T022850Z` | 2 | 1/2 | – | 10.64 | 1/1 |
+
+Holdout, cross-document and fresh-24 answers are byte-identical to P02 (same verdicts); their gain is latency only. Aggregates: `data/phase7/s2/p02b/aggregate-corpusb.json`, `aggregate-qual.json`.
+
+### Latency, stage by stage (corpus B, owner set, warm turns, medians, n = 10 per run, RTX 3070 Laptop 8 GB)
+
+| Run (flags C1 coalesce / C2 parallel adapters / C3 request connections) | Commit | Warm P50 | Job | Job→display | Generation | Verification | Retrieval | Source opening | In-graph full re-auth | Revision checks | Adapter construction | Postgres connect (calls) |
+| --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- | --- |
+| P02 (reference) | `4f2477b` | 14.57 | 11.64 | 3.03 | 3.23 | 1.43 | 2.72 | 2.05 | 2.02 | – | 1.55 | 0.76 (63) |
+| baseline 1, all off | `b1f4f36` | 12.48 | 10.28 | 2.52 | 3.02 | 1.33 | 2.19 | 1.31 | 1.68 | – | 0.92 | 0.77 (63) |
+| baseline 2, all off | `b1f4f36` | 13.76 | 10.69 | 2.56 | 3.02 | 1.35 | 2.50 | 1.51 | 2.14 | – | 1.04 | 0.76 (63) |
+| C1 only | `b1f4f36` | 11.42 | 9.00 | 2.21 | 2.94 | 1.35 | 2.10 | 1.30 | 0.85 | 0.39 | 0.91 | 0.63 (63) |
+| C2 only | `b1f4f36` | 14.55 | 11.37 | 3.07 | 3.14 | 1.44 | 2.83 | 1.35 | 2.14 | – | 0.85 | 0.77 (63) |
+| C3 only (first version, defective pool) | `b1f4f36` | 12.18 | 9.19 | 2.43 | 2.95 | 1.31 | 1.81 | 1.28 | 1.63 | – | 0.91 | 0.40 (45) |
+| C3 only (corrected pool) | `e797b2f` | 11.94 | 9.54 | 2.24 | 2.88 | 1.35 | 1.72 | 1.34 | 1.67 | – | 0.95 | 0.09 (6) |
+| all on (defective C3) | `b1f4f36` | 10.70 | 8.48 | 2.21 | 2.96 | 1.36 | 1.85 | 0.92 | 0.86 | 0.40 | 0.51 | 0.36 (45) |
+| **all on (final)** | `e797b2f` | **10.66** | **8.21** | 2.34 | 2.87 | 1.30 | 1.73 | 0.97 | 0.89 | 0.30 | 0.53 | 0.08 (6) |
+
+Wall times of each stage (union of its intervals; `p02b_latency_stages.py`, `data/phase7/s2/p02b/latency-comparison.json`). Run-to-run drift: the two identical baselines differ by 1.28 s warm P50; changes are judged on their own stage first. **Measured per change (owner instruction: savings overlap, not added):** C1 halves the in-graph full re-authorization (1.68–2.14 s → 0.85 s, plus 0.30–0.39 s of light revision checks; integrity checks 36 → 20 per turn); C2 alone shows no measurable gain (construction 0.92–1.04 s → 0.85 s, within drift), with C1+C3 construction falls to 0.51–0.53 s; C3 (corrected) removes 57 of 63 Postgres connections per turn (0.76 s → 0.09 s). All three together: warm P50 10.66 s vs 12.48 / 13.76 s baselines, job 8.21 s vs 10.28 / 10.69 s. Remaining: generation 2.87 s + verification 1.30 s + retrieval 1.73 s + job→display 2.34 s (polling + display re-authorization; SSE deferred to P08, ADR-036, owner decision). Final authorization re-check before display kept; `test_security_*` 299 passed.
+
+### Findings
+
+- **Equipment mixing fixed deterministically** (CHG-0461): replay of the 120 P02 turns changes exactly warm-4, Q18 (mismatch) and Q39 (uncovered), 0 turn judged correct changed; R9 21 packets unchanged; live: Q39 now answers « Non » from the CB-200 manual; warm-4/Q18 clarify instead of mixing (retrieval of SAN p.5 on the 17-document index remains the open defect).
+- **Missing photo** (CHG-0462, narrowed in CHG-0469): the no-image control asks for the image instead of naming PA-100; the first version wrongly clarified two documentary questions (q50-Q36, q50-Q50), found by this qualification, fixed and re-run correct.
+- **Defect found in my own C3 change** (CHG-0469): connections keyed by thread exhausted PostgreSQL on 17 sources; fixed, re-measured; two failed qualification attempts kept (`p02b-qual-*`, `p02b-qual2-*`).
+- **Still open:** accuracy 64–66 % on the 17-document cohorts (Q50 30–32/50, cross-document 2/6); photo turn still a generic clarification (PHOTO01); latency 10.66 s (B) and 18.33 s (qual) vs 7 s; no human review.
 
 ---
 

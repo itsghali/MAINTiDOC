@@ -1,5 +1,17 @@
 # Fiche de Limites — MAINTiDOC
 
+## Limites mesurées P7-S2 P02b (requalification gelée) — CHG-0469
+
+Mesures du 2026-12-22/23, code `e797b2f` (corpus B) et `31224b6` (cohortes de qualification ; Q36/Q50 rejouées sur `e797b2f`), `qwen3.5:4b-q8_0`, RTX 3070 Laptop 8 Go, Web authentifié. Revue par un agent IA indépendant du modèle de réponse, **pas une revue humaine** (fiche humaine à remplir : `data/phase7/s2/p02b/review-pack/`, graine 20261223). Cibles du propriétaire (OWNER / TARGET, pas PDF).
+
+- **Corpus B, 12 questions du propriétaire :** exactitude sémantique 12/12, stricte 9/12, citations 13/14, P50 chaud **10,66 s** (n = 10, P95 13,07 s), premier tour 36,3 s, 0 fausse abstention (la question « causes possible voyant orange ? » attend désormais une clarification, décision du propriétaire CHG-0460). **P50 ≤ 7 s non atteint (écart 3,66 s).** Reste par tour : génération 2,87 s, vérification 1,30 s, recherche 1,73 s, affichage 2,34 s (sondage + réautorisation d’affichage ; SSE reporté à P08).
+- **Index de qualification (17 documents), 106 tours :** exactitude sémantique 68/106 (64 %), 70/106 après la correction du filtre photo ; citations 79/86 ; P50 chaud **18,33 s** (n = 99) ; 21 fausses abstentions sur 81 réponses attendues, dont les alarmes orange du SAN-LAB 2000 : la recherche ne remonte pas la page 5 sur cet index, la réponse est maintenant une clarification « autre équipement » au lieu d’un mélange.
+- **Mélange d’équipements :** filtre déterministe (CHG-0461) ; 0 réponse mélangée observée (rejeu de 120 tours P02, 83 réponses P02b). Les noms de produit sans chiffre (« Searchline Excel ») ne sont pas des désignations : une telle source forme sa propre unité.
+- **Contrôles d’autorisation en cours de tour :** allégés par décision du propriétaire (CHG-0466) ; les contrôles complets restent à l’ouverture des sources, dans la recherche, deux fois en fin de tâche et à l’affichage.
+- **Photo :** aucune photographie d’un équipement réel n’a été utilisée. Le propriétaire a autorisé des photos au téléphone de figures imprimées / à l’écran (`data/phase7/s2/p02b/photos-real/`), **non fournies à la fin de la session : la paire photo n’a pas été rejouée**. Le tour photo de contrôle (rendu de page TEST_ONLY) reçoit toujours une clarification générique ; sans image jointe, l’assistant demande l’image au lieu de nommer un modèle.
+
+[Revue R8, section P02b](scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md#p02b-frozen-requalification---chg-0460--chg-0469-2026-122223)
+
 ## Limites mesurées P7-S2 P02 (qualification R8 gelée) — CHG-0418
 
 Mesures du 2026-12-22, code gelé `4f2477b`, `qwen3.5:4b-q8_0`, RTX 3070 Laptop 8 Go, Web authentifié. Revue sémantique par un agent IA indépendant du modèle de réponse, **pas une revue humaine**. Cibles du propriétaire (OWNER / TARGET, pas PDF).
