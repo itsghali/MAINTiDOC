@@ -1,6 +1,6 @@
 # P7-S3 — HTTP ticket flow contracts (backend)
 
-**Status:** `P7-S3`, branch `feat/p7-s3-ticket-backend`, CHG-0480..0489. Awaiting owner validation.
+**Status:** `P7-S3` open. Backend (P03, commit `851c345`) accepted by the owner with limits (CHG-0483). ADR-034 accepted (CHG-0500).
 **Requirement:** *FROM PDF §6 p.4-5 / MANDATORY*: before any creation the user views and approves the exact ticket content; the approval is bound to the user and to that content; any change requires a new validation; an idempotency key prevents duplicates; the MCP server checks authorization on every call.
 **Data:** fictional users, equipment and tickets only.
 
@@ -87,7 +87,7 @@ An equipment the user has no right on answers `403`, whether or not it exists.
 
 `GET /api/v1/tickets` reuses the existing MCP read: every failure other than `ACCESS_DENIED` is `503 MAINTENANCE_UNAVAILABLE`.
 
-## 6. ADR-034 — HTTP approval binding (PROPOSED)
+## 6. ADR-034 — HTTP approval binding (ACCEPTED, CHG-0500)
 
 - **Decision:** `approve` checks the displayed preview, obtains the approval token from `CreationService` and calls MCP `create_ticket` in the same request. The token is a local variable: never returned, logged or stored in clear (only its SHA-256 is stored, as in ADR-027).
 - **Why:** *FROM PDF §6 p.5* binds approval to the user and the exact content. A token held by a browser could be stolen or reused; the client only needs to prove what was displayed.

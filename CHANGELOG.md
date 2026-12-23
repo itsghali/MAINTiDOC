@@ -5911,3 +5911,10 @@ Sprint P7-S2 (OPEN), item P02b, branch `feat/p7-s2-r8-qualification` from `786b4
 - Answer to « Accepter le backend P7-S3 ? » after the P03 report. Accepted commit: `851c345` (CHG-0480..0482). P03 is no longer « Awaiting Validation ».
 - The scope in this decision fills the one CHG-0479 left « to be agreed with the owner ».
 - Not implied: P7-S3 not closed, no real ticket approved, no Phase 7 delivery, no push, PR or merge. ADR-034 stays PROPOSED: this decision does not name it. Tests rerun: NO. Application code modified: NO.
+
+### CHG-0500 - P7-S3: ADR-034 accepted by the owner - 2026-12-23
+
+- **OWNER INSTRUCTION / MANDATORY (2026-12-23), word for word:** « J'accepte ADR-034 (liaison HTTP de l'approbation : approval_token conservé côté serveur, jamais envoyé au client). »
+- ADR-034 moves from PROPOSED to **ACCEPTED** (private ADR file, local only). This supersedes « ADR-034 stays PROPOSED » in CHG-0483. Any deviation (token sent to a client, separate create route) needs a new owner decision.
+- `scripts/phase7/P7-S3_CONTRACTS.md`: header and §6 updated (backend accepted CHG-0483, ADR-034 accepted). Block CHG-0500..0509 is P04 (`feat/p7-s3-ticket-ui`); CHG-0484..0499 are not used on this branch.
+- Application code modified: NO.
