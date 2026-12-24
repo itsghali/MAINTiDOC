@@ -13,6 +13,7 @@ import pytest
 from test_security_identity import identity,headers,error
 from test_live_workflow import runtime
 from test_security_web import web
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion.model import IngestionError
 from maintidoc.security.identity import SecurityError
 from maintidoc.security.governance import Governance,Policy
@@ -27,7 +28,7 @@ def local_profile(monkeypatch):monkeypatch.setenv('MAINTIDOC_NETWORK_PROFILE','l
  'https://example.invalid','http://169.254.169.254/latest/meta-data',
  'http://127.0.0.1:18508','http://127.0.0.1.example.invalid:18507',
  'http://127.1:18507','http://2130706433:18507','http://localhost:18507',
- 'http://user:secret@127.0.0.1:18507','file:///D:/models/a',
+ 'http://user:secret@127.0.0.1:18507',(get_runtime_settings().model_root/'a').as_uri(),
  'http://127.0.0.1:18507/#fragment','http://[::ffff:127.0.0.1]:18507',
 ])
 def test_unapproved_or_ambiguous_destination_refused(local_profile,url):
@@ -82,7 +83,8 @@ def test_redirect_and_environment_proxy_never_reach_sentinel(local_profile,monke
 @pytest.mark.requires_local_assets(kind="ollama_store")
 def test_ollama_launch_has_no_parent_credentials(tmp_path,monkeypatch):
     import assistant_service as base
-    models_path = 'D:/models/vlm_ollama'
+    from maintidoc.config import get_runtime_settings
+    models_path = get_runtime_settings().model_path('vlm_ollama').as_posix()
     fixture_models = tmp_path / 'models'
     fixture_models.mkdir()
     # Exercise the startup branch without depending on the workstation's drive.
@@ -202,6 +204,18 @@ def test_completed_job_after_restart_loads_without_effect(jobs):
     s,q,b,a=jobs;v=s.submit(a,'Q');q.run();before=list(b.effects)
     fresh=Jobs(s.gov,b,executor=Deferred());assert fresh.view(a,v['job_id'])['result']['session_id']=='a'*32
     assert b.effects==before
+
+
+def test_status_only_completed_job_does_not_reconstruct_answer(jobs, monkeypatch):
+    service,queue,backend,app=jobs
+    jid=service.submit(app,'Question de test')['job_id']
+    queue.run()
+
+    def unexpected(*args):
+        pytest.fail('Status poll opened a saved answer')
+
+    monkeypatch.setattr(backend,'load',unexpected)
+    assert service.view(app,jid,include_result=False)==dict(job_id=jid,status='COMPLETE')
 
 def test_expired_job_refused_and_purged_with_governance(jobs):
     s,q,b,a=jobs;v=s.submit(a,'Q')

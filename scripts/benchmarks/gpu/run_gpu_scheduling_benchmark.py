@@ -16,6 +16,11 @@ Evaluates:
 """
 
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import gc
 import json
@@ -30,10 +35,10 @@ from PIL import Image
 
 # Force external model directories per project storage policy
 os.environ.update(
-    HF_HOME=r"D:\models\huggingface",
-    HF_HUB_CACHE=r"D:\models\huggingface\hub",
-    SENTENCE_TRANSFORMERS_HOME=r"D:\models\sentence-transformers",
-    TORCH_HOME=r"D:\models\ocr\doctr",
+    HF_HOME=str(MODEL_ROOT / "huggingface"),
+    HF_HUB_CACHE=str(MODEL_ROOT / "huggingface/hub"),
+    SENTENCE_TRANSFORMERS_HOME=str(MODEL_ROOT / "sentence-transformers"),
+    TORCH_HOME=str(MODEL_ROOT / "ocr/doctr"),
     HF_HUB_OFFLINE="1",
     TRANSFORMERS_OFFLINE="1"
 )
@@ -52,11 +57,11 @@ RESULTS_DIR.mkdir(parents=True, exist_ok=True)
 OLLAMA_BASE = "http://127.0.0.1:11435"
 
 PATHS = {
-    "bge": r"D:\models\embeddings\bge-m3",
-    "clip_text": r"D:\models\huggingface\hub\models--sentence-transformers--clip-ViT-B-32-multilingual-v1\snapshots\58edf8cada9e398793dca955574a48cbb7f18be2",
-    "clip_vision": r"D:\models\visual_encoders\clip-vit-base-patch32",
-    "reranker": r"D:\models\huggingface\hub\models--BAAI--bge-reranker-v2-m3\snapshots\953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e",
-    "doctr": r"D:\models\ocr\doctr"
+    "bge": str(MODEL_ROOT / "embeddings/bge-m3"),
+    "clip_text": str(MODEL_ROOT / "huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2"),
+    "clip_vision": str(MODEL_ROOT / "visual_encoders/clip-vit-base-patch32"),
+    "reranker": str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"),
+    "doctr": str(MODEL_ROOT / "ocr/doctr")
 }
 
 SYSTEM_PROMPT = (

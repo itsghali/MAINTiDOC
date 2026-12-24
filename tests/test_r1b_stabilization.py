@@ -12,6 +12,7 @@ from fastapi.testclient import TestClient
 
 from test_security_identity import identity, headers  # noqa: F401  (fixture)
 
+from maintidoc.config import get_runtime_settings
 from maintidoc.assistant import memory_admission as ma
 from maintidoc.assistant import worker
 from maintidoc.ingestion.model import IngestionError
@@ -400,6 +401,18 @@ def test_readiness_summary_has_no_paths_or_content():
     assert view['plan']['mode'] == 'staged'
     text = json.dumps(view)
     assert ':\\\\' not in text and 'D:/' not in text and '/models' not in text
+
+
+def test_prewarm_failure_detail_preserves_closed_reasons():
+    from maintidoc.security.web import prewarm_failure_detail
+    assert prewarm_failure_detail(IngestionError('MODEL_UNAVAILABLE')) == (
+        'degraded', {'reason': 'MODEL_UNAVAILABLE'})
+    assert prewarm_failure_detail(IngestionError('STORAGE_UNAVAILABLE')) == (
+        'degraded', {'reason': 'STORAGE_UNAVAILABLE'})
+    assert prewarm_failure_detail(IngestionError('RESOURCE_LIMIT', reason='MEMORY_ADMISSION_REFUSED')) == (
+        'unavailable', {'reason': 'MEMORY_ADMISSION_REFUSED'})
+    assert prewarm_failure_detail(RuntimeError((get_runtime_settings().model_root/'secret/path').as_posix())) == (
+        'degraded', {'reason': 'PREWARM_FAILED'})
 
 
 def test_qwen_cold_load_releases_cpu_worker_then_refuses(monkeypatch):

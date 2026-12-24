@@ -16,11 +16,13 @@ import yaml
 
 from maintidoc.observability import observed, span, correlation_id, track_passages, ACTIVE
 from maintidoc.assistant.budget import Budget, scope
+# Maximum age of a coalesced graph authorization check (no model/MCP call between).
+AUTHORIZATION_COALESCE_SECONDS = 2.0
 from maintidoc.assistant.service_bindings import request_service_bindings
 from maintidoc.assistant.grounding import (Answer, DocumentaryAnswer, EQUIPMENT_REQUIRED, PART_SCOPE_REQUIRED, PHOTO_UNKNOWN,
                                          NO_SUPPORT, OUT_OF_ROLE, CITATION_REJECTED, safe_response, validate_answer)
 from maintidoc.assistant.candidate_ranking import unscoped_part_lookup
-from maintidoc.assistant.orchestration import Ports, ReviewedSubset, TicketDraft, build_graph
+from maintidoc.assistant.orchestration import Ports, ReviewedSubset, StrictDocumentaryResult, TicketDraft, build_graph
 from maintidoc.ingestion.model import IngestionError, digest
 from maintidoc.assistant.sessions import SessionStore, draft_digest
 from maintidoc.security.artifacts import PRIVATE,write_text,write_bytes
@@ -58,7 +60,8 @@ def _runtime_identity_payload(app, code_hashes):
 class RuntimeIdentitySnapshot:
     """Immutable runtime identity frozen at server/qualification start."""
 
-    def __init__(self, *, runtime_stamp, code_hashes, versions, vlm, candidate_retrieval, qwen_first, captured_at_utc, extra_files=()):
+    def __init__(self, *, runtime_stamp, code_hashes, versions, vlm, candidate_retrieval, qwen_first, captured_at_utc,
+                 extra_files=(), inference_fingerprint=None):
         self.runtime_stamp = runtime_stamp
         self.code_hashes = dict(code_hashes)
         self.versions = dict(versions)
@@ -67,11 +70,13 @@ class RuntimeIdentitySnapshot:
         self.qwen_first = bool(qwen_first)
         self.captured_at_utc = captured_at_utc
         self.extra_files = tuple(Path(p).resolve() for p in extra_files)
+        self.inference_fingerprint = inference_fingerprint
 
     def public_summary(self, *, drift_detected=False, changed_files_count=0):
         return {
             'status': 'drift_detected' if drift_detected else 'stable',
             'runtime_stamp': self.runtime_stamp,
+            'inference_fingerprint': self.inference_fingerprint,
             'drift_detected': bool(drift_detected),
             'changed_files_count': int(changed_files_count),
             'captured_at_utc': self.captured_at_utc,
@@ -94,6 +99,7 @@ def compute_runtime_identity(app, *, extra_files=()):
         qwen_first=payload['qwen_first'],
         captured_at_utc=datetime.now(timezone.utc).isoformat(),
         extra_files=extra_files,
+        inference_fingerprint=payload['documentary_profile'],
     )
 
 
@@ -173,11 +179,11 @@ def saved_sessions(document,corpus_mode=False,*,app=None):
 
 
 @observed('session.load')
-def load_session(document,session_id,*,app=None):
+def load_session(document,session_id,*,app=None,terminal_read=False):
     ACTIVE.get().session(session_id)
     if app is None:import assistant_service as app
     return session_store(app).load(app.SUBJECT,session_id,
-        lambda result:session_guard(app,document,result),runtime_stamp(app))
+        lambda result:session_guard(app,document,result),runtime_stamp(app),terminal_read=terminal_read)
 
 
 @observed('session.load')
@@ -302,19 +308,28 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
     write_bytes(folder/prompt_path.name,prompt_bytes)
     template=PromptTemplate.from_template(config['description_template'])
     parser=PydanticOutputParser(pydantic_object=TicketDraft)
-    verified_pdfs = (
-        {(app.SUBJECT, s['job']['index_id'], s['row']['policy_revision'],
-          s['job']['generation_id'], s['document']['sha256']) for s in sources}
-        if corpus_mode else set()
-    )
+    last_authorization = {'key': None, 'at': 0.0}
     @observed('request.authorization')
     def authorize(request):
         from maintidoc.assistant.grounding import verified_pdf_context
         if request.user_id!=app.SUBJECT or set(request.groups)!=set(principal.groups):return False
-        with verified_pdf_context(verified_pdfs):
+        # R10: the graph checks authority before and after every node. A node's
+        # post-check and the next node's pre-check are back to back: when no
+        # model/MCP call ran and the evidence packet is unchanged since the last
+        # full check (bounded age), that check still holds. Checks bracketing
+        # every model call, retrieval and persistence remain full live checks.
+        key = (budget.model, budget.mcp, len(result.get('evidence') or ()),
+               tuple(e.get('evidence_id') for e in result.get('evidence') or ()),
+               bool(maintenance_bridge is not None and (equipment_id or '').strip()))
+        if (key == last_authorization['key']
+                and time.monotonic() - last_authorization['at'] <= AUTHORIZATION_COALESCE_SECONDS):
+            ACTIVE.get().count(cache_hits=1)
+            return True
+        with verified_pdf_context():
             app.authorize_result(document,result,index)
         if maintenance_bridge is not None and (equipment_id or '').strip():
             maintenance_bridge.check_access(equipment_id,maintenance_bridge.epoch)
+        last_authorization.update(key=key, at=time.monotonic())
         return True
     def assess(request):
         if app.physical_control_request(question):return 'refused'
@@ -360,7 +375,10 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             # LangGraph may run nodes on different worker threads; the owner of
             # this ExitStack releases the shared lock after graph invocation.
             with span('runtime.gpu_file_lock'):
-                stack.enter_context(FileLock('D:/models/locks/maintidoc-gpu.lock',timeout=60,thread_local=False))
+                from maintidoc.config import get_runtime_settings
+                gpu_lock = get_runtime_settings().gpu_lock
+                gpu_lock.parent.mkdir(parents=True, exist_ok=True)
+                stack.enter_context(FileLock(str(gpu_lock),timeout=60,thread_local=False))
             if (photo_sha or generic_documentary) and prepared.get('execution', {}).get('placement') == 'cuda':
                 app.release_cuda_worker()
             ready = getattr(app,'qwen_ready',None) if generic_documentary else None
@@ -449,8 +467,197 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
         if isinstance(conversation_context, str) and conversation_context.strip():
             review_options['conversation_context'] = conversation_context.strip()
         from maintidoc.assistant.context_packing import document_titles_context
+        from maintidoc.assistant.r2_claim_verification import eligible
+        strict = (os.environ.get('MAINTIDOC_R2_CLAIM_VERIFICATION') == '1' and documentary_only
+                  and eligible(evidence, attachments, bool(photo_sha), generic=generic_documentary))
+        if strict:
+            from maintidoc.assistant.r2_claim_verification import complete_quotes, may_repair, supported_answer
+            from maintidoc.assistant.grounding import CONFLICT
+            from maintidoc.assistant.r2_evidence_contract import reviewable_claims, clearly_incomplete
+            v3 = (os.environ.get('MAINTIDOC_R2_EVIDENCE_CONTRACT') == '1'
+                  and any('r2_quote_units' in e for e in evidence))
+            with document_titles_context(_multi_doc_titles(evidence)):
+                def strict_review(candidate):
+                    if v3:
+                        candidate = reviewable_claims(candidate,evidence)
+                        if not candidate['claims']:
+                            return None,'partial',dict(critique={},prompt_sha256=generation['prompt_sha256'])
+                    else:
+                        candidate = complete_quotes(candidate, evidence)
+                    _, meta = app.review_value(question,candidate,evidence,attachments,context,False,folder,
+                                               r2_strict=True,**review_options)
+                    if meta['prompt_sha256'] != generation['prompt_sha256']:
+                        raise IngestionError('CONSISTENCY_FAILED')
+                    verified, outcome = supported_answer(candidate,meta['critique'])
+                    if v3 and verified is not None and verified['decision']=='answer':
+                        if clearly_incomplete(question,verified['claims']):
+                            verified,outcome = None,'partial'
+                        elif len(verified['claims']) != len(candidate['claims']):
+                            # Coverage assigned to a draft may not be copied
+                            # onto its surviving subset. Use a separate input.
+                            if budget.model < 6:
+                                coverage = app.coverage_value(question,verified,context)
+                                meta['r2_subset_coverage'] = coverage
+                                if coverage != 'complete':
+                                    verified,outcome = None,coverage
+                            else:
+                                verified,outcome = None,'coverage_unverified'
+                    return verified, outcome, meta
+
+                verified, outcome, verification = strict_review(answer)
+                if verified is None and may_repair(outcome,budget.model):
+                    previous_outcome = outcome
+                    try:
+                        repaired, retry_generation = app.generate(
+                            question,evidence,attachments,context,False,folder,candidate_only=True,
+                            r2_repair=True,conversation_context=conversation_context)
+                        if retry_generation['prompt_sha256'] != generation['prompt_sha256']:
+                            raise IngestionError('CONSISTENCY_FAILED')
+                        if repaired['decision'] == 'answer':
+                            verified,outcome,verification = strict_review(repaired)
+                        else:
+                            outcome = 'nonanswer'
+                    except IngestionError as error:
+                        if error.code not in {'INVALID_RESPONSE','UNSUPPORTED_CITATION'}:
+                            raise
+                        outcome = 'invalid_repair'
+                    verification['r2_repair'] = dict(previous_outcome=previous_outcome,outcome=outcome)
+                if verified is None:
+                    critique = verification['critique']
+                    reason = OUT_OF_ROLE if critique.get('outside_documentary_role') else CONFLICT if critique.get('contradiction') else NO_SUPPORT
+                    verified = safe_response(reason)
+                verification['r2_coverage_outcome'] = outcome
+                return StrictDocumentaryResult(verified)
+
         with document_titles_context(_multi_doc_titles(evidence)):
-            _,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
+            try:
+                checked_initial,verification=app.review_value(question,answer,evidence,attachments,context,bool(photo_sha),folder,**review_options)
+            except IngestionError as error:
+                from maintidoc.assistant.semantic_grounding import check_answer_semantics, recovery_hint_for
+                sem = (check_answer_semantics(question, answer, evidence, has_photo=bool(photo_sha))
+                       if (error.code == 'UNSUPPORTED_CITATION' and documentary_only and not photo_sha
+                           and answer.get('decision') == 'answer') else None)
+                if (sem is None or sem.ok or budget.model > 4):
+                    raise
+                recovery_started = time.perf_counter()
+                calls_before = budget.model
+                category = sem.primary_category
+                hint = recovery_hint_for(category)
+                options = {'generic_documentary': True} if generic_documentary else {}
+                if (documentary_only and not photo_sha and not attachments
+                        and getattr(app, 'CANDIDATE_COMPACT_DOCUMENTARY', False) is True
+                        and (prepared.get('execution', {}).get('candidate_scoped_route') == 'fast'
+                             or prepared.get('execution', {}).get('candidate_route') == 'generic')):
+                    options['compact_documentary'] = True
+                if isinstance(conversation_context, str) and conversation_context.strip():
+                    options['conversation_context'] = conversation_context.strip()
+                options['recovery_hint'] = hint
+                try:
+                    repaired, retry_gen = app.generate(
+                        question, evidence, attachments, context, False, folder,
+                        candidate_only=True, **options)
+                except IngestionError as gen_err:
+                    if gen_err.code not in {'INVALID_RESPONSE', 'UNSUPPORTED_CITATION'}:
+                        raise
+                    verification = dict(
+                        prompt_sha256=generation['prompt_sha256'],
+                        recovery=dict(attempted=True, strategy='targeted_regeneration',
+                                      reason_category=category,
+                                      model_calls_added=budget.model - calls_before,
+                                      latency_seconds=round(time.perf_counter() - recovery_started, 6),
+                                      improved=False, fallback='validation_refusal'))
+                    raise error from None
+                if retry_gen['prompt_sha256'] != generation['prompt_sha256']:
+                    raise IngestionError('CONSISTENCY_FAILED')
+                if repaired.get('decision') != 'answer' and not repaired.get('claims'):
+                    verification = dict(
+                        prompt_sha256=generation['prompt_sha256'],
+                        critique=dict(supported=[], contradiction=False, observations_supported=[],
+                                      hypotheses_safe=[], outside_documentary_role=False,
+                                      photo_status='not_provided'),
+                        recovery=dict(attempted=True, strategy='targeted_regeneration',
+                                      reason_category=category,
+                                      model_calls_added=budget.model - calls_before,
+                                      latency_seconds=round(time.perf_counter() - recovery_started, 6),
+                                      improved=True, fallback='repaired_nonanswer'))
+                    return StrictDocumentaryResult(repaired)
+                if budget.model >= 6:
+                    raise error from None
+                repaired_checked, verification = app.review_value(
+                    question, repaired, evidence, attachments, context, False, folder, **review_options)
+                if verification['prompt_sha256'] != generation['prompt_sha256']:
+                    raise IngestionError('CONSISTENCY_FAILED')
+                verification['recovery'] = dict(
+                    attempted=True, strategy='targeted_regeneration',
+                    reason_category=category,
+                    model_calls_added=budget.model - calls_before,
+                    latency_seconds=round(time.perf_counter() - recovery_started, 6),
+                    improved=repaired_checked.get('decision') in {'answer', 'clarify', 'abstain'})
+                return StrictDocumentaryResult(repaired_checked)
+            # Bounded completeness recovery for numbered procedures/lists when < 50% of steps were covered.
+            if (documentary_only and not photo_sha and checked_initial.get('decision') == 'answer'
+                    and budget.model <= 4 and 'recovery' not in verification
+                    and any(i.get('category') == 'incomplete_list'
+                            for i in (verification.get('semantic_checks') or {}).get('issues', []))):
+                from maintidoc.assistant.semantic_grounding import recovery_hint_for
+                rec_start = time.perf_counter()
+                calls_before = budget.model
+                options = {'generic_documentary': True} if generic_documentary else {}
+                if isinstance(conversation_context, str) and conversation_context.strip():
+                    options['conversation_context'] = conversation_context.strip()
+                options['recovery_hint'] = recovery_hint_for('incomplete_list')
+                try:
+                    expanded, retry_gen = app.generate(
+                        question, evidence, attachments, context, False, folder,
+                        candidate_only=True, **options)
+                    if (retry_gen['prompt_sha256'] == generation['prompt_sha256']
+                            and expanded.get('decision') == 'answer'
+                            and len(expanded.get('claims', [])) > len(checked_initial.get('claims', []))
+                            and budget.model < 6):
+                        exp_checked, exp_ver = app.review_value(
+                            question, expanded, evidence, attachments, context, False, folder, **review_options)
+                        if (exp_ver['prompt_sha256'] == generation['prompt_sha256']
+                                and exp_checked.get('decision') == 'answer'
+                                and len(exp_checked.get('claims', [])) > len(checked_initial.get('claims', []))):
+                            exp_ver['recovery'] = dict(
+                                attempted=True, strategy='incomplete_list_regeneration',
+                                reason_category='incomplete_list',
+                                model_calls_added=budget.model - calls_before,
+                                latency_seconds=round(time.perf_counter() - rec_start, 6),
+                                improved=True)
+                            verification = exp_ver
+                            return StrictDocumentaryResult(exp_checked)
+                except IngestionError as rec_err:
+                    if rec_err.code not in {'INVALID_RESPONSE', 'UNSUPPORTED_CITATION'}:
+                        raise
+                from maintidoc.assistant.grounding import MAX_CLAIMS, MAX_QUOTE_SCHEMA_LEN, MAX_STATEMENT_LEN
+                from maintidoc.assistant.semantic_grounding import extractive_step_claims
+                critique = verification.get('critique') or {}
+                supported = critique.get('supported')
+                base = None
+                if (isinstance(supported, list) and len(supported) == len(checked_initial.get('claims', []))
+                        and critique.get('contradiction') is False
+                        and critique.get('outside_documentary_role') is False
+                        and 'retained_claim_indices' not in verification
+                        and not checked_initial.get('observations') and not checked_initial.get('hypotheses')):
+                    kept = [c for c, ok in zip(checked_initial['claims'], supported) if ok is True]
+                    if kept:
+                        base = dict(checked_initial, claims=kept)
+                extra = extractive_step_claims(question, base, evidence, max_claims=MAX_CLAIMS,
+                                               max_quote=MAX_QUOTE_SCHEMA_LEN,
+                                               max_statement=MAX_STATEMENT_LEN) if base else []
+                verification['recovery'] = dict(
+                    attempted=True, strategy='incomplete_list_regeneration',
+                    reason_category='incomplete_list',
+                    model_calls_added=budget.model - calls_before,
+                    latency_seconds=round(time.perf_counter() - rec_start, 6),
+                    improved=bool(extra),
+                    fallback='procedure_extractive_completion' if extra else 'keep_initial_verified',
+                    extractive_steps_added=len(extra))
+                if extra:
+                    # R10: byte-exact source steps; validate_answer re-checks every quote.
+                    completed = dict(base, claims=[*base['claims'], *extra])
+                    return StrictDocumentaryResult(completed)
         if verification['prompt_sha256']!=generation['prompt_sha256']:
             raise IngestionError('CONSISTENCY_FAILED')
         if 'retained_claim_indices' in verification:
@@ -534,18 +741,24 @@ def ask_workflow(document, question, visual_query='', photo_sha=None, pages=3, i
             result['verification']=app.receipt(result)
         with span('request.authorization'):
             from maintidoc.assistant.grounding import verified_pdf_context
-            with verified_pdf_context(verified_pdfs):
+            with verified_pdf_context():
                 app.authorize_result(document,result,index)
         result.update(elapsed_seconds=time.monotonic()-started,recorded_at=datetime.now(timezone.utc).isoformat(),
                       trace=folder.name if hasattr(app,'EXECUTION_ROOT') else str(folder.relative_to(app.ROOT)))
         with span('request.session_finish'):
             handle.finish(result)
         with span('request.authorization'):
-            with verified_pdf_context(verified_pdfs):
+            with verified_pdf_context():
                 app.authorize_result(document,result,index)
         cited = {claim['source_id'] for claim in answer['claims']}
         track_passages('citation.verified', (item for item in result['evidence']
                                              if item['evidence_id'] in cited))
+        quotes = [
+            dict(item, text=claim.get('quote') or '')
+            for claim in answer['claims'] for item in result['evidence']
+            if item['evidence_id'] == claim['source_id']]
+        from maintidoc.assistant.corpus import diagnostic_evidence_stage
+        diagnostic_evidence_stage(app, question, 'citation.quote', quotes)
         with span('request.artifacts'):
             write_text(folder/'result.json',json.dumps(result,ensure_ascii=False,indent=2),encoding='utf-8')
         return result

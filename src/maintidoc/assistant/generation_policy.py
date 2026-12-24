@@ -74,3 +74,28 @@ def validate_review_policy(policy, evidence, attachments, has_photo):
         validate_prompt_policy(
             "answer_v2", evidence, attachments, has_photo
         )
+
+
+_R2_EVIDENCE_DECISIONS = (
+    "\n"
+    "Si une citation continue indique explicitement que l'attribut demandé n'est pas spécifié ou prescrit dans le document pour le même objet et le même contexte, ce constat est un fait documentaire. "
+    "Réponds decision=answer avec la citation littérale et dis seulement que le document ne spécifie pas cette valeur. "
+    "Cela ne signifie pas que la valeur est nulle ou que le mécanisme n'existe pas. "
+    "Si les preuves gardent le silence sur l'attribut, ne transforme pas ce silence en constat : clarifie ou abstiens-toi selon les règles habituelles. "
+    "En cas de sources incompatibles, conserve la clarification. "
+    "Si l'utilisateur demande une cause ou un état exact alors que les sources donnent seulement plusieurs possibilités, clarifie au lieu de choisir. "
+    "Si l'utilisateur demande une liste, conserve une assertion distincte par fait nécessaire. "
+    "Pour chaque fait, préfère une seule assertion appuyée par un extrait exact qui contient toute la preuve, y compris négation, condition ou unité. "
+    "Ne répète pas le même constat avec une autre citation, et ne cite pas un fragment qui coupe le qualificatif essentiel. "
+    "Les règles de citation et de sécurité restent applicables."
+)
+
+
+def r2_evidence_decision_prompt(system, *, enabled, evidence, attachments, has_photo,
+                                generic_documentary, prompt_policy, review_policy):
+    """Opt-in text only. Never relax citation or review validation."""
+    if (enabled and prompt_policy == 'answer_v1' and review_policy == 'evidence_check_v1'
+            and evidence and not attachments and not has_photo and not generic_documentary
+            and all(item.get('kind') == 'text' for item in evidence)):
+        return system + _R2_EVIDENCE_DECISIONS
+    return system

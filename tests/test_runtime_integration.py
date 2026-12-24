@@ -182,7 +182,9 @@ def test_request_suspends_idle_until_last_owner_returns():
         return SimpleNamespace(start=lambda: None, cancel=lambda: None)
 
     manager = WorkerManager(
-        lambda p: SimpleNamespace(profile=p, close=lambda: closed.append(p)),
+        # WorkerManager client contract: idle release checks process.poll() for process death.
+        lambda p: SimpleNamespace(profile=p, process=SimpleNamespace(poll=lambda: None),
+                                  close=lambda: closed.append(p)),
         timer_factory=timer)
     with manager.lifecycle.request():
         with manager.session('cpu'):

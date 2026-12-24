@@ -24,6 +24,71 @@ def discovery_pool(ranking, *additional):
     return list(dict.fromkeys(cid for ids in (ranking, *additional) for cid in ids))
 
 
+def _page_evidence_representative(ids, by_id, question):
+    """Prefer a structured passage that covers more question attributes.
+
+    Model codes locate the entity, not the fact. Preserve ties with useful
+    prose. A table covering several matching rows wins over just one row;
+    when coverage ties between challengers, use the tighter passage.
+    """
+    from maintidoc.assistant.generic_ranking import terms
+
+    lead = ids[0]
+    if len(ids) < 2:
+        return lead
+    query_terms = terms(question)
+    attributes = set(query_terms)
+    identifiers = re.findall(r"\b(?=[\w./:-]*\d)(?=[\w./:-]*[-./:])\w+(?:[-./:]\w+)+", question)
+    for identifier in identifiers:
+        attributes -= terms(identifier)
+    if not attributes:
+        return lead
+    lead_text = by_id[lead].payload["text"]
+    lead_hits = terms(lead_text) & attributes
+    if re.match(r"\s*(?:fig(?:ure)?|table(?:au)?|diagram|sch.ma|illustration)(?:[ .:#-]|\d)", lead_text, re.I):
+        lead_hits = set()
+    best, best_key = lead, (len(lead_hits), 0, 0)
+    for cid in ids[1:]:
+        payload = by_id[cid].payload
+        text = payload["text"]
+        lines = [line.strip() for line in text.splitlines() if line.strip()]
+        if "?" in text or len(lines) < 2 or not (
+            payload.get("element_type") == "table"
+            or payload.get("chunk_kind") == "catalogue_record"
+            or (len(lines) <= 8 and len(lines[0]) <= 96)
+        ):
+            continue
+        vocabulary = terms(text)
+        hits = attributes & vocabulary
+        if not lead_hits < hits or not (vocabulary - query_terms):
+            continue
+        matched = {line for line in lines if terms(line) & hits}
+        key = (len(hits), len(matched), -len(text))
+        if key > best_key:
+            best, best_key = cid, key
+    return best
+
+
+def page_first_order(ids, by_id, *, question=None):
+    """R2: keep the first chunk of each page in place; move later chunks of the
+    same page behind every first chunk. Reorders one manual's list only: no
+    candidate is dropped, so same-page chunks stay available for context fill.
+    A record without a page is its own group.
+    """
+    ordered = list(dict.fromkeys(ids))
+    groups = {}
+    for cid in ordered:
+        payload = by_id[cid].payload
+        page = payload.get('page')
+        key = (cid,) if page is None else (payload.get('index_id'), payload.get('document_id'),
+                                           payload.get('version'), payload.get('generation_id'), page)
+        groups.setdefault(key, []).append(cid)
+    firsts = [_page_evidence_representative(group, by_id, question) if question else group[0]
+              for group in groups.values()]
+    representatives = set(firsts)
+    return firsts + [cid for cid in ordered if cid not in representatives]
+
+
 def scoped_attribute_rows(question, ids, by_id, owners):
     """Find up to three verified rows about a uniquely named model's attributes.
 
@@ -88,7 +153,7 @@ def channel_preserving_order(ids, bilingual_channels, *, limit=20, preferred=())
     Only reorder IDs in the already authorized global pool. Use ranks, never
     compare raw lexical scores across collections. Keep the unscored tail.
     """
-    if type(limit) is not int or not 0 < limit <= 20:
+    if type(limit) is not int or not 0 < limit <= 40:
         raise ValueError("Invalid shortlist limit")
     ordered = list(dict.fromkeys(ids))
     position = {cid: rank for rank, cid in enumerate(ordered)}
@@ -108,9 +173,9 @@ def channel_preserving_order(ids, bilingual_channels, *, limit=20, preferred=())
     return head + [cid for cid in ordered if cid not in head]
 
 
-def rerank_prefix(ids, texts, score, *, limit=10):
+def rerank_prefix(ids, texts, score, *, limit=10, score_by_id=None):
     """Score distinct input texts once and preserve every candidate and its ID."""
-    if type(limit) is not int or not 0 < limit <= 20:
+    if type(limit) is not int or not 0 < limit <= 40:
         raise ValueError("Invalid reranking limit")
     ordered = list(dict.fromkeys(ids))
     head = ordered[:limit]
@@ -118,9 +183,13 @@ def rerank_prefix(ids, texts, score, *, limit=10):
         return ordered
     representations = list(dict.fromkeys(texts[cid] for cid in head))
     scores = score(representations)
-    if len(scores) != len(representations) or not all(map(isfinite, scores)):
+    if len(scores) != len(representations) or not all(
+        type(value) in (int, float) and isfinite(value) for value in scores
+    ):
         raise ValueError("Invalid reranker output")
     by_text = dict(zip(representations, scores))
+    if score_by_id is not None:
+        score_by_id.update((cid, by_text[texts[cid]]) for cid in head)
     return sorted(head, key=lambda cid: -by_text[texts[cid]]) + ordered[limit:]
 
 
@@ -159,13 +228,33 @@ EXTENDED_TERMS = (
     ("nomenclature", "parts list"),
 )
 
+GENERIC_TERMS = (
+    ("soupape", "valve"),
+    ("pression", "pressure"),
+    ("tension nominale", "nominal voltage"),
+    ("micrologiciel", "firmware"),
+    ("controle", "check"),
+    ("controles", "checks"),
+    ("journal", "log"),
+    ("chemin", "path"),
+    ("perte", "loss"),
+    ("inspection", "investigation"),
+    ("non intrusif", "non-intrusive"),
+    ("consigne", "setpoint"),
+    ("jeu", "clearance"),
+    ("courant", "current"),
+    ("couple de serrage", "tightening torque"),
+)
 
-def bilingual_expansions(question, *, limit=4, expanded=True):
+
+def bilingual_expansions(question, *, limit=4, expanded=True, generic=False):
     """Return a bounded secondary retrieval query, preserving the original query."""
     if type(limit) is not int or not 0 <= limit <= 8 or type(expanded) is not bool:
         raise ValueError("Invalid expansion limit")
     tokens = lexical_tokens(question)
     terms = TERMS + EXTENDED_TERMS if expanded else TERMS
+    if generic:
+        terms += GENERIC_TERMS
     aliases = sorted(
         ((lexical_tokens(left), lexical_tokens(right))
          for pair in terms for left, right in (pair, pair[::-1])),

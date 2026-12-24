@@ -1,4 +1,9 @@
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[4] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import json
 import math
 import numpy as np
@@ -9,7 +14,7 @@ from sentence_transformers import SentenceTransformer
 BASE_DIR = r"C:\Users\ghali\Desktop\Lab_ALAMI\src\lab_alami\MAINTiDOC"
 PILOT_DIR = os.path.join(BASE_DIR, "data", "benchmarks", "embeddings", "hon_ia_ppe_132074")
 MULTIDOC_DIR = os.path.join(BASE_DIR, "data", "benchmarks", "embeddings", "multidoc_confirmation")
-MODEL_PATH = r"D:\models\embeddings\bge-m3"
+MODEL_PATH = str(MODEL_ROOT / "embeddings/bge-m3")
 
 device = torch.device("cuda")
 

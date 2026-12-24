@@ -12,6 +12,7 @@ from urllib.parse import urlsplit
 
 import jwt
 from pydantic import BaseModel, ConfigDict, Field, ValidationError
+from maintidoc.observability import observed
 
 ROLES = frozenset({'technicien', 'responsable_maintenance'})
 
@@ -35,14 +36,22 @@ def unique_object(pairs):
     return value
 
 
-def read_json(path, limit=131072):
+def _read_authority_bytes(path, limit=131072):
     try:
         with Path(path).open('rb') as source:
             raw = source.read(limit + 1)
         if len(raw) > limit:
             raise ValueError('oversize file')
-        return json.loads(raw, object_pairs_hook=unique_object), hashlib.sha256(raw).hexdigest()
+        return raw
     except (OSError, ValueError, TypeError):
+        raise SecurityError('AUTHORITY_UNAVAILABLE', 503) from None
+
+
+def read_json(path, limit=131072):
+    raw = _read_authority_bytes(path, limit)
+    try:
+        return json.loads(raw, object_pairs_hook=unique_object), hashlib.sha256(raw).hexdigest()
+    except (ValueError, TypeError):
         raise SecurityError('AUTHORITY_UNAVAILABLE', 503) from None
 
 
@@ -109,6 +118,25 @@ class Authenticator:
     def __init__(self, settings):
         self.settings = settings
 
+    @observed('auth.jwks_read')
+    def _keys(self):
+        return read_json(self.settings.jwks_file)
+
+    @observed('auth.policy_read')
+    def _policy(self):
+        return read_json(self.settings.authority_file)
+
+    @observed('auth.policy_read')
+    def assert_policy(self, expected):
+        if hashlib.sha256(_read_authority_bytes(self.settings.authority_file)).hexdigest() != expected:
+            raise SecurityError('ACCESS_DENIED', 403)
+
+    @observed('auth.jwks_read')
+    def assert_keys(self, expected):
+        if hashlib.sha256(_read_authority_bytes(self.settings.jwks_file)).hexdigest() != expected:
+            raise SecurityError('ACCESS_DENIED', 403)
+
+    @observed('auth.token_signature')
     def signed_claims(self, token, *, audience=None, required=None,allow_expired=False):
         if not isinstance(token, str) or not 1 <= len(token) <= 16384 or token.count('.') != 2:
             reject()
@@ -119,7 +147,7 @@ class Authenticator:
                 reject()
         except (jwt.PyJWTError, ValueError, TypeError):
             reject()
-        bundle, key_stamp = read_json(self.settings.jwks_file)
+        bundle, key_stamp = self._keys()
         try:
             keys = bundle['keys']
             if (not isinstance(keys, list) or not 1 <= len(keys) <= 32
@@ -156,6 +184,9 @@ class Authenticator:
 
     def verify(self, token):
         claims, key_stamp = self.signed_claims(token)
+        return self._identity_from_claims(claims, key_stamp)
+
+    def _identity_from_claims(self, claims, key_stamp):
         issued = claims['iat']
         try:
             groups = claims.get('groups', [])
@@ -165,7 +196,7 @@ class Authenticator:
                 reject()
         except (jwt.PyJWTError, ValueError, TypeError, KeyError, OverflowError):
             reject()
-        raw_policy, policy_stamp = read_json(self.settings.authority_file)
+        raw_policy, policy_stamp = self._policy()
         try:
             policy = Authority.model_validate(raw_policy)
             mappings = [g.maintenance_user for g in policy.subjects.values()]

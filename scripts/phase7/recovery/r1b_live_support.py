@@ -27,7 +27,7 @@ def processes():
               "SilentlyContinue; if ($p) { [pscustomobject]@{pid=$_.ProcessId; ppid=$_.ParentProcessId; "
               "name=$_.Name; private=$p.PrivateMemorySize64; ws=$p.WorkingSet64; "
               "worker=([string]$_.CommandLine -match 'maintidoc\\.assistant\\.(cpu_)?worker'); "
-              "server=([string]$_.CommandLine -match 'serve_s2\\.py')} } } | ConvertTo-Json -Compress")
+              "server=([string]$_.CommandLine -match '(serve_s2|r4_serve)\\.py')} } } | ConvertTo-Json -Compress")
     try:
         out = subprocess.run(['powershell', '-NoProfile', '-Command', script], capture_output=True,
                              text=True, timeout=60).stdout.strip()
@@ -57,11 +57,19 @@ def snapshot():
                       physical_available_mib=round(snap.physical_available_bytes / MIB, 1))
     procs = processes()
     if procs is not None:
-        record['processes'] = [dict(pid=p['pid'], ppid=p['ppid'], name=p['name'],
-                                    role='server' if p.get('server') else 'model_worker' if p.get('worker')
-                                    else 'qwen_runner' if p['name'] == 'llama-server.exe' else 'other',
-                                    private_mib=round(p['private'] / MIB, 1), working_set_mib=round(p['ws'] / MIB, 1))
-                               for p in procs if p.get('server') or p.get('worker') or p['name'] != 'python.exe']
+        record['processes'] = []
+        for p in procs:
+            # A process can exit between the CIM inventory and reading its counters.
+            if not isinstance(p, dict) or not (p.get('server') or p.get('worker')
+                                               or p.get('name') in ('ollama.exe', 'llama-server.exe')):
+                continue
+            if not all(isinstance(p.get(k), int) for k in ('pid', 'ppid', 'private', 'ws')):
+                record['partial_process_sample'] = True
+                continue
+            record['processes'].append(dict(pid=p['pid'], ppid=p['ppid'], name=p.get('name'),
+                role='server' if p.get('server') else 'model_worker' if p.get('worker')
+                else 'qwen_runner' if p.get('name') == 'llama-server.exe' else 'other',
+                private_mib=round(p['private'] / MIB, 1), working_set_mib=round(p['ws'] / MIB, 1)))
     record['gpu'] = gpu()
     return record
 
@@ -85,21 +93,33 @@ def preflight(output):
 
 def sample(output, stop_file, interval):
     with open(output, 'a', encoding='utf-8') as handle:
-        while not Path(stop_file).exists():
-            handle.write(json.dumps(snapshot()) + '\n')
+        while True:
+            final = Path(stop_file).exists()
+            try:
+                row = snapshot()
+            except (OSError, ValueError, TypeError, KeyError, subprocess.SubprocessError) as exc:
+                row = dict(t=time.time(), sample_error=type(exc).__name__)
+            if final:
+                row['final'] = True
+            handle.write(json.dumps(row) + '\n')
             handle.flush()
+            if final:
+                return
             time.sleep(interval)
-        handle.write(json.dumps(dict(snapshot(), final=True)) + '\n')
 
 
-def runtime_copy(source, target, run_dir, overrides):
+def runtime_copy(source, target, run_dir, overrides, *, preserve_quota=False):
     config = json.loads(Path(source).read_text(encoding='utf-8-sig'))
     run_path = Path(run_dir).resolve()
     # Qualification state is separate from the source runtime's quota/history DB.
     # Never clear or rewrite its usage records.
     private = run_path / 'private'
     private.mkdir(parents=True, exist_ok=True)
-    config['MAINTIDOC_WEB_SESSION_DB'] = str(private / 'web.sqlite3')
+    if preserve_quota:
+        if not config.get('MAINTIDOC_WEB_SESSION_DB'):
+            raise ValueError('Preserving quotas requires the source runtime session database')
+    else:
+        config['MAINTIDOC_WEB_SESSION_DB'] = str(private / 'web.sqlite3')
     if 'MAINTIDOC_MCP_DATABASE' in config:
         import sqlite3
         source_db = Path(config['MAINTIDOC_MCP_DATABASE']).resolve()
@@ -108,11 +128,12 @@ def runtime_copy(source, target, run_dir, overrides):
             with sqlite3.connect(target_db) as dst:
                 src.backup(dst)
         config['MAINTIDOC_MCP_DATABASE'] = str(target_db)
-    policy = Policy().model_copy(update=dict(window_seconds=3600, requests=240,
-                                             models=1920, gpu=480, photos=120))
-    policy_file = private / 'qualification-policy.json'
-    policy_file.write_text(policy.model_dump_json(indent=2), encoding='utf-8')
-    config['MAINTIDOC_GOVERNANCE_POLICY'] = str(policy_file)
+    if not preserve_quota:
+        policy = Policy().model_copy(update=dict(window_seconds=3600, requests=240,
+                                                 models=1920, gpu=480, photos=120))
+        policy_file = private / 'qualification-policy.json'
+        policy_file.write_text(policy.model_dump_json(indent=2), encoding='utf-8')
+        config['MAINTIDOC_GOVERNANCE_POLICY'] = str(policy_file)
     config['MAINTIDOC_OBSERVABILITY_DIR'] = str(Path(run_dir) / 'traces')
     config['MAINTIDOC_OBSERVABILITY_MODE'] = 'local'
     config['MAINTIDOC_QUALITY_DIAGNOSTICS_FILE'] = str(Path(run_dir) / 'quality-r1b.jsonl')
@@ -140,7 +161,8 @@ def runtime_copy(source, target, run_dir, overrides):
     effective = {**os.environ, **config}
     effective.setdefault("MAINTIDOC_STARTUP_PREWARM", "1")  # serve_s2 launcher default
     profile = resolve_documentary_profile(effective, default="interactive")
-    public["documentary_profile"] = {"name": profile.name, "fingerprint": profile.fingerprint}
+    public["documentary_profile"] = profile.audit()
+    public["preserve_quota"] = preserve_quota
     (Path(run_dir) / 'runtime-config-public.json').write_text(json.dumps(public, indent=2), encoding='utf-8')
 
 
@@ -152,10 +174,11 @@ if __name__ == '__main__':
     p.add_argument('--interval', type=float, default=5.0)
     p = sub.add_parser('runtime'); p.add_argument('--source', required=True); p.add_argument('--target', required=True)
     p.add_argument('--run-dir', required=True); p.add_argument('--set', action='append', default=[])
+    p.add_argument('--preserve-quota', action='store_true')
     args = parser.parse_args()
     if args.command == 'preflight':
         preflight(args.output)
     elif args.command == 'sample':
         sample(args.output, args.stop_file, args.interval)
     else:
-        runtime_copy(args.source, args.target, args.run_dir, args.set)
+        runtime_copy(args.source, args.target, args.run_dir, args.set, preserve_quota=args.preserve_quota)

@@ -24,6 +24,7 @@ _VISUAL_REQUEST = re.compile(
     r'|\b(?:analyse(?:r|z)?|decris|decrire|describe|inspect|interpret|interprete(?:r|z)?|identify)\s+'
     r'(?:(?:le|la|les|un|une|the|a|this|ce|cette)\s+|l[\x27’])?' + _VISUAL_OBJECT + r'\b'
     r'|^\s*(?:ou|where)\b[^.!?]{0,100}\b' + _VISUAL_OBJECT + r'\b'
+    r'|^\s*(?:quel(?:le)?s?|which)\s+' + _VISUAL_OBJECT + r'\b'
     r'|^\s*' + _VISUAL_OBJECT + r'\b'
 )
 

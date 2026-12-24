@@ -14,7 +14,7 @@ import sys
 import time
 import uuid
 
-from validate_ai_pipeline import ROOT, PATHS, MODEL, api, sha, write, Sampler
+from validate_ai_pipeline import ROOT, PATHS, MODEL, MODEL_ROOT, api, sha, write, Sampler
 from e2e_invariants import identifiers,query_identifiers,identifier_conditions,visual_type,requested_visual_type,excess_references,section_contexts,evidence_context,SYSTEM
 
 OLD=ROOT/'data/benchmarks/e2e_ai_integration/run_20261102_07'
@@ -24,8 +24,8 @@ OLL='http://127.0.0.1:11435'
 
 
 def bootstrap():
-    # Existing ABI-compatible code caches. Model caches remain D:/models only.
-    for root,prepend in [(Path('D:/models/cache/uv-maintidoc/archive-v0'),True),
+    # Existing ABI-compatible code caches under the configured model root (CHG-0403).
+    for root,prepend in [(MODEL_ROOT/'cache/uv-maintidoc/archive-v0',True),
                          (Path(os.environ['LOCALAPPDATA'])/'uv/cache/archive-v0',False)]:
         for folder in root.iterdir():
             infos=list(folder.glob('*.dist-info'))
@@ -37,7 +37,7 @@ def bootstrap():
             if tags and not any('none-' in t or 'cp312' in t or 'abi3' in t for t in tags):continue
             if prepend:sys.path.insert(0,str(folder))
             else:sys.path.append(str(folder))
-    sys.path.insert(0,'D:/models/cache/e2e-python312')
+    sys.path.insert(0,str(MODEL_ROOT/'cache/e2e-python312'))
 
 
 class Runner:

@@ -61,6 +61,49 @@ def _close_file(handle):
         raise ctypes.WinError(ctypes.get_last_error())
 
 
+def _path_matches_relocated(recorded_path, directory, model_root):
+    if recorded_path == str(directory):
+        return True
+    if not isinstance(recorded_path, str) or not recorded_path:
+        return False
+    try:
+        relative_parts = directory.relative_to(model_root).parts
+    except ValueError:
+        return False
+    if not relative_parts:
+        return False
+    recorded_parts = Path(recorded_path).parts
+    return (
+        len(recorded_parts) >= len(relative_parts)
+        and tuple(p.lower() for p in recorded_parts[-len(relative_parts):])
+        == tuple(p.lower() for p in relative_parts)
+    )
+
+
+def _models_match(verified, expected, model_root=None):
+    if verified == expected:
+        return True
+    if not isinstance(verified, dict) or not isinstance(expected, dict):
+        return False
+    if not verified or set(verified) != set(expected):
+        return False
+    if model_root is None:
+        model_root = get_runtime_settings().model_root
+    for name, actual in verified.items():
+        stored = expected[name]
+        if (
+            not isinstance(actual, dict)
+            or not isinstance(stored, dict)
+            or set(actual) != {"path", "files"}
+            or set(stored) != {"path", "files"}
+            or actual["files"] != stored["files"]
+        ):
+            return False
+        if not _path_matches_relocated(stored["path"], Path(actual["path"]), model_root):
+            return False
+    return True
+
+
 def _asset_paths(config, manifest):
     paths = set()
     models = manifest["models"]
@@ -73,7 +116,9 @@ def _asset_paths(config, manifest):
             directory = settings.validate_model_path(getattr(config, name + "_path"))
         except (ValueError, TypeError, RuntimeError) as error:
             raise IngestionError("MODEL_UNAVAILABLE") from error
-        if not isinstance(model, dict) or model.get("path") != str(directory):
+        if not isinstance(model, dict) or not _path_matches_relocated(
+            model.get("path"), directory, settings.model_root
+        ):
             raise IngestionError("MODEL_UNAVAILABLE")
         files = model.get("files")
         if not isinstance(files, dict) or not 1 <= len(files) <= 32:
@@ -141,6 +186,11 @@ class RuntimeManifestCache:
         self._handles = []
         self._invalid = False
 
+    @property
+    def invalidated(self):
+        # The fail-closed flag is monotonic over the lifetime of this cache.
+        return self._invalid
+
     def get(self, config, expected_models):
         with self._lock:
 
@@ -169,11 +219,13 @@ class RuntimeManifestCache:
                     if (current_span := ACTIVE.get()) is not None:
                         current_span.inner_failure(error)
                     self._invalid = True
+                    from maintidoc.assistant.worker_manager import residency_event
+                    residency_event("manifest_invalidated")
                     raise IngestionError(
                         "CONSISTENCY_FAILED"
                     ) from None
 
-                if self._manifest["models"] != expected_models:
+                if not _models_match(self._manifest["models"], expected_models):
                     raise IngestionError("MODEL_UNAVAILABLE")
 
                 return deepcopy(self._manifest["models"]), True
@@ -213,7 +265,7 @@ class RuntimeManifestCache:
 
             stage = 5
             verified = config.manifest()
-            if verified["models"] != expected_models:
+            if not _models_match(verified["models"], expected_models):
                 raise IngestionError("MODEL_UNAVAILABLE")
 
             stage = 6
@@ -279,7 +331,7 @@ def request_models(config, expected_models, *, cache=None):
         models, hit = verified_runtime_models(config, expected_models)
     else:
         models = config.manifest()["models"]
-        if models != expected_models:
+        if not _models_match(models, expected_models):
             raise IngestionError("MODEL_UNAVAILABLE")
         hit = False
     return models, enabled, hit

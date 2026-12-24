@@ -1,6 +1,11 @@
 """Run ordered P6-S4 model coexistence and gated application diagnostics."""
 
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from contextlib import contextmanager
 from datetime import datetime, timezone
 from hashlib import sha256
@@ -565,7 +570,7 @@ def main():
         if args.coexistence_only:
             print('[P6-S4] Isolated coexistence: storage and approved CPU/GPU assets', flush=True)
         report['configured_assets'] = dict(app.PATHS, qwen_model=app.MODEL,
-                                           ollama_store='D:/models/vlm_ollama',
+                                           ollama_store=str(MODEL_ROOT / "vlm_ollama"),
                                            ocr=str(settings.model_root / 'ocr' / 'doctr'))
         report['storage'] = snapshot(settings.model_root)
         if not args.coexistence_only:

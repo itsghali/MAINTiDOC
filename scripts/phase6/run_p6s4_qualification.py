@@ -181,10 +181,9 @@ def run(args, out, started):
     from cryptography.fernet import Fernet
     from maintidoc.assistant.corpus import open_sources
     from maintidoc.assistant.grounding import normalized
-    from maintidoc.assistant.live_workflow import ask_workflow
-    from maintidoc.assistant.request_router import scoped_documentary_settings
+    from maintidoc.assistant.live_workflow import freeze_runtime_identity
     from maintidoc.observability import capture_request_diagnostics, describe_failure
-    from maintidoc.security.documents import Photos, ScopedApp
+    from maintidoc.security.documents import Documentary, Photos, ScopedApp
     from maintidoc.security.governance import Governance, Policy
     from run_s4_pilot import runtime_metrics, sample_resources
     from s4_recovery_evidence import exclusive_timing
@@ -213,7 +212,10 @@ def run(args, out, started):
     policy = Policy(requests=200, gpu=300, models=2000)
     governance = Governance(private, key, policy=policy)
     photos = Photos(private, key)
-    app = ScopedApp(base, identity, lambda: None, private, photos, governance, processing=adapter)
+    runtime_identity = freeze_runtime_identity(base)
+    documentary = Documentary(base, private, photos, governance, runtime_identity=runtime_identity)
+    app = ScopedApp(base, identity, lambda: None, private, photos, governance,
+                    processing=adapter, runtime_identity=runtime_identity)
     app.state = adapter.state
 
     stores_started = start_existing_stores()
@@ -244,6 +246,7 @@ def run(args, out, started):
                "ollama_resident_at_start": [m["name"] for m in resident],
                "cpu_process_initially_cold": cpu_cold, "flags": {**ISOLATION_FLAGS, **dict(args.inference.values)},
                "documentary_profile": args.inference.audit(),
+               "runtime_identity": runtime_identity.public_summary(),
                "reset_seconds": reset_seconds,
                "subject_quota": policy.model_dump(),
                "index_manifest_sha256": index_hash,
@@ -271,16 +274,19 @@ def run(args, out, started):
             if args.reranker_first:
                 # Controlled startup experiment, with normal request ranking restored on exit.
                 isolated.enter_context(patch.object(base, "QWEN_FIRST", False))
-                isolated.enter_context(patch.object(base, "CANDIDATE_GENERIC_RANKING", False))
+                isolated.enter_context(patch.object(base, "CANDIDATE_GENERIC_RANKING", False, create=True))
             startup["preload_mode"] = ("bge-clip-reranker-qwen" if args.full_cpu_preload
                                        else "bge-reranker-qwen" if args.reranker_first else "stock")
             try:
                 # Startup must use the same private helper profile as governed requests.
                 # This synthetic warmup is not a user request and must not consume its quota.
                 from maintidoc.security.artifacts import PRIVATE, private_execution
+                from maintidoc.security.web import measured_admission_enabled
                 with private_execution():
                     startup["preload_private_execution"] = PRIVATE.get()
-                    base.prewarm_local(verify_corpus=True, full_cpu=args.full_cpu_preload)
+                    startup["preload_residency"] = base.prewarm_local(
+                        verify_corpus=True, full_cpu=args.full_cpu_preload,
+                        memory_plan=args.full_cpu_preload and measured_admission_enabled())
             except Exception as exc:
                 startup["preload_failure"] = describe_failure(exc)
                 startup["preload_error"] = getattr(exc, "code", None)
@@ -309,13 +315,13 @@ def run(args, out, started):
         raw = photo_path.read_bytes()
         if sha(raw) != photo_spec["photo_sha256"]:
             raise ValueError("QUALIFICATION_PHOTO_CHANGED")
-        uploaded = photos.put(identity.subject, raw)["sha256"]
+        uploaded = photos.put(identity.subject, raw)
         answer_case = photo_spec["case"]
         no_photo_case = {**answer_case, **photo_spec["without_photo"]}
         requests = [(no_photo_case, "text_only"), (answer_case, "uploaded_photo")]
         startup["photo_control_sha256"] = sha(args.photo_control.read_bytes())
         startup["input_photo_sha256"] = photo_spec["photo_sha256"]
-        startup["stored_photo_sha256"] = uploaded
+        startup["stored_photo_sha256"] = uploaded['sha256']
         write(out / "startup.json", startup)
     if args.paired_visual:
         visual = [case for case in cases if any(e["kind"] == "visual" for e in case["evidence"])]
@@ -335,13 +341,10 @@ def run(args, out, started):
         for case, mode in requests:
             question = case["question"]
             truth = sorted({(manifest["documents"][e["document"]]["sha256"], e["page"]) for e in case["evidence"]})
-            photo_sha = uploaded if mode == "uploaded_photo" else None
-            settings = scoped_documentary_settings(app, question, photo_sha)
-            if mode == "text_only":
-                settings = {**settings, "visual": "", "images": 0}
+            photo_id = uploaded['id'] if mode == "uploaded_photo" else None
             request_id = f"{case['id']}-{mode}" if mode else case["id"]
             row = {"id": request_id, "case_id": case["id"], "arm": mode or "normal",
-                   "category": case["category"], "question": question, "input": settings,
+                   "category": case["category"], "question": question,
                    "expected_answer": case["expected_answer"], "expected_decision": case["decision"],
                    "expected_evidence": truth}
             with sample_resources(True) as samples:
@@ -349,14 +352,9 @@ def run(args, out, started):
                         diagnostic_calls(base, bool(diagnostic_ids)) as events:
                     t0 = perf_counter()
                     try:
-                        with governance.question(identity.subject) as folder:
-                            app.EXECUTION_ROOT = folder
-                            question = governance.guard.minimize(question)
-                            governance.guard.inspect(question)
-                            result = ask_workflow(None, question, visual_query=settings["visual"],
-                                                  photo_sha=photo_sha, images=settings["images"], pages=settings["pages"],
-                                                  context=settings["context"], documentary_only=True,
-                                                  corpus_mode=True, progress=lambda _: None, app=app)
+                        result, settings = documentary.execute(app, question, photo_id,
+                                                               text_only=mode == "text_only")
+                        row['input'] = settings
                         row["wall_seconds"] = perf_counter() - t0
                         observed = {(s["source_sha256"], s["index_id"], s["generation_id"])
                                     for s in result["corpus_sources"]}
@@ -430,7 +428,7 @@ def main():
     parser.add_argument("--reset-runtime", action="store_true",
                         help="Deliberately unload the local Qwen runtime in an exclusive cold-start experiment")
     parser.add_argument("--documentary-profile", choices=("interactive", "generic-comparison", "legacy"),
-                        help="Use the same named inference profile as Web; defaults to historical generic behavior.")
+                        help="Use the Web inference defaults or explicitly select a comparison profile.")
     parser.add_argument("--profile-only", action="store_true",
                         help="Print the effective inference profile without starting services.")
     args = parser.parse_args()
@@ -447,7 +445,11 @@ def main():
     overrides = dict(os.environ)
     if args.documentary_profile:
         overrides[PROFILE] = args.documentary_profile
-    args.inference = resolve_documentary_profile(overrides, default="generic-comparison")
+    if args.startup_preload:
+        overrides["MAINTIDOC_STARTUP_PREWARM"] = "1"
+    elif overrides.get("MAINTIDOC_STARTUP_PREWARM") == "1":
+        parser.error("Use --startup-preload to run prewarm in the direct runner")
+    args.inference = resolve_documentary_profile(overrides, default="interactive")
     if args.profile_only:
         print(json.dumps(args.inference.audit(), sort_keys=True))
         return

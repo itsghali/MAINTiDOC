@@ -14,6 +14,11 @@ only fixed synthetic strings. No model weights are modified or downloaded.
 """
 
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import ctypes
 import gc
 import json
@@ -157,9 +162,9 @@ def worker_environment():
     env['CUDA_VISIBLE_DEVICES'] = '-1'
     env['PYTHONIOENCODING'] = 'utf-8'
     paths = {
-        'bge': 'D:/models/embeddings/bge-m3',
-        'clip_text': 'D:/models/huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2',
-        'reranker': 'D:/models/huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e',
+        'bge': str(MODEL_ROOT / "embeddings/bge-m3"),
+        'clip_text': str(MODEL_ROOT / "huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2"),
+        'reranker': str(MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots/953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"),
     }
     env['R1B_MODEL_PATHS'] = json.dumps(paths)
     return env

@@ -1,4 +1,4 @@
-"""Opt-in, question-scoped service construction reuse. Never caches authority or data."""
+"""Request-scoped service construction reuse. Never caches authority or data."""
 from contextvars import ContextVar
 from functools import wraps
 import os
@@ -72,7 +72,7 @@ from contextlib import contextmanager
 @contextmanager
 def request_service_scope(app):
     """Share one guarded service-binding scope across a multi-step call (e.g. conversation reload)."""
-    if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE') != '1' or app is None:
+    if os.environ.get('MAINTIDOC_REQUEST_SERVICE_REUSE', '1') != '1' or app is None:
         yield
         return
     existing = _SCOPE.get()

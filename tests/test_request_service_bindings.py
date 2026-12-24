@@ -82,12 +82,19 @@ def test_scope_cleared_even_after_failure_and_copied_context_closed(monkeypatch)
     contexts[0].run(stale)
 
 
-def test_no_scope_by_default(monkeypatch):
-    monkeypatch.delenv('MAINTIDOC_REQUEST_SERVICE_REUSE', raising=False)
+def test_scope_on_by_default_and_none_when_disabled(monkeypatch):
+    # P7-S2 (CHG-0348, R3): request-scoped reuse is the default; MAINTIDOC_REQUEST_SERVICE_REUSE=0
+    # is the rollback. The former P6-S4 opt-in contract ("no scope by default") is obsolete.
+    owner = object()
     @request_service_bindings
     def ask(*, app):
-        assert bindings_for(app) is None
-    ask(app=object())
+        return bindings_for(app)
+    monkeypatch.delenv('MAINTIDOC_REQUEST_SERVICE_REUSE', raising=False)
+    scope = ask(app=owner)
+    assert scope is not None and scope.owner is owner
+    assert bindings_for(owner) is None  # scope closed after the call
+    monkeypatch.setenv('MAINTIDOC_REQUEST_SERVICE_REUSE', '0')
+    assert ask(app=owner) is None
 
 
 def test_failed_factory_never_reused(monkeypatch):

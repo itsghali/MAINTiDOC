@@ -1,6 +1,11 @@
 """Compare the archived P6-S2 BM25 rankings with the local reranker on the same pages."""
 
 import argparse
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from datetime import datetime, timezone
 from hashlib import file_digest, sha256
 import json
@@ -20,7 +25,7 @@ OUTPUT_DIR = ROOT / "data/phase6/s2"
 BASELINE = OUTPUT_DIR / "lexical-pilot-20261203.json"
 BASELINE_SHA256 = "690536285e00cd74d10e454e089fa2bf2c2844ca653534cc3259e0e06c4c5f57"
 RUNTIME = ROOT / "data/presentation/corpus_runs/b59f46ad206b43bc8aee7d55be13776a/worker-runtime.json"
-MODEL_ROOT = Path("D:/models")
+MODEL_ROOT = MODEL_ROOT
 MODEL_REVISION = "953dc6f6f85a1b2dbfca4c34a2796e7dde08d41e"
 MODEL_PATH = MODEL_ROOT / "huggingface/hub/models--BAAI--bge-reranker-v2-m3/snapshots" / MODEL_REVISION
 MODEL_SHA256 = "d9e3e081faff1eefb84019509b2f5558fd74c1a05a2c7db22f74174fcedb5286"
@@ -35,7 +40,7 @@ def read_baseline():
 def weights_digest(model_path):
     weights = model_path / "model.safetensors"
     require(weights.resolve(strict=True).is_relative_to(MODEL_ROOT.resolve(strict=True)),
-            "Model weights must resolve under D:/models")
+            f"Model weights must resolve under {MODEL_ROOT}")
     with weights.open("rb") as stream:
         return file_digest(stream, "sha256").hexdigest()
 
@@ -138,7 +143,7 @@ def main():
     parser.add_argument("--runtime", type=Path, default=RUNTIME, help="Existing MAINTiDOC worker-runtime.json")
     args = parser.parse_args()
     try:
-        print("[P6-S2] Verifying the local reranker weights on D:/models.", flush=True)
+        print("[P6-S2] Verifying the local reranker weights under the configured model root.", flush=True)
         verify_weights()
         print("[P6-S2] Checking the three PDFs and the archived BM25 rankings.", flush=True)
         runtime = json.loads(args.runtime.read_text(encoding="utf-8"))

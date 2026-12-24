@@ -3,6 +3,7 @@ from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
 from copy import deepcopy
 import json,sqlite3,time
+from maintidoc.config import get_runtime_settings
 from pathlib import Path
 
 from cryptography.fernet import Fernet
@@ -69,13 +70,13 @@ def test_minimization_and_known_secret_refusal():
 
 
 def test_worker_environment_is_explicit_and_contains_no_credentials():
-    values={'PATH':'runtime','PYTHONPATH':'D:/models/libs','SystemRoot':'C:/Windows',
+    values={'PATH':'runtime','PYTHONPATH':(get_runtime_settings().model_root/'libs').as_posix(),'SystemRoot':'C:/Windows',
             'MAINTIDOC_OIDC_CLIENT_SECRET':'CANARY','MAINTIDOC_WEB_ENCRYPTION_KEY':'CANARY',
             'POSTGRES_PASSWORD':'CANARY','MINIO_ROOT_PASSWORD':'CANARY','HF_TOKEN':'CANARY',
             'GITHUB_TOKEN':'CANARY','HTTP_PROXY':'CANARY','CUSTOM_UNDECLARED':'CANARY'}
     result=worker_environment(values)
     assert result['PATH']=='runtime' and result['SystemRoot']=='C:/Windows'
-    assert 'CANARY' not in repr(result) and result['HF_HUB_CACHE'].startswith('D:/models')
+    assert 'CANARY' not in repr(result) and result['HF_HUB_CACHE'].startswith(get_runtime_settings().model_root.as_posix())
 
 
 @pytest.fixture
@@ -302,11 +303,16 @@ def test_hostile_question_never_reaches_graph(governed):
 
 
 def test_recognizable_private_question_data_minimized_before_graph(governed,monkeypatch):
-    from maintidoc.security.documents import Documentary
+    from maintidoc.security import documents
     from types import SimpleNamespace
-    doc=Documentary(None,governed.root,None,governed);seen=[]
-    monkeypatch.setattr(doc,'_ask',lambda app,q,p:seen.append(q))
-    doc.ask(SimpleNamespace(SUBJECT='alice'),'Tension pour test@example.invalid et +33 6 12 34 56 78 ?')
+    doc=documents.Documentary(None,governed.root,None,governed);seen=[]
+    def graph(document,question,**settings):
+        seen.append(question)
+        return dict(orchestration={'session_id':'fixture'},answer={'decision':'clarify'},
+                    evidence=[],execution={'budget':{}})
+    monkeypatch.setattr(documents,'ask_workflow',graph)
+    doc.ask(SimpleNamespace(SUBJECT='alice',check=lambda:None),
+            'Tension pour test@example.invalid et +33 6 12 34 56 78 ?')
     assert len(seen)==1 and 'example' not in seen[0] and '6 12' not in seen[0]
 
 

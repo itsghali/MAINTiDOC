@@ -51,8 +51,12 @@ def _with_clarification_detail(base,detail):
         clipped=cleaned[:219].rsplit(' ',1)[0].rstrip(' ,;:')
         cleaned=(clipped+'…') if clipped else cleaned[:220]
     return f'{base} — {cleaned}'
+MAX_CLAIMS=12
+MAX_STATEMENT_LEN=280
+MAX_QUOTE_LEN=1000
+MAX_QUOTE_SCHEMA_LEN=600
 PhotoStatus=Literal['not_provided','readable_identified','readable_unknown','unreadable']
-ShortText=Annotated[str,Field(min_length=1,max_length=250)]
+ShortText=Annotated[str,Field(min_length=1,max_length=MAX_STATEMENT_LEN)]
 Hex=Annotated[str,Field(pattern=r'^[0-9a-f]{64}$')]
 
 
@@ -63,16 +67,63 @@ class StrictModel(BaseModel):
 class Claim(StrictModel):
     statement:ShortText
     source_id:str
-    quote:Annotated[str,Field(min_length=12,max_length=1000)] | Literal['']
+    quote:Annotated[str,Field(min_length=12,max_length=MAX_QUOTE_LEN)] | Literal['']
 
 
 class Answer(StrictModel):
     decision:Literal['answer','clarify','abstain']
-    claims:Annotated[list[Claim],Field(max_length=3)]
+    claims:Annotated[list[Claim],Field(max_length=MAX_CLAIMS)]
     observations:Annotated[list[ShortText],Field(max_length=3)]
     hypotheses:Annotated[list[ShortText],Field(max_length=3)]
     clarification:str
     photo_status:PhotoStatus
+
+
+DECISION_CATEGORIES=(
+    'direct_answer',
+    'documented_absence',
+    'documented_alternatives',
+    'ambiguous_request',
+    'partial_evidence',
+    'insufficient_evidence',
+    'conflicting_evidence',
+    'unsafe_out_of_scope',
+)
+
+
+def decision_category(answer,critique=None):
+    """Classify an answer into the documented A-H decision policy."""
+    from maintidoc.assistant.semantic_grounding import _ABSENCE_STATEMENT_RE, fold
+
+    critique=critique or {}
+    decision=answer.get('decision')
+    clarification=answer.get('clarification','') or ''
+    claims=answer.get('claims') or []
+    coverage=critique.get('answer_coverage')
+    if clarification==OUT_OF_ROLE or critique.get('outside_documentary_role'):
+        return 'unsafe_out_of_scope'
+    if (critique.get('contradiction') or clarification==CONFLICT
+            or clarification.startswith(f'{CONFLICT} — ')):
+        return 'conflicting_evidence'
+    if decision=='abstain':
+        return 'insufficient_evidence'
+    if decision=='clarify':
+        if (claims and (clarification==MORE_CONTEXT_REQUIRED
+                        or clarification.startswith(f'{MORE_CONTEXT_REQUIRED} — '))):
+            return 'documented_alternatives'
+        return 'ambiguous_request'
+    if decision=='answer':
+        if coverage=='partial':
+            return 'partial_evidence'
+        if claims and any(_ABSENCE_STATEMENT_RE.search(fold(c.get('statement',''))) for c in claims):
+            return 'documented_absence'
+        if coverage=='ambiguous' or (claims and any(
+            re.search(r'\b(?:possibilite|possible|soit\s+.+\s+soit|either\s+.+\s+or)\b',fold(c.get('statement','')))
+            for c in claims
+        )):
+            return 'documented_alternatives'
+        return 'direct_answer'
+    return 'insufficient_evidence'
 
 
 class DocumentaryAnswer(Answer):
@@ -100,6 +151,7 @@ class Evidence(StrictModel):
     generation_id:str|None=None
     index_id:str|None=None
     text_sha256:Hex|None=None
+    r2_quote_units:Annotated[list[str],Field(max_length=12)]|None=None
 
 
 class Review(StrictModel):
@@ -334,17 +386,13 @@ def check_receipt(result):
     if result.get('verification')!=receipt(result):raise IngestionError('UNVERIFIED_RESPONSE')
 
 
-_VERIFIED_SOURCES: ContextVar[set[tuple[str, str, int, str, str]] | None] = ContextVar(
-    'maintidoc_verified_sources', default=None
+_VERIFIED_SOURCES: ContextVar[bool] = ContextVar(
+    'maintidoc_verified_sources', default=False
 )
 
 
 class _ProcessPdfHashes:
-    """P7-S2 Lot 6: bounded, short-lived process cache of verified (subject, index,
-    policy revision, generation, sha256) tuples. Only used where a request-scoped
-    cache is active. Any key component change (revocation -> new policy revision,
-    re-ingestion -> new generation/sha) misses. Disable with
-    MAINTIDOC_PDF_HASH_CACHE_SECONDS=0."""
+    """Bounded receipts for versioned objects. A hit still requires a live stat."""
 
     def __init__(self, max_items=256):
         import threading
@@ -362,28 +410,29 @@ class _ProcessPdfHashes:
             return 300
         return value if 0 <= value <= 900 else 300
 
-    def hit(self, key):
+    def get(self, key):
         import time
         ttl = self.ttl()
         if ttl == 0:
-            return False
+            return None
         with self._lock:
-            stamp = self._items.get(key)
-            if stamp is None:
-                return False
+            item = self._items.get(key)
+            if item is None:
+                return None
+            stamp,version=item
             if time.monotonic() - stamp > ttl:
                 self._items.pop(key, None)
-                return False
-            return True
+                return None
+            return version
 
-    def add(self, key):
+    def add(self, key, version):
         import time
         if self.ttl() == 0:
             return
         with self._lock:
             if len(self._items) >= self._max:
                 self._items.pop(next(iter(self._items)))
-            self._items[key] = time.monotonic()
+            self._items[key] = (time.monotonic(),version)
 
     def clear(self):
         with self._lock:
@@ -398,12 +447,27 @@ def process_pdf_hashes():
 
 
 @contextmanager
-def verified_pdf_context(cache):
-    token = _VERIFIED_SOURCES.set(cache)
+def verified_pdf_context():
+    token = _VERIFIED_SOURCES.set(True)
     try:
         yield
     finally:
         _VERIFIED_SOURCES.reset(token)
+
+
+def verify_pdf(index,subject,index_id,policy_revision,generation_id,sha,*,allow_reuse=False):
+    with span('request.integrity_pdf') as pdf_span:
+        verify=getattr(index.ingestion,'verify_source',None)
+        if callable(verify):
+            versions=_PROCESS_PDF_HASHES if allow_reuse or _VERIFIED_SOURCES.get() else None
+            binding=(subject,index_id,policy_revision,generation_id,sha)
+            source=verify(subject,generation_id,sha,policy_revision,versions,binding)
+        else:
+            source=index.ingestion.source(subject,generation_id)
+            if digest(source)!=sha:
+                raise IngestionError('CONSISTENCY_FAILED',reason='PAYLOAD_CHECKSUM_MISMATCH')
+        pdf_span.count(cache_hits=int(source is None),cache_misses=int(source is not None))
+        return b'' if source is None else source
 
 
 def authorize_packet(index,subject,index_id,policy_revision,generation_id,source_sha256,evidence,*,max_items=7):
@@ -423,6 +487,13 @@ def authorize_packet(index,subject,index_id,policy_revision,generation_id,source
                     or any(record.payload[k]!=e[k] for k in ['page','document_id','version'])
                     or (e['text'] and normalized(e['text']) not in normalized(record.payload['text']))):
                 raise IngestionError('CONSISTENCY_FAILED')
+            if 'r2_quote_units' in e:
+                from maintidoc.assistant.r2_evidence_contract import verified_units
+                raw = record.payload['text']
+                start = record.payload.get('source_char_start',0)
+                expected = verified_units(raw,e['text'],truncated_start=start>0,truncated_end=len(raw)>=2500)
+                if e['kind'] != 'text' or e['r2_quote_units'] != expected:
+                    raise IngestionError('CONSISTENCY_FAILED')
             if 'section_anchor' in e:
                 from maintidoc.assistant.context_packing import section_metadata
                 if e['section_anchor'] != section_metadata(record.payload):
@@ -430,23 +501,7 @@ def authorize_packet(index,subject,index_id,policy_revision,generation_id,source
             for key,expected in [('generation_id',generation_id),('index_id',index_id),('source_sha256',source_sha256)]:
                 if key in e and (e[key]!=expected or record.payload.get(key)!=expected):
                     raise IngestionError('CONSISTENCY_FAILED')
-    with span('request.integrity_pdf') as pdf_span:
-        cache = _VERIFIED_SOURCES.get()
-        cache_key = (subject, index_id, policy_revision, generation_id, source_sha256)
-        if cache is not None and (cache_key in cache or _PROCESS_PDF_HASHES.hit(cache_key)):
-            # ACL/active-row/record checks above and below still run every call;
-            # only the full-PDF re-hash of an immutable generation is reused.
-            cache.add(cache_key)
-            pdf_span.count(cache_hits=1, cache_misses=0)
-            source = b''
-        else:
-            pdf_span.count(cache_hits=0, cache_misses=1)
-            source = index.ingestion.source(subject, generation_id)
-            if digest(source) != source_sha256:
-                raise IngestionError('CONSISTENCY_FAILED', reason='PAYLOAD_CHECKSUM_MISMATCH')
-            if cache is not None:
-                cache.add(cache_key)
-                _PROCESS_PDF_HASHES.add(cache_key)
+    source=verify_pdf(index,subject,index_id,policy_revision,generation_id,source_sha256)
     with span('request.integrity_active'):
         current,_=index._active(subject,index_id)
         if current['policy_revision']!=policy_revision or current.get('manifest')!=initial_manifest:

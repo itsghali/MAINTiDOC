@@ -7,7 +7,7 @@ Configuration:
 - Detector: db_resnet50 (accuracy-oriented DBNet with ResNet50 backbone)
 - Recognizer: crnn_vgg16_bn (CRNN with VGG-16 and BatchNorm)
 - Device: cuda:0
-- Model storage: D:\models\ocr\doctr
+- Model storage: <model root>\ocr\doctr (maintidoc.config, MAINTIDOC_MODEL_ROOT)
 Captures:
 - Extracted text
 - Word and line bounding boxes
@@ -19,6 +19,11 @@ Outputs saved to: data/benchmarks/ocr/outputs/doctr/<sample_id>.json
 """
 
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import time
 import json
@@ -29,7 +34,7 @@ from doctr.models import ocr_predictor
 
 ANNOTATIONS_FILE = "data/benchmarks/ocr/ground_truth/annotations.jsonl"
 OUTPUT_DIR = "data/benchmarks/ocr/outputs/doctr"
-MODEL_CACHE_DIR = r"D:\models\ocr\doctr"
+MODEL_CACHE_DIR = str(MODEL_ROOT / "ocr/doctr")
 
 def run_benchmark():
     os.makedirs(OUTPUT_DIR, exist_ok=True)

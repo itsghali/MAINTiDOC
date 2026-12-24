@@ -32,9 +32,9 @@ Photo illisible/non identifiable, preuves insuffisantes ou contradictoires :
 clarification/abstention. Aucun contrôle de machine, diagnostic garanti ou MCP.
 
 Calculs CUDA séquentiels et verrou GPU partagé avec phase1. Workers dans le
-runtime local existant, modèles/cache non-VLM sous D:/models, sans téléchargement
+runtime local existant, modèles/cache non-VLM sous la racine configurée (`C:\models`, `MAINTIDOC_MODEL_ROOT`), sans téléchargement
 ni repli CPU. Serveur Ollama dédié loopback11435, magasin VLM existant
-D:/models/vlm_ollama, modèle fixé qwen3.5:4b-q8_0 ; le serveur11434 de l’utilisateur
+`<racine modèles>/vlm_ollama`, modèle fixé qwen3.5:4b-q8_0 ; le serveur11434 de l’utilisateur
 reste distinct. Les poids sont replacés en RAM après les forwards des encodeurs/reranker.
 Le helper CUDA est ensuite terminé avant le chargement du VLM : empty_cache seul
 ne libère pas son contexte CUDA. Les requêtes observées peuvent prendre plusieurs

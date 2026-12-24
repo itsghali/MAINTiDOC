@@ -53,8 +53,8 @@ def _ev_record(cid, page, text, doc_id='Searchline', *, element_type='paragraph'
     return SimpleNamespace(id=cid, payload=payload)
 
 
-def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_path, monkeypatch):
-    """3-turn conversation re-authorizes every turn while hashing each authorized PDF only once per request."""
+def test_get_conversation_verifies_unversioned_pdf_across_turns(tmp_path, monkeypatch):
+    """Three authorized turns each hash the current unversioned PDF."""
     source_bytes = b'%PDF-1.4\nSearchline manual bytes'
     source_sha = digest(source_bytes)
     hash_reads = []
@@ -151,7 +151,7 @@ def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_pa
                 }],
                 'photo_sha256': None,
             }
-            # Direct authorize_packet across turns exercises verified_pdf_context dedup.
+            # The synthetic source exposes bytes without an immutable object version.
             authorize_packet(index, app.SUBJECT, 'i1', 1, 'g1', source_sha, result['evidence'])
             return {
                 'session_id': session_id,
@@ -196,8 +196,7 @@ def test_get_conversation_deduplicates_pdf_hash_verification_across_turns(tmp_pa
     convo = facade.get_conversation(app, summary.conversation_id)
     assert len(convo.turns) == 3
     assert all(t.verified_answer is not None for t in convo.turns)
-    # 3 turns verified against the same PDF -> only 1 raw PDF read/hash in this request.
-    assert len(hash_reads) == 1
+    assert len(hash_reads) == 3
 
     # Polling with include_completed_answers=False skips Documentary.load for settled turns.
     hash_reads.clear()
@@ -305,7 +304,7 @@ def test_default_route_runs_split_table_and_continuation_neighbors(tmp_path, mon
 
 
 def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
-    """Multi-turn summary is bounded <=600 chars, omits revoked turns, and never acts as evidence."""
+    """A reauthorized follow-up carries only the previous model label."""
     key = Fernet.generate_key().decode()
     gov = Governance(tmp_path / 'gov', key, Policy(), hmac_keys=Fernet.generate_key().decode())
     store = ConversationStore(gov.root / 'conv', codec=gov.codec, retention=3600)
@@ -357,7 +356,7 @@ def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
     )
     store.append_turn(
         'alice', summary.conversation_id, request_id='req-turn-0002', channel='web',
-        question='Que signifie Installation Failed sur Searchline ?', transient_image_refs=[], state='complete', session_id=sid_ok,
+        question='Que signifie Installation Failed sur le modèle GX-42 à 250 V ?', transient_image_refs=[], state='complete', session_id=sid_ok,
     )
 
     facade.submit_turn(
@@ -368,9 +367,7 @@ def test_multiturn_context_resolves_followup_and_respects_revocation(tmp_path):
     assert len(submitted_contexts) == 1
     q, ctx = submitted_contexts[0]
     assert q == 'Et comment le corriger ?'
-    assert ctx is not None and len(ctx) <= 600
-    assert 'Installation Failed' in ctx
-    assert 'Message secret révoqué' not in ctx
+    assert ctx == 'GX-42'
 
     # Self-contained follow-up question does NOT get polluted with prior turn's context.
     submitted_contexts.clear()
@@ -500,41 +497,29 @@ def _packet_index(source_bytes, reads, row):
     return index, evidence
 
 
-def test_lot6_process_pdf_cache_skips_rehash_but_keeps_authority_checks(monkeypatch):
+def test_unversioned_pdf_is_rehashed_even_with_cache_enabled():
     from maintidoc.assistant.grounding import verified_pdf_context
     blob = b'%PDF SAN'
     reads = []
     row = {'policy_revision': 1, 'manifest': {}}
     index, evidence = _packet_index(blob, reads, row)
     sha = digest(blob)
-    with verified_pdf_context(set()):
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
-    with verified_pdf_context(set()):  # a new request: process cache hit
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
-    assert reads == ['g1']
-    # Revocation still refuses on the cached path (active-row check is live).
+    assert reads == ['g1', 'g1']
+    # Revocation still refuses before any object read.
     row['policy_revision'] = 2
-    with verified_pdf_context(set()), pytest.raises(IngestionError, match='ACCESS_DENIED'):
+    with verified_pdf_context(), pytest.raises(IngestionError, match='ACCESS_DENIED'):
         authorize_packet(index, 'alice', 'i1', 1, 'g1', sha, evidence)
     # A new policy revision is a different key: full re-read.
-    with verified_pdf_context(set()):
+    with verified_pdf_context():
         authorize_packet(index, 'alice', 'i1', 2, 'g1', sha, evidence)
-    assert reads == ['g1', 'g1']
+    assert reads == ['g1', 'g1', 'g1']
     # Without a request cache (e.g. corpus.authorize full recheck) nothing is skipped.
     authorize_packet(index, 'alice', 'i1', 2, 'g1', sha, evidence)
-    assert reads == ['g1', 'g1', 'g1']
-
-
-def test_lot6_process_pdf_cache_can_be_disabled(monkeypatch):
-    from maintidoc.assistant.grounding import verified_pdf_context
-    monkeypatch.setenv('MAINTIDOC_PDF_HASH_CACHE_SECONDS', '0')
-    blob = b'%PDF SAN'
-    reads = []
-    index, evidence = _packet_index(blob, reads, {'policy_revision': 1, 'manifest': {}})
-    for _ in range(2):
-        with verified_pdf_context(set()):
-            authorize_packet(index, 'alice', 'i1', 1, 'g1', digest(blob), evidence)
-    assert reads == ['g1', 'g1']
+    assert reads == ['g1', 'g1', 'g1', 'g1']
 
 
 def test_lot6_coverage_only_doubt_keeps_supported_claims_with_clarification():
@@ -565,25 +550,33 @@ def test_lot6_answer_rules_prefer_documented_possibilities():
     assert 'pas une raison de taire' in rules
 
 
-def test_lot6_topic_hint_gating():
-    from maintidoc.security.conversations import _needs_multiturn_context, _needs_topic_hint
-    assert _needs_topic_hint('causes possible voyant orange ?')
-    assert not _needs_topic_hint('niveau de raid san 2000 ?')
-    assert not _needs_topic_hint('quelle est la plage de tension d alimentation du detecteur searchline excel ?')
-    assert not _needs_multiturn_context('causes possible voyant orange ?')
-
-
-def test_lot6_topic_hint_carries_previous_question_only(tmp_path):
+@pytest.mark.parametrize('question,previous_state,previous_decision,other,expected', [
+    ('Quelle est sa tension ?', 'complete', 'answer', None, 'GX-42'),
+    ('What is its voltage?', 'complete', 'answer', None, 'GX-42'),
+    ('Et le modèle RX-99 ?', 'complete', 'answer', None, None),
+    ('Quelle tension ?', 'complete', 'answer', None, None),
+    ('What is its voltage?', 'complete', 'answer', 'Use model RX-99', None),
+    ('What is its voltage?', 'complete', 'abstain', None, None),
+    ('What is its voltage?', 'failed', 'answer', None, None),
+    ('Et quelles causes possibles ?', 'complete', 'answer', None, None),
+])
+def test_followup_topic_is_model_only(tmp_path, question, previous_state, previous_decision, other, expected):
     store = ConversationStore(tmp_path / 'conv')
-    facade = ConversationFacade(store, documentary=None, jobs=None, governance=None)
+    class Documentary:
+        def load(self, app, sid):
+            return dict(session_id=sid, evidence=[], budget={'model': 4, 'mcp': 0},
+                        answer=dict(decision=previous_decision, claims=[{'statement': '999 volts'}]))
+    facade = ConversationFacade(store, Documentary())
     app = SimpleNamespace(SUBJECT='alice', check=lambda: None)
     summary = facade.create_conversation(app)
-    assert facade._build_topic_hint(store.get('alice', summary.conversation_id)) is None
+    if other:
+        store.append_turn('alice', summary.conversation_id, request_id='req-topic-0000', channel='web',
+                          question=other, transient_image_refs=[], state='complete', session_id='2' * 32)
     store.append_turn('alice', summary.conversation_id, request_id='req-topic-0001', channel='web',
-                      question='niveau de raid san 2000 ?', transient_image_refs=[], state='complete',
-                      session_id='1' * 32)
-    hint = facade._build_topic_hint(store.get('alice', summary.conversation_id))
-    assert hint == 'Q: niveau de raid san 2000 ?'
+                      question='What is the nominal setting of model GX-42 at 250 V?',
+                      transient_image_refs=[], state=previous_state,
+                      session_id='1' * 32 if previous_state == 'complete' else None)
+    assert facade._build_multiturn_context(app, store.get('alice', summary.conversation_id), question) == expected
 
 
 def test_lot6_idp_recheck_window_is_opt_in(tmp_path, monkeypatch):

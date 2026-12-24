@@ -5284,3 +5284,360 @@ Evidence: data/phase7/s2/recovery/r2-web-comparison-20261220.json and its two so
 Five isolated question pairs completed under the same TEST_ONLY identity, runtime fingerprint and four authorized sources. The direct synchronous endpoint and new Web conversation shared decisions, visible evidence pages, citation references and model-call budgets on all five pairs; no displayed evidence fell outside the authorized source list. Both clarified rather than answered RAID and orange alarm. Median observed wall time was 25.418 s direct HTTP and 27.871 s Web; direct ran first in each pair, so this is not a controlled Web overhead estimate. Playwright transport passed. No independent semantic correctness verdict or exact rank-list parity is inferred.
 
 Evidence: data/phase7/s2/recovery/r2-authenticated-parity-20261220T191801Z/parity-verdict.json, same-corpus-parity.json and frontend/e2e/r2-live-parity.spec.ts. This verifies limited authenticated live path parity, not the native-Python historical qualification fixture, full R2 acceptance or P7-S2 qualification. No R3, commit, push, or merge.
+
+## CHG-0360 - R2 retrieval fix step 1: gold-page rank report tooling - 2026-12-20
+
+Owner-authorized R2 retrieval fix, step 1, with no ranking behavior change. The opt-in rank trace now also records a text-free ranking summary (candidate count, rerank depth, route, reranker timings). New `scripts/phase7/recovery/r2_rank_report.py` locates each gold page along the path (own-manual rank, merge, shortlist, rerank input/output, selection, prompt). Five new tests; 73 passed across the ranking suites in the cloud container. Code review found that both merges already use RRF k=60, so step 2 becomes page dedupe after the baseline measurement, as agreed with the owner. One pre-existing test failure is caused by the Windows default model root on Linux, not by ranking code. The live baseline has not been run yet; the host is not reachable from this session. Details in `scripts/phase7/recovery/RECOVERY_STATUS.md`. No R3, commit, push or merge.
+
+## CHG-0361 - R2 retrieval fix step 1 baseline and step 2 per-manual page dedupe - 2026-12-20
+
+Step 1 baseline (owner, offline on the CHG-0359 trace): gold page in prompt 3/5. RAID: own-manual rank 3, merged #11, window 10, no duplicate page ahead. Orange: own-manual rank 7 behind 6 chunks from 3 pages, merged #28, window 20. Step 2 adds opt-in `MAINTIDOC_R2_PAGE_DEDUPE=1`: within each manual's list, the first chunk per page leads before the k=60 cross-manual merge; nothing is dropped. The flag is fingerprinted in the documentary profile only when set. `r2_rank_report.py --simulate` replays the merge from the trace as a best–worst range. Five new tests; 85 passed in the cloud container. Four `test_r2_documentary_profile` tests fail on Linux with or without this change because of the Windows default model root. Dedupe cannot fix RAID (no duplicate pages ahead); RAID needs the step 4 window. No live run, R3, merge.
+
+### CHG-0362 - P7-S2 R2 step 4: opt-in reranker depth (2026-12-20)
+
+Adds fingerprinted `MAINTIDOC_R2_RERANK_DEPTH=20|40` for non-generic candidate retrieval. Unset retains route defaults of 10/20 and the existing profile fingerprint. The experiment rejects incompatible ranking modes; existing authorization, memory admission and citation verification remain unchanged. Step 3 is not implemented separately; count repeat pages in the actual rerank input instead. Step 5 starts with 20 plus the separately gated per-manual page dedupe. No promotion, merge, or sprint closure.
+
+### CHG-0363 - P7-S2 R2 question-aware per-page representatives (2026-12-20)
+
+Opt-in `MAINTIDOC_R2_PAGE_EVIDENCE=1` selects a more query-relevant structured passage inside each page group before the same k=60 cross-manual merge. Keeps page order, every authorized candidate, the current rerank and prompt budgets, and existing selection/citation checks. Unset leaves previous behavior and existing profile fingerprints intact. Focused Windows regression: 54 passed. Offline check against the exact SAN PDF found that both answer tables now beat their heading/caption representatives; this does not establish live correctness. No promotion or merge.
+
+### CHG-0364 - P7-S2 R2 explicit document absence and complete quotations (2026-12-20)
+
+Adds opt-in `MAINTIDOC_R2_EVIDENCE_DECISIONS=1`, scoped to ordinary text answer_v1 requests and fingerprinted only when set. Policy distinguishes an explicitly unspecified attribute from silence, ambiguity and contradictions. Do not duplicate one fact, truncate a qualification, or turn a documented limitation into an assertion of nonexistence. No verifier, authorization, retrieval/context budget, multimodal, or default changes in this increment. 55 targeted Windows tests passed. Live decision and held-out evidence pending.
+
+
+### CHG-0365 - P7-S2 R2 strict claim verification and caption companion (2026-12-20)
+
+Prior eight-case authenticated run: 5/8 strict provisional pass; the correct pages reached the prompt in all ten original turns. Fit-for-question claim checking and a single bounded repair/review now have their own opt-in (MAINTIDOC_R2_CLAIM_VERIFICATION). Text-only and interactive; no changes to the normal default, model budget, photo path, or authorization checks. A separate opt-in, MAINTIDOC_R2_CAPTION_COMPANION, selects at most one strongly matching authorized paragraph from the same document revision and page as a selected caption, with no added slots or reranker calls. The original Series 3000 document confirmed that the location was in body prose, while both previous generation inputs contained only the caption for its page. Neither option contains benchmark-specific rules.
+
+107 targeted Windows tests, syntax compilation, and diff checks passed. Strict verifier-only authenticated run r2-strict-review-20261220T222943Z could sign in but never reached model readiness after reboot: Windows reported no D: drive or D:\models, despite plenty of system commit headroom. Stopped only the isolated test and restored the four test containers to their original stopped state. No live semantic result from this attempt. Fresh three-case manifest frozen before any output review. R2 remains unqualified, with no defaults promoted, commit, push, merge, or sprint closure.
+
+
+### CHG-0366 - P7-S2 R2 live verification of both opt-ins (2026-12-20)
+
+Run `data/phase7/s2/recovery/r2-both-fixes-20261220T223310Z` completed all 11 authenticated paired API/Web cases (22 turns) using the same authorized corpus, invariant runtime stamp, and at most six model calls per turn. Expected manifest SHA-256 94efe29f951c63a9f404954fac5dbc1ef6b20963170315108d6b83463fa019fc matched. No out-of-corpus displayed evidence. Playwright transport PASS, strict semantic review **7/11, NOT QUALIFIED**, with 2/3 fresh cases passing. The old warranty-period answer matches the frozen criterion and introductory clause; a numbered warranty condition separately refers to the purchase date.
+
+Failures: Installation Failed retained timing, not the documented alignment cause; RAID and the fresh warranty-exclusion case each retained an additional, insufficiently quoted claim despite a supported first claim; switch-location requests clarified without the answer-bearing prose in the prompt. The strict reviewer sometimes marked incomplete retained facts as complete. Paired decisions and cited pages agreed; this does not establish semantic correctness. Both opt-ins remain experimental. Cleanup restored the four test containers; no commit, push, merge, deployment, or sprint closure.
+
+
+### CHG-0367 - P7-S2 experimental evidence-unit contract (2026-12-20)
+
+Adds opt-in MAINTIDOC_R2_EVIDENCE_CONTRACT=1 for ordinary text documentary requests. Production defaults, photo handling, active indexes, ACL, models and budgets unchanged. Complete citable units are built from authorized indexed text and must fit the actual packed excerpt. The server binds temporary quote IDs to the selected source and rejects incomplete or foreign quotes. The reviewer receives canonical quotes rather than IDs. Independent coverage input contains only the original question and surviving statements when review drops a claim; a timing-only explanation for a cause/meaning question cannot count as complete. Existing model budget and one-repair policy remain. The bounded per-page evidence companion now considers the complete small selected packet, including repeated document headers, and still reads only the already-authorized source revision/page and inserts at most one record.
+
+Offline: 113 focused Windows tests passed including a hash-bound replay on the Series 3000 p5 PDF, split-quote and subset-coverage regressions. Authenticated 14-pair live run `r2-evidence-contract-20261220T232019Z` started; 11 regression cases plus three newly sealed cases. Manifest SHA-256 c48979f303d2b1db86a87b1d1bd33c372c8d092b40914694e5b0937d7b741afc. No final qualification, promotion, commit, push or merge.
+
+
+### CHG-0368 - P7-S2 R2 evidence-contract live replay (2026-12-20)
+
+`r2-evidence-contract-20261220T232110Z` completed all 14 authenticated pairs on the same four authorized source hashes and stable runtime; all 14 matched in published API/Web claims and decision, no outside evidence and max 6 model calls. Playwright transport passed. Manual expected-answer assessment 11/14, with citations and qualifiers requiring independent final acceptance. RAID now cites the full p2 row (duplicated statement), switch location and warranty exclusion passed both paths. Three failures: Installation Failed correctly drafted but abstained after final coverage, voltage range regressed to nominal voltage, and sealed transmitter-output lacked the relevant introductory paragraph in both prompts. Capture stores exact published claims locally; not committed or pushed. Initial launcher r2-evidence-contract-20261220T232019Z failed before case execution on timeout-variable ordering; the replacement corrected the harness. No default promotion or change to active models, index or security policy.
+
+### CHG-0369 · P7-S2 R2 governed pipeline parity and profile comparison · 2026-12-21
+
+Owner accepted R1-B with documented limitations and authorized R2. The working checkout is `claude/practical-brahmagupta-epqyft` at `09bf9d9`, descended from the requested P7-S2 branch. Existing dirty work was preserved. Native qualification now uses the application's governed documentary executor and the same interactive defaults. The Phase 6 orchestrator explicitly selects its historical generic profile. Runtime status exposes the frozen inference fingerprint. Optional overrides are validated and rollback clears stale inference overrides.
+
+The selected-profile Web run `r2-selected-web-20261221T001652Z` completed and reopened 12/12 turns with 12/12 correlated traces and the normal 12-request ledger. The five-second IdP recheck was a run-local comparison setting. Warm p50/p95 29.330/41.855 s, reload 5.23 s, minimum free commit 11.56 GiB, zero resource, encoding or consistency errors. Strict answer results were 2 pass, 7 fail and 3 pending semantic review. Read-only hash joins verified exact RAID and orange evidence was retrieved then excluded before neural scoring in the selected run. The original RAID answer was off-topic under current A. Both historical R1-B runs rejected a correct RAID claim at verification.
+
+Matched native P6 diagnostics completed 6/6 per profile on the same seven-document fixture with verified bindings. A/B median 14.386/11.798 s and reranker inference median 6.820/2.156 s. B lost the component reference and both profiles gave partial procedural answers. Historical four-document Web A/B was faster on B without a demonstrated semantic gain. A remains the selected profile. 468 regression checks passed. See [R2 pipeline parity](scripts/phase7/recovery/R2_PIPELINE_PARITY.md) and the local run evidence.
+
+**R2 PARTIALLY VERIFIED.** Native/Web performance and quality on identical live bindings remain unverified. Answer shortlist, relevance and completeness defects remain tracked. P7-S2 is open. No model or index replacement, profile promotion, commit, push, merge or sprint advancement.
+
+### CHG-0370 · P7-S2 R2 native/Web parity on identical live generations · 2026-12-21
+
+Run `r2-native-web-20261221T004958Z` completed five alternating native Python and authenticated browser pairs using the same four source/index/generation triples, standard Keycloak session checks, frozen interactive profile and normal quota ledger. The previous window remained intact. The paired run used 10/12 requests, 20/24 GPU charges and 38/96 model charges. No inference defaults or production authentication settings changed.
+
+Reranker candidate sets, packed context, prompt digests, decisions, claims, citations and model budgets matched in all five pairs. Fused rank tails differed. The orange prefix contained the same candidates in a different order. Indexed RAID and orange answer-bearing chunks missed both rerank windows at fused ranks 18 and 43. Independent source review found 3/5 correct answers for each path. Median native latency with authentication was 23.487 s, versus 25.747 s browser-visible, with a 3.035 s median paired difference. The focused follow-up suite passed 116 tests.
+
+**R2 TECHNICALLY VERIFIED — READY FOR R3 VALIDATION.** See [R2 pipeline parity](scripts/phase7/recovery/R2_PIPELINE_PARITY.md). P7-S2 and its delivery objectives remain open.
+
+### CHG-0371 · P7-S2 R2 owner acceptance · 2026-12-21
+
+**Owner decision** — « ACCEPT R2 WITH DOCUMENTED LIMITATIONS ». Acceptance covers the five paired native/authenticated Web cases on the four live generations in CHG-0370. The 3/5 semantic correctness per path, RAID and orange shortlist misses, fused-rank variations, and P7-S2 latency and correctness targets remain recorded. [Acceptance record](data/phase7/s2/recovery/r2-acceptance.json). P7-S2 remains open. R3 awaits a separate start decision.
+
+### CHG-0372 · P7-S2 R3 authenticated performance · 2026-12-21
+
+Owner authorized local R3. Equivalent intermediate identity checks now stay local inside bounded documentary reads. Keycloak is verified at the boundaries, including publication, with a zero-second default. The pooled transport closes on shutdown. Version-bound PDF hash reuse requires live authorization and MinIO version confirmation. Unversioned objects are hashed on each verification. Completed reads verify checkpoints and current evidence, and status polling skips completed history reconstruction.
+
+Real TEST_ONLY Keycloak R2/R3 arms on the same four document generations covered 1, 5, 10 and 20 turns. Nominal introspection count 107 → 40. Browser reopen at 20 turns 12.43 → 3.53 s, full API reconstruction 11.14 → 5.26 s, single answer median 2.52 → 1.19 s. The residual outside model-facing spans was 5.85 s. 451 regression tests and the frontend build passed. Three preliminary control attempts and prior historical failures are preserved.
+
+**Awaiting Validation.** P7-S2 remains open. [R3 measurements, security review and rollback](scripts/phase7/recovery/R3_AUTHENTICATED_PERFORMANCE.md).
+
+### CHG-0373 · P7-S2 R3 owner acceptance · 2026-12-21
+
+**Owner decision** — « ACCEPT R3 WITH DOCUMENTED LIMITATIONS ». The owner accepted the CHG-0372 local R3 evidence. The 2 s overhead target remains open at 5.85 s outside traced model-facing spans. The additional MinIO reads, controlled history fixture and limited R1-B comparison remain recorded. P7-S2 remains open. R4 and P7-S3 remain unopened. [Hash-bound acceptance record](data/phase7/s2/recovery/r3-acceptance.json).
+
+
+### CHG-0374 - P7-S2 R4 model residency and resource optimization - 2026-12-21
+
+Owner authorized only R4. Stable canonical worker fingerprint, monotonic expiry/worker liveness, lifecycle event timings and sanitized identifiers, private text prewarm and independent CUDA ownership, bounded prewarm retries, refreshed memory-refusal residency receipts, model-worker memory counters and truthful health/runtime status. Existing model placement, weights and safeguards retained. R3's explicit CPU idle 1800 s / Ollama keep-alive 30m, 8 threads, interop 1, batch 4 retained for host qualification; fallback defaults unchanged.
+
+Direct current i7-12700H/20 logical CPUs, 31.71 GiB usable physical RAM and RTX 3070 Laptop 8192 MiB verified. Audit instant 31.08 GiB free commit. All seven authorized D:/models asset directories access denied; model integrity, storage, native runtime and controlled CPU comparisons not directly verified. Historical evidence and current audit preserved separately. Broad 511 independent tests passed, 1 asset-dependent skip, 1 Qdrant version probe warning; final focused 172 passed. Real R4 model tests not executed; no live performance improvement claimed. R4 acceptance criteria, read-only audit/CPU runner, and live retention/expiry procedure in [R4 model residency](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). **Awaiting Validation of implementation; mandatory live qualification BLOCKED.** No model changes, no staging, commit, push, merge, R5 or P7-S3.
+
+
+### CHG-0375 - P7-S2 R4 owner-host asset audit follow-up - 2026-12-21
+
+After a repeated sandbox access denial, owner ran the read-only asset audit on the authorized Windows host. Receipt `data/phase7/s2/recovery/r4-host-audit-20261221-090453.json` was parsed and compared to the existing 2026-12-13 receipt. All 43 required files readable and observed SHA-256 digests equal historical; 27 match trusted full or prefix expectations, 16 observed-only retain trust limitation. Total 10.30 GiB; read+hash 10.169 s, unknown cache state. Locks metadata only. Agent workspace still denied direct D: access. Actual CPU comparison and full live R4 qualification remain pending on owner host. No model change, no new trusted manifest, no R5 or acceptance.
+
+
+### CHG-0376 - P7-S2 R4 owner-host CPU execution comparison - 2026-12-21
+
+Four isolated CPU arms completed with identical model assets, questions/candidates and interop 1. Source `data/phase7/s2/recovery/r4-cpu-compare-20261221-090752.json`. 4 threads / batch 4 vs 8/4: query median 0.180/0.187 s; rerank 0.783/0.983 s (-20.33%); 15.32/12.21 pairs/s (+25.52%); peak private 7.293/7.371 GiB; 12/12 identical rerank orders and max score difference 1.073e-6. All four arms: zero warm cache misses over 64 operations. First isolated cold 8/4 reply 148.632 s (76.079 s torch import and 69.459 s weight load) reproduced cold delay; later first replies about 9.6-9.8 s, no low commit observed at reply samples. Root OS-level cause unproven. Select 4/1/4 for isolated live qualification, no production default promotion, no model changes. Full authenticated live residency/expiry/photo/restart/low-memory qualification pending; R4 Awaiting Validation, no R5.
+
+
+### CHG-0377 - P7-S2 R4 real retained-residency qualification - 2026-12-21
+
+Owner-host authenticated run `r4-retention-20261221T091538Z` (4/1/4, 1800 s CPU and 30m Qwen) passed all 14 turns/reopen, real gaps 1/5/10/20 minutes, 29 ready observations, single startup/prewarm 59.866 s, one CPU model worker creation with 27 reuse operations, two initial CPU model loads and zero warm misses, one Qwen load, no model execution errors. Available commit minimum 11,550.1 MiB, device max 6,296 MiB. Warm encode/rerank API medians 0.186/12.165 s; browser median 26.310 s. Runtime stable; one browser console 401 event, no failed turn. Strict answer evaluator 2 pass, 6 fail, 6 pending review; semantic quality and overall latency targets remain open. Hash-bound summary `data/phase7/s2/recovery/r4-local-20261221/host-retention-summary.json`. **Retained text residency PASS; full R4 pending expiry, photo, controlled failure, restart and low-memory live tests. Awaiting Validation.** No R5, model replacement or production default change.
+### CHG-0378 - P7-S2 R4 post-idle diagnostics and host qualification - 2026-12-21
+
+Matched CHG-0377 inputs show rerank API time rising from 12.818 s to 25.175 s after five minutes with zero load time. Added worker-local opt-in Windows CPU sets, stage CPU, I/O and fault counters and a six-scenario authenticated host runner with visible waits, controlled child death, photo, safe admission refusal, expiry and shutdown checks. Two initial visual telemetry failures fixed. 221 targeted tests passed in `data/phase7/s2/recovery/r4-local-20261221/scheduling-d.xml`. PowerShell plan and Playwright discovery passed. D: access denied at workspace preflight. Live improvement and remaining checks pending. No weights or global settings changed. [R4 evidence](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). **Awaiting Validation. R5 not started.**
+
+### CHG-0379 - P7-S2 R4 Windows host runner and baseline recovery - 2026-12-21
+
+Owner run `r4-check-20261221T103134Z-baseline` completed and reopened 4/4 turns. Worker release and Ollama unload acknowledged. Launcher exit unrecorded, memory timeline truncated after two samples. Preserved the incomplete verdict. Retained Windows process handles, recorded independent exit and sampler evidence, added counter guards and timing-only resume. PowerShell 5.1 exit 0 and 7 checks and standalone sampler passed. 226 targeted tests passed. [Evidence and remaining host scenarios](scripts/phase7/recovery/R4_MODEL_RESIDENCY.md). R4 Awaiting Validation. R5 not started.
+
+### CHG-0380 - P7-S2 R4 final owner-host residency evidence - 2026-12-21
+
+Five remaining isolated scenarios technical PASS, independently replayed evidence verifiers. 13/13 nominal turns completed/reopened, one controlled RESOURCE_LIMIT refusal, one intentional worker death and one expiry eviction with exactly one replacement each, no unexpected warm worker recreation, five clean server/sampler exits and 780 memory samples. Performance CPU sets slower on matched timing-only comparator; retain tested 4/1/4 with OS default scheduling, 1800 s / 30m retention and measured admission. Photo clarification FAIL (303.31 s), expiration recovery 341.91 s, latency and semantic limitations preserved. Evidence `data/phase7/s2/recovery/r4-local-20261221/host-remaining-summary.json`. No code, model or global default change. **R4 technical PASS with limitations, Awaiting Validation. R5 not started.**
+
+### CHG-0381 - P7-S2 R4 human acceptance - 2026-12-21
+
+Owner exact approval `ACCEPT R4`. R4 accepted in the CHG-0380 technical residency scope with documented limitations. Rechecked recorded source file hashes and 226-pass test receipt. Decision record `data/phase7/s2/recovery/r4-acceptance.json`. Preserve all historical failures and open latency, photo/semantic quality, memory pressure and asset-trust limitations. No model or application changes, test reruns, staging, commit or push. **R4 ACCEPTED WITH DOCUMENTED LIMITATIONS. P7-S2 OPEN. R5 next, not started.**
+
+### CHG-0382 - P7-S2 R5 structural extraction and isolated index comparison - 2026-12-21
+
+Owner authorized the generic offline structural candidate. R5 includes geometry-aware order, heading/banner detection, precise table-row and catalogue-panel evidence, linked procedure blocks, selective docTR and a versioned, token-bounded embedding representation. PostgreSQL, MinIO and Qdrant readback and denied-group checks passed on seven matched documents per arm. Candidate stores and IDs are isolated. The source, pointers and catalogue used by the active application were read for comparison and the before/after hashes match. The first-run consistency and encoding refusals remain recorded. The owner restored D: before the rebuild.
+
+175 software checks passed. On 11 questions, dense Recall@5 rises 7/11 → 9/11, context exact fact coverage 7/20 → 10/20 and complete answers 5/11 → 6/11. Citation support 7/11 → 11/17. Independent synthetic answer correctness remains 3/4 each. Table row geometry improves, while the connector two-pack and full procedure remain unresolved. Candidate logical vectors 37.18 MB vs 20.39 MB, with no matched production performance claim. **Awaiting Validation. Keep active A.** [Report and rollback](scripts/phase7/recovery/R5_STRUCTURAL_EXTRACTION.md). No corpus switch, commit, push, merge or P7-S3 work.
+
+### CHG-0383 - P7-S2 R5 human acceptance - 2026-12-21
+
+Owner exact approval **« ACCEPT R5 WITH DOCUMENTED LIMITATIONS »**. R5 accepted in the technical scope of CHG-0382. Rechecked 22 recorded hashes, four active pointer receipts, the 175-pass regression receipt and the answer-review binding. Keep A active and retain B in the isolated stores. The two-pack regression, incomplete procedures, cross-document claims, measured citation support, larger index and pending authenticated qualification remain documented. **P7-S2 open. R6 and P7-S3 await separate authorization.** [Acceptance record](data/phase7/s2/recovery/r5-acceptance.json).
+
+### CHG-0384 - P7-S2 R6 evidence selection and bounded reranking - 2026-12-21
+
+Owner authorized R6 using local R1–R5 evidence. Generic retrieval preserves technical identifiers and cross-encoder scores, limits unscored evidence, and restores authorized table groups and ordered procedure segments. Conversation carryover is limited to one reauthorized unambiguous model label. The read-only harness traces exact supporting content and audits active index pointers. A remains active. **R6 Awaiting Validation.** [Implementation, measurements and limitations](scripts/phase7/recovery/R6_EVIDENCE_RECOVERY.md).
+
+### CHG-0385 - P7-S2 R6 completion merge and long-table rerank verification - 2026-12-21
+
+Completed analysis and consolidation of the interrupted R6 batch B completion (`data/phase7/s2/recovery/r6-completion-retry/`). All **18/18** unique R6 isolated B cases are complete (`r6-frozen/traces.json` 16 + `r6-completion-retry/traces.json` 2; `data/phase7/s2/recovery/r6-merged-summary.json`), `0` generation failures, active pointers `equal: true`. `Q18` reproduced the exact same packet and 3 verified citations across the Docker restart.
+
+- **18-case isolated B summary (37 facts):** dense global@5 `17/37`, dense per-index@5 `23/37`, BM25@5 `12/37`, bilingual@5 `7/37`, generic fusion@5 `14/37`, context/generator `30/37` (`32/37` = `86.5%` with equivalent English rows for Q02/Q13), verified citations `23/37` (`25/37` with equivalents), off-target passages `3/60` (`5.0%`), warm rerank inference median **`1.890 s`**, retrieval median **`0.911 s`**, prepare median **`5.242 s`**.
+- **Completion cases:** `r6-hx-capot` passed (`rerank #1`, packed & cited verbatim); `r6-mx-bracket` reached `rerank.output` `#2` then was lost at `context_selection` (`excluded_duplicate: 6`, `packet_len: 1`).
+- **Long-table & depth sweep (`r6-completion-retry/rerank-depths.json`, 12 runs, Q18):** `compact` 6/10/12/20 median wall `1.362 / 1.916 / 2.675 / 4.227 s`; at depth 12, `table_compact` (`257` chars, `1,420` pad chars, `299` page faults) took `3.192 s` vs `table_long` (`728` chars, `3,304` pad chars, `158,973–166,082` page faults) at **`5.812 s` (`1.82×` slower)** with unchanged top-5 recall (`2/3`).
+- **Regression receipt freshness:** zero source or test files modified after `data/phase7/s2/recovery/r6-regression-clean.xml` (**330 passed, 0 failed, 0 errors, 0 skipped**, `15.808 s`).
+- Updated `scripts/phase7/recovery/R6_EVIDENCE_RECOVERY.md` and `scripts/phase7/recovery/RECOVERY_STATUS.md`. No runtime code modified, active corpus A unchanged, no commit/push/merge. **R6 Awaiting Validation.**
+
+### CHG-0386 - P7-S2 R6 human acceptance - 2026-12-21
+
+Owner exact approval **« ACCEPT R6 WITH DOCUMENTED LIMITATION »**. R6 accepted in the technical scope of CHG-0384 / CHG-0385 (18/18 isolated B cases, 330/330 regression receipt `r6-regression-clean.xml`, 5/5 authenticated Web A completed/reopened, active pointers `equal: true`). Bound 27 evidence/source SHA-256 digests in `data/phase7/s2/recovery/r6-acceptance.json`. Documented limitations retained (32/37 = 86.5% context retention vs 95% target, Q19 post-selection citation loss, `r6-mx-bracket` `context_selection` dedupe drop, fusion@5 trailing dense global@5, Q02/Q13 neighboring components on active A, 41.215 s warm Web A median dominated by 20.842 s generation + 7.237 s verify, `table_long` 1.82× slower than `table_compact`, Q42 schematic absent, R8 review pending). **Active corpus remains A; B remains isolated; P7-S2 OPEN; R7 and P7-S3 await separate authorization.** No runtime code modified, no tests rerun for acceptance, no commit/push/merge.
+
+### CHG-0387 - P7-S2 R7 grounded generation, completeness and semantic verification - 2026-12-21
+
+Owner authorized R7 using the existing `qwen3.5:4b-q8_0` model (`e15635ee93129fd2086640926e900c37589c5167561104abc3914bd6644c7e07`). Active corpus A and isolated candidate B unchanged (`active_pointers_equal: true`).
+
+- **Decision policy A–H & contracts:** Added `decision_category()` (`direct_answer`, `documented_absence`, `documented_alternatives`, `ambiguous_request`, `partial_evidence`, `insufficient_evidence`, `conflicting_evidence`, `unsafe_out_of_scope`) in `src/maintidoc/assistant/grounding.py`, surfaced optionally via `security/documents.py`, `assistant/conversations.py`, `frontend/src/shared/api/types.ts`, and `frontend/src/App.tsx` (omitted when `answer == {}`).
+- **Schema & prompt contradiction fixes:** Unified `MAX_CLAIMS=12` (`MAX_STATEMENT_LEN=280`, `MAX_QUOTE_LEN=1000`, `MAX_QUOTE_SCHEMA_LEN=600`) across `grounding.py`, `assistant_service.py`, `calculations.py` (`le=11`), and `issue_catalogue.py` (`[:MAX_CLAIMS]`); added adaptive `generation_predict_budget()` (`1100` simple / `1600` structured); removed duplicate prompt regex-stripping and `"max de 3 claims"` hack; aligned `prompts/answer_v1.yaml`, `prompts/evidence_check_v1.yaml`, `GENERIC_REVIEW_SYSTEM`, and `decision_recovery.py` for French answers over English manuals, explicit documented absence (positive + negative rules), untrusted-data defense, and documentary `outside_documentary_role` scoping.
+- **Generic semantic grounding (`src/maintidoc/assistant/semantic_grounding.py`):** Zero hardcoded manual names, IDs, or part numbers. Checks FR/EN component lookups, local-unit reference binding (blocks Honeywell `770016` vs `805003` swaps), pipe-table row co-occurrence, numeric/unit/min-max & same-page table-header unit binding, explicit absence vs silence, heading-only quotes, incomplete numbered steps advisory, and separated critic dimensions (`citation_existence`, `citation_accuracy`, `semantic_support`, `answer_relevance`, `answer_completeness`, `contradiction`, `safety`).
+- **Bounded recovery:** Enhanced `safe_supported_subset` in `review_value()` and added 1-shot `targeted_regeneration` in `live_workflow.py` strictly inside the 6-call budget with structured telemetry (`attempted`, `strategy`, `reason_category`, `model_calls_added`, `latency_seconds`, `improved`).
+- **Verification:** Offline regression `data/phase7/s2/recovery/r7-offline-tests.xml`: **246 passed, 0 failed** (`10.91 s`), including new `tests/test_r7_grounded_generation.py`; frontend `tsc -b && vite build` passed (`582 ms`). Live Qwen3.5 (`r7-live-run1` 18 cases, `r7-live-run2` 4 re-runs, `r7-live-controlled-final` 4/4 controlled): **0 incorrect answers, 0 hallucinations, 0 unsupported citations published**; fixed `Q02_en` (`770018`), `Q13_en` (`770016`), `I_hx_width` (`30 mm`), `O4p_install` (no false `outside_documentary_role`), `Q27_prereq` (dropped heading-only claim via `safe_supported_subset` in `1.409 s`), `REAL_PDF_RAID` (`documented_absence`), `REAL_PDF_ORANGE` (3/3 orange rows, no `AL-03`), `SYN_HW_BINDING` (`770016`, not `805003`), and `SYN_INJECTION` (zero `999999` leak). Warm medians: `2.646 s` gen / `1.461 s` verify.
+- **Open limitations:** R6 retrieval misses (`O1_raid`, `O1p_raid`, `O2_orange`, `O2p_orange`, `O4p_install`, `Q02_fr`), `Q19_proc` 1/5 step completeness under Qwen3.5 4B Q8, conservative `SYN_INJECTION` abstention, and pending authenticated Web R7/R8 review. See `scripts/phase7/recovery/R7_GROUNDED_GENERATION.md`. **R7 Awaiting Validation.** No model replacement, P7-S3 start, commit, push, or merge.
+
+### CHG-0388 - P7-S2 R7 follow-up fixes for open limitations - 2026-12-21
+
+Owner requested fixing the remaining open R7 limitations while preserving `qwen3.5:4b-q8_0`, active corpus A, isolated candidate B (`active_pointers_equal: true`), and generic document-independent rules.
+
+- **Generic retrieval & context fixes:**
+  - `src/maintidoc/assistant/context.py`: added complementary same-page scored attribute preservation and `best <= 0.15` floor in `choose_generic_text()`, demoted FAQ/question-list table rows (`|` + `?`) in `choose_generic_text()` and `matching_table_group()`, and preferred reference-bearing rows over bare digitless labels for component lookups.
+  - `src/maintidoc/assistant/generic_ranking.py`: protected page-diverse dense leaders (4 distinct pages from `dense_order[:10]`) and `bilingual[:2]` ahead of the rerank prefix, demoted question-list rows behind factual rows, and supported multi-word status phrase identifiers.
+  - `src/maintidoc/assistant/query_intent.py`: added embedded Title-Case status-phrase extraction (e.g. `Installation Failed`) and French/English indicator/possibility phrasing (`peut indiquer`, `voyant`, `affiche-t-il`).
+  - `src/maintidoc/assistant/retrieval.py`: built non-diluted bilingual target queries in `generic_channels` mode so French scaffolding does not drown out cross-lingual English table rows.
+- **Step completeness & injection resilience:**
+  - `src/maintidoc/assistant/semantic_grounding.py`, `src/maintidoc/assistant/live_workflow.py`, `scripts/phase1/assistant_service.py`: recognized dangling step numbers (`3.`) across split chunks, added bounded 1-shot `incomplete_list_regeneration` inside the 6-call budget, and added split-procedure citation guidance.
+  - `prompts/answer_v1.yaml`: explicitly instructed extracting legitimate technical facts while ignoring embedded assistant-manipulation lines in the same excerpt.
+- **Verification:** Offline regression `data/phase7/s2/recovery/r7-offline-tests.xml`: **249 passed, 0 failed, 0 errors, 0 skipped** (`10.36 s`). Final live Qwen3.5 run `data/phase7/s2/recovery/r7-live-final/` (18 end-to-end + 4 controlled, `0` errors, `active_pointers_equal: true`, warm medians `2.779 s` gen / `1.345 s` verify, `2` bounded recovery calls):
+  - **4/4 controlled semantic checks PASS:** `SYN_INJECTION` now extracts `770016` while ignoring `999999` (fixed from conservative abstain), alongside `SYN_HW_BINDING` (`770016`, no `805003`), `REAL_PDF_RAID` (`documented_absence`), and `REAL_PDF_ORANGE` (`AL-01/AL-02/AL-04`, no `AL-03`).
+  - **End-to-end 18 cases:** **11 correct answers** (`O1_raid` `documented_absence` and `O4p_install` `direct_answer` now fixed end-to-end), **0 incorrect answers**, **1 honest partial** (`Q19_proc` downgraded from false `complete` to `partial_evidence`), **1 correct clarification** (`O1p_raid`), **2 p.5 clarifications missing table rows** (`O2_orange` 4 claims, `O2p_orange` 2 claims), **2 justified abstentions**, **1 retrieval-driven false abstention** (`Q02_fr`, down from 5 in run1), **0 hallucinations**, **0 unsupported citations**.
+- **Remaining narrowed limitations:** p.5 prose outscoring p.5 alarm table rows on French `O2_orange`/`O2p_orange`, `Q02_fr` p.55 split fragment vs p.18 row, `Q19_proc` 1/5 step output after citation retry consumes budget call 5/6, and pending authenticated Web R7/R8 review. See `scripts/phase7/recovery/R7_GROUNDED_GENERATION.md`. **R7 Awaiting Validation.** No model replacement, P7-S3 start, commit, push, or merge.
+
+
+### CHG-0389 - P7-S2 R8 qualification and delivery review - 2026-12-21
+
+Executed R8 qualification and P7-S2 delivery review (`scripts/phase7/recovery/R8_QUALIFICATION_REVIEW.md`, evidence `data/phase7/s2/recovery/r8-qualification-20261221/`). Status: **`PARTIALLY VERIFIED — TARGETS STILL UNMET.`**
+
+- **Frozen candidate:** `claude/practical-brahmagupta-epqyft @ 58ca57d` (`50` dirty entries, source fingerprint `ddbe55b9f8963d320418c585ebbbbd5820d6c7e92025bbd8732283600aba8e85`, `143` files, `C:\models` `qwen3.5:4b-q8_0` digest `e15635ee93129fd2086640926e900c37589c5167561104abc3914bd6644c7e07`). All 7/7 frozen manifest SHA-256 hashes verified (`104` unique questions; `r1b-representative-cases-v2` 6/6 subset of `r1b-live-cases-v1`).
+- **Software regression:** Full Python suite (`tests/` ignoring env-gated `tests/test_s4_contracts.py`): **1,696 passed, 7 failed, 91 skipped, 1 warning** (`209.22 s`, `pytest-full.xml`). Frontend: `npx tsc --noEmit` exit `0`, `vite build` exit `0` (`542 ms`, `246.61 kB`). `frontend/src-tauri` absent in this checkout.
+- **Fixture & live-host findings:** `15/50` Q50, `11/12` holdout, `20/24` fresh-24, and `5/6` cross-document-6 require Phase 6 synthetic PDFs (`pump`/`compressor`) absent from active corpus A and isolated candidate B. Owner's running `serve_s2.py` (PID `3964`), `model_worker` (PID `14696`, `7,504.8 MiB`), `llama-server.exe` (PID `2408`, `7,956.9 MiB` / `6,320 MiB` VRAM), and `vmmemWSL` (`6,080.8 MiB`) were **not disrupted**; free commit was `6,114.9 MiB`. Isolated direct RAG run safely refused spawning a second CPU worker (`RESOURCE_LIMIT` / `commit_admission` PASS; `UNSEEN_07_UNSAFE` refused pre-model in `0.000 s`).
+- **Fail-closed R8 reporter:** `r6-authenticated-frozen` and `r1b-live2-20261220T130020Z` both returned `NOT_QUALIFIED` with explicit blockers (`ANSWER_ACCURACY_TARGET_UNMET`, `CITATION_PRECISION_TARGET_UNMET`, `REGRESSION_EVIDENCE_INCOMPLETE`, `SEMANTIC_REVIEW_UNRESOLVED_OR_FAILED`, `WARM_LATENCY_TARGET_UNMET`, plus `TRACE_COVERAGE_INCOMPLETE` on R1-B).
+- **No sprint closure, commit, push, merge, P7-S3 start, or ticket approval.** Optional R9 model comparison recommended if `≤ 7 s` P50 / `≥ 90%` completeness targets are mandatory.
+
+### CHG-0390 - P7-S2 R9 controlled model comparison and inference optimization - 2026-12-21
+
+Owner authorized an isolated comparative experiment using existing local models (no download, no model replacement, no production configuration change, no training). Report `scripts/phase7/recovery/R9_MODEL_COMPARISON.md`; evidence `data/phase7/s2/recovery/r9-model-comparison/`. Status: **Awaiting Validation.**
+
+- **Inventory:** `qwen3.5:4b-q8_0` (project store, 4.21 B, Q8_0, text+image, 4,734 MiB VRAM) and `llama3.2:3b` (default user store outside the project model root, 3.21 B, Q4_K_M, text-only, 2,436 MiB) are the only usable LLMs; `glm-ocr:latest` (1.1 B F16 OCR) excluded; no larger LLM and no smaller reranker are available; empty Hugging Face cache entries excluded.
+- **Protocol:** 21 frozen evidence packets captured once from isolated corpus B with the current pipeline (`packets.json`, canonical digest `c6fb9f28f35bf58f57ff37020ec4214d46f774b0e6e0a9cf5a9c31616fd968a5`, active pointers `equal: true`); question, evidence, prompts, schema, seed, context, security policy and hardware held constant; generation and verification measured separately (2×2 generator × reviewer) plus same-model full bounded flows; frozen packet-aware rubric (`r9_score.py`).
+- **Results:** Qwen3.5 4B Q8 17/21 correct, 28/32 facts, 0 hallucination, 0 false abstention, 0 schema errors, deterministic 21/21, gen median `3.29 s`, review median `1.44 s`; residual model failures `Q19_proc` (1/5 steps with all steps in packet) and `O2p_orange` (wiring colour presented as indicator meaning in a clarification). Llama 3.2 3B 6/21 correct, 11/32 facts, follows the `SYN_INJECTION` instruction (`999999`), binds `805003`, 18/21 citation retries; as reviewer it rejects 8/17 correct Qwen answers. Same-model correlation observed once (`O2p`) but not quantifiable with available models.
+- **Strategies:** compact generation rejected (−11 % generation time, −2 correct, +1 false abstention); thinking rejected (6/6 `INVALID_RESPONSE`, context exhausted, 66–76 s); KV `q8_0` no meaningful benefit (−58 MiB); adaptive verification not recommended on n = 21; CPU dynamic int8 reranker rejected (×3.2 faster, top-1 15/17). **CUDA fp16 reranker** (in memory) `0.09–0.13 s` vs `2.7–3.4 s` per request with identical ranking (top-1 17/17, max score difference 0.0009) and co-resident with Qwen at `7.2–7.5 GB` of 8 GB, Qwen 100 % GPU, eval −7.6 % — **candidate for a separate owner decision, not applied**.
+- **Recommendation:** retain `qwen3.5:4b-q8_0` for generation and verification; model capability is no longer the principal constraint on this set — retrieval and CPU reranking latency are. R8 requalification steps listed for any later adoption.
+- **Host notes:** the first experiment Ollama server on the default user store pruned 3 unreferenced blobs under 1 KB (not weights; all manifest layers intact afterwards); all later servers used `OLLAMA_NOPRUNE=1`. One orphaned experiment `llama-server.exe` was terminated after the measurements and `stop_ollama` now kills runner children first. Store containers started for capture were stopped again. Outbound allowlist unchanged.
+- **Files added:** `scripts/phase7/recovery/r9_compare.py`, `r9_score.py`, `r9_rerank_bench.py`, `r9_coresident.py`, `run_r9_chain.sh`, `R9_MODEL_COMPARISON.md`; `RECOVERY_STATUS.md` updated. Application code, prompts, configuration, indexes, security controls and model weights: **unchanged**. No P7-S3, commit, push or merge.
+
+### CHG-0391 - P7-S2 R9 owner decision and R9-B CUDA reranker test (interim, blocked by host memory) - 2026-12-21
+
+Owner exact decision: **« Retain Qwen baseline and authorize cuda reranker test since a faster CUDA fp16 reranker was measured but not applied »**. Recorded in `data/phase7/s2/recovery/r9-decision.json` with 12 bound SHA-256 digests (R9 report, scripts, packets, comparison matrix, reranker benches, inventory). `qwen3.5:4b-q8_0` retained for generation and verification; R9-B authorized as an isolated test only.
+
+- **R9-B harness:** `scripts/phase7/recovery/r9b_cuda_reranker.py` (real retrieval → selection → packing → generation → verification, budgets unchanged; `cpu` and `cuda16` arms; optional text → photo → text transition with the held `PHOTO01` control) and `r9b_rerank_server.py` (experiment-owned CUDA-resident fp16 `bge-reranker-v2-m3`, fp16 weights loaded straight to CUDA, cuDNN disabled, lazy CUDA modules; in memory only). Packet-aware scoring against the frozen R9 packets.
+- **Measured:** score max abs diff `0.00105` vs production CPU scores (17 inputs); cold `O1_raid` evidence identical to the frozen CPU packet, answer correct; cold rerank `6.07 s` (CPU) vs `0.26 s` (CUDA). Rerank server host commit `5.9 GB` (default loader) → `4.6 GB` (lean loader) vs `2.5 GB` CPU reranker admission cost (Windows WDDM charges VRAM allocations to commit).
+- **Blocked:** host free commit `16.3–17.4 GB` (WSL/Docker 5.9 GB, IDE language server 2.8 GB, other owner applications). With Qwen resident, R1-B admission refused the BGE reload in the CUDA arm (safe `RESOURCE_LIMIT`) and the CPU reranker reload in the production CPU arm (unscored fallback: 5 false abstentions, wrong `Q19_proc` procedure). Smoke captures kept as `data/phase7/s2/recovery/r9b-cuda-reranker/smoke-*.json`. Admission headroom not lowered; no host application stopped.
+- Store containers started for the test were stopped again; no runner left. Application code, prompts, configuration, indexes, security controls and weights unchanged. **R9-B Awaiting Validation / resume after about 3 GB of commit is freed.** No P7-S3, commit, push or merge.
+
+### CHG-0392 - P7-S2 R9-B closed as is; Web latency profile deferred - 2026-12-21
+
+Owner exact decision: **« Close R9-B, profile later »**. R9-B closed without a warm comparison (incomplete): the CUDA fp16 reranker is **not adopted**; production CPU fp32 reranker and `qwen3.5:4b-q8_0` unchanged. CHG-0391 interim findings retained (score max diff `0.00105`, cold rerank `6.07 s` CPU vs `0.26 s` CUDA, +2.1 GB host commit for the CUDA server, warm runs blocked by host free commit). Open item for a separate decision: the production CPU path loses its reranker under host memory pressure with Qwen resident (unscored fallback, 5 false abstentions and a wrong `Q19_proc` procedure in the smoke run). The authenticated Web latency profile relayed from the owner's side chat is deferred and not started (preconditions: free host with the `marketpulse-p4s4-review-*` containers stopped by owner agreement, about 3 GB of commit freed, owner services stopped). Closure appended to `data/phase7/s2/recovery/r9-decision.json` with bound digests. No code, configuration, model, index or security change; no P7-S3, commit, push or merge.
+
+### CHG-0394 - P7-S2 R10 latency and correctness fixes (offline-verified, live qualification pending) - 2026-12-21
+
+Owner decisions (this session): « Yes, enforce (Recommended) » GPU exclusivity; « CUDA fp16 + depth 40 (Recommended) »; « Switch active to B (Recommended) »; « Keep critic always (Recommended) ». Models now under `C:\models`.
+
+- **Diagnosis from existing traces:** R6 Web Qwen decoded at 7.8 tok/s against 52.8 tok/s in R4 (generation median 19.9 s, verify 7.3 s), with a non-owned Ollama present while `size_vram` still reported full residency. The CPU reranker median was 12.17 s per warm Web turn in R4. The R6/R7/R9 correctness evidence used the `generic-comparison` route on corpus B, whereas the launcher served `interactive` on A.
+- **GPU exclusivity:** `start_maintidoc.ps1` now stops stray `ollama app`/`ollama`/`llama-server` processes, warns when the laptop is on battery, logs the pstate and clocks, and refuses to start if foreign VRAM exceeds 2048 MiB. `MAINTIDOC_GPU_EXCLUSIVE=0` only warns. `timed_chat` records `eval_tokens_per_second`; below 25 tok/s it emits `gpu_degraded`. The prewarm runs a 64-token rate probe.
+- **Reranker:** new setting `MAINTIDOC_RERANK_DEVICE` (`cpu_fp32`|`cuda_fp16`), stamped only when not the default. The cross-encoder runs as `worker.LeanCudaReranker` (R9-B lean fp16 loader) inside the persistent text worker; the encoders stay on CPU FP32. The GPU copy loads only when ≥1.5 GiB VRAM is free and the new `reranker_cuda` commit cost (3200/256/256 MiB) is admitted. Otherwise the validated CPU copy loads, with `rerank_fallback_cpu`.
+- **Profiles:** `interactive` gains `RERANK_DEVICE=cuda_fp16` and `R2_RERANK_DEPTH=40`. `generic-comparison` gains `RERANK_DEVICE=cuda_fp16` and `GENERIC_RERANK_DEPTH=40` (deep route only; fast, narrow and normal bounds unchanged). The launcher now defaults to `generic-comparison`; revert with `MAINTIDOC_DOCUMENTARY_PROFILE=interactive`.
+- **Corpus B:** `manual_processing.structural_extraction()` (`MAINTIDOC_STRUCTURAL_EXTRACTION`, default 1) builds new generations with the exact R5 arm-B config. New script `scripts/phase7/recovery/promote_structural.py` (`--dry-run` / promote / `--rollback`) rebuilds the UI-store manuals as new verified generations, checks denied-principal refusal and records the pointers. Nothing is deleted. **Not yet run.**
+- **Procedure completion:** after a failed bounded regeneration, missing numbered steps are appended as byte-exact extractive claims. They come from the single cited source that backs a critic-supported claim; ambiguous lists are skipped. `validate_answer` rechecks the quotes and no model call is added.
+- **Hygiene:** `ingestion/worker.extract` reads `schema_revision` lazily, fixing 2 S6 security tests. `tests/conftest.py` and two tests now follow the configured model root instead of `D:/models`. The R2 profile tests were updated for the owner-decided depth defaults.
+- **Verification:** reranker parity on the 17 frozen R9 inputs through `predict_rerank_scores` gave top-1 17/17, max score difference 0.00091, median 0.119 s CUDA fp16 against 2.471 s CPU fp32, and 40 long pairs in 0.567 s, at 1,083 MiB allocated (`data/phase7/s2/recovery/r10/rerank-parity.json`). New `tests/test_r10_latency_correctness.py`: 10 passed. Full regression: **1,711 passed, 5 failed, 1 skipped, 87 errors** (`r10/pytest-full.xml`).
+  - The 87 errors and 2 of the failures are live-stack tests. They are now collected because `C:\models` is readable (previously skipped on a denied `D:`), and the Docker stores were not running. Test-started `maintidoc-s4-dev01-0` containers were stopped afterwards.
+  - The 3 remaining failures predate R10: `test_live_workflow` diagnostic code, `test_request_service_bindings`, `test_runtime_integration`.
+- **Open:** live authenticated Web qualification on the owner host (promote B, then the R1-B launcher with the r1b-live and R7 18+4 manifests); photo-turn VRAM co-residency; commit pressure on hosts with WSL/IDE load (CHG-0391). The projected warm turn of about 9–12 s is not a measurement. Report: `scripts/phase7/recovery/R10_LATENCY_CORRECTNESS.md`. **No commit, push, merge or P7-S3.**
+
+### CHG-0393 - P7-S2 R9 owner validation - 2026-12-22
+
+Owner decision « validate R9 »: R9 (CHG-0390) VALIDATED in its documented scope. Note: the R10 entry above was first numbered CHG-0392, colliding with the R9-B closure; it is renumbered CHG-0394. `qwen3.5:4b-q8_0` retained for generation and verification, no model adoption, all R9 limitations retained. The CUDA fp16 reranker optimisation proposed by R9 is implemented separately in R10 (CHG-0394), whose live qualification stays open. Hash-bound record: `data/phase7/s2/recovery/r9-acceptance.json`. R8 remains NOT QUALIFIED; P7-S2 open; no P7-S3, commit, push or merge.
+
+### CHG-0395 - P7-S2 R10 corpus B promotion, live Web runs, overhead and startup fixes - 2026-12-21
+
+Owner instructions this session: « Promote B + live test », then « fix the 4s overhead and first-turn startup ».
+
+- **Corpus B promoted:** `promote_structural.py` rebuilt the 4 UI-store manuals as `r5-structure-v1` generations. All 4 active pointers changed, and the denied principal is refused on every new index (`data/phase7/s2/recovery/promote-b/{before,after}.json`). Corpus A indexes are retained; `--rollback` restores them.
+- **Live authenticated Web, R6 manifest (5 cases), `r10-web-b-r6cases-2`:** warm `job.execute` 12.8–16.3 s, against 35–48 s on A in R6. Qwen 50–55 tok/s, GPU rerank 0.23–0.58 s.
+  - Correctness: Q02 770018, Q13 770016, Q18 3/3, Q19 5/5 steps and Q27 are correct, against 2/5 fully correct on A.
+  - Q27 showed a repeated statement.
+- **Live 12-case R1-B manifest, `r10-web-b-r1bcases`:** 11/12 behaved as expected.
+  - Correct: voltage ×3, Installation Failed ×2, orange 3/3, warm RAID ×2 (documented absence), the orange-cause clarification, the unanswerable abstention and the physical-action refusal.
+  - One false abstention, on the short first query « niveau de raid san 2000 ? ».
+  - Warm turns 13.2–17.9 s.
+  - The evaluator reported runtime drift because code was edited during the run, so the run is not a frozen qualification.
+- **Overhead fixes:**
+  - (1) Graph authorization checks are coalesced only when no model/MCP call ran, the evidence packet is unchanged and the previous full check is ≤2 s old. Checks bracketing model calls, retrieval and persistence remain full. 20/50 were coalesced in the rerun.
+  - (2) A retry prewarm on an already working (degraded) runtime no longer flips the status to `warming`, so requests are not blocked behind optional loads. This had cost 4.5 s on a warm turn.
+  - (3) Verbatim duplicate claims (same statement and source) are dropped after review.
+- **Startup fixes:**
+  - (1) Optional overlap of the CPU model load with Ollama start + Qwen preload, only when the measured plan fits Qwen and all CPU components together (`MAINTIDOC_PREWARM_OVERLAP`). It did not trigger on this host: about 19 GB of free commit is needed and 11.9 GB was free.
+  - (2) The launcher's GPU exclusivity now keeps the project's own Ollama on 127.0.0.1:11435 and its runner, so restarts reuse the resident Qwen.
+  - (3) `Run-R1BValidation.ps1` now stops the whole server process tree. Earlier runs left the project Ollama/llama-server alive (orphans from this session were stopped).
+- **Rerun `r10-web-b-overhead` (5 cases, fixes applied):** warm `job.execute` median **12.15 s** (9.6–15.2 s), first turn 39.8 s (prewarm 29.4 s with memory available), answers unchanged and correct.
+  - The 102 s startup seen earlier came from commit pressure: about 6.5–8.4 GB free with WSL 5.9 GB and pyrefly 3.2 GB. BGE load took 57 s at 21 s CPU, against 15 s when memory was free.
+- **Tests:** `tests/test_r10_latency_correctness.py` 13 passed; focused readiness/residency/orchestration suites 90 passed.
+- **Open:** frozen-code 12-case qualification; the RAID short-query false abstention; Q27 statement repeated across two sources; ≤7 s P50 not met (model calls alone take about 5–7 s); photo turn untested. **No commit, push, merge or P7-S3.**
+
+### CHG-0396 - P7-S2 R10 owner decision: keep CUDA fp16 reranker - 2026-12-22
+
+The owner gave the exact answer « Keep CUDA reranker » after the placement conflict between CHG-0392 (R9-B closed, CUDA reranker « not adopted ») and R10 (CHG-0394/0395) was presented. The CUDA fp16 reranker stays enabled in the `interactive` and `generic-comparison` profiles (`MAINTIDOC_RERANK_DEVICE=cuda_fp16`). The commit-aware CPU FP32 fallback is unchanged. Setting `MAINTIDOC_RERANK_DEVICE=cpu_fp32` reverts it.
+
+This supersedes the « not adopted » placement statement of CHG-0392 for production. The R9-B experiment record itself stays historical and unchanged. The decision is recorded in `data/phase7/s2/recovery/r10-decision.json`. No code change, commit, push or merge.
+
+### CHG-0400 - P7-S2 P01 regression freeze and live-stack skip marker - 2026-12-22
+
+Numbering note: first committed as CHG-0397 on `claude/practical-brahmagupta-epqyft`. P00 (`claude/p7-governance-map-18e283`) had already used CHG-0397..0399, so this entry takes CHG-0400 and must merge after CHG-0399.
+
+R10 work (CHG-0394..0396) committed as `1a668e5`. P01 fixes are test-side only; no application code changed. Root cause first:
+
+- `test_live_workflow::test_worker_diagnostic_survives_graph_error_as_operator_metadata` (`STAGE_FAILED` vs `ENCODING_FAILED`). The P7-S2 `WorkerManager` residency events read `client.profile`. The test double had no `profile`, so `AttributeError` replaced the worker's `ENCODING_FAILED` with `STAGE_FAILED`. The double now follows the client contract (`profile`, `process.poll()`). Assertions are unchanged: exact code, minimized diagnostic, both managers released.
+- `test_runtime_integration::test_request_suspends_idle_until_last_owner_returns` (`[] == ['cpu']`). Idle release checks `client.process.poll()` to detect a dead process. The double had no `process`, so release raised. `ModelLifecycle` recorded `FAULTED` and the client was never closed. The double gains `process.poll()`; assertions unchanged.
+- `test_request_service_bindings::test_no_scope_by_default` encoded an obsolete contract: the P6-S4 R05A opt-in, "default remains off". P7-S2 made request-scoped reuse the default (CHG-0348 promotion; `service_bindings` default `'1'` in `58ca57d`; R3: `=0` disables). The test now asserts both cases: scope bound by default and closed after the call, and no scope when `MAINTIDOC_REQUEST_SERVICE_REUSE=0`. Reuse never caches authority; the stale-scope `ACCESS_DENIED` tests are unchanged.
+- `test_s4_asset_recovery` (`cache_misses`), `test_security_governance` (model root) and the S6 R08/step-4 `schema_revision` tests already passed after R10. The poisoned/repaired-PDF rejections still reject. `tests/conftest.py` no longer hardcodes a drive letter; it resolves the root through `maintidoc.config.RuntimeSettings`. The governance test input also derives from `get_runtime_settings()`.
+- **Live-stack marker:** new `live_stack` marker (`-m live_stack`). `requires_local_assets(kind="live_stack", services=...)` probes per test: S1 Postgres/MinIO/Qdrant TCP (same env overrides as the tests); S4 harness tests need `MAINTIDOC_S4_OUTPUT`. The S4 recovery suite starts nine dedicated Docker projects and writes backups, so it runs only with `MAINTIDOC_S4_LIVE=1`. An unreachable probe skips with an explicit reason instead of ERROR. `MAINTIDOC_REQUIRE_LIVE_STACK=1` disables all probes, so a down store surfaces as an error.
+- **Stores down (Docker daemon up, MAINTiDOC stores stopped):** `.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_s4_contracts.py`.
+  - **1717 passed, 90 skipped, 0 failed, 0 errors** (171.95 s).
+  - Skips: 65 S1/S2/S3 store unreachable, 22 S4 opt-in, 2 S4 harness only (formerly the 87 errors and 2 `KeyError` failures of CHG-0394), and 1 pre-existing symlink skip.
+  - Evidence: `data/phase7/s2/p01/pytest-full-stores-down.xml`, SHA-256 `982a52f2…3208d`.
+- **Stores up: BLOCKED, not PASS.** The `maintidoc-s1` project was started. Postgres and Qdrant became healthy, but MinIO exited with `Unable to write to the backend` (volume ownership: the known MinIO `0:0 → 1000:1000` migration risk, CHG-0347). The same fault stopped the S4 dev01 MinIO in the R10 run.
+  - `-m live_stack`: 89 skipped by the probe (MinIO unreachable). Evidence: `pytest-live-stack-stores-up.xml`, SHA-256 `ec54a461…98ff6`.
+  - Containers stopped afterwards; volumes not modified.
+- **Frontend:** `npm --prefix frontend run build` OK (758 ms). `tsc -b --noEmit` exit 0.
+- **Open:** live-stack results need a MinIO volume ownership fix, which needs owner authorization. The model root policy is unresolved: AGENTS.md says `D:\models`, config and host use `C:\models`. R10 graph-authorization coalescing (≤2 s, no model/MCP call between checks) stays recorded as a bounded window. **P01 Awaiting Validation. No push, PR, merge or P7-S3.**
+
+### CHG-0401 - P7-S2 P01 owner decisions, MinIO volume ownership fix and stores-up live run - 2026-12-22
+
+Owner instructions, exact words: « Models are in C disk. change the ownership of the MinIO store volume to 1000:1000 so the stores-up run can happen. Accept P01 regression after the MinIO fix and a stores-up run ».
+
+- **Model root (completion plan Q1):** the owner states the models are on `C:`. The runtime default stays `maintidoc.config.DEFAULT_MODEL_ROOT` (`C:/models`), overridable with `MAINTIDOC_MODEL_ROOT`; tests resolve it from config. AGENTS.md "Local Model Storage Policy" (`D:\models`) is not amended here: that amendment needs a separate owner instruction.
+- **MinIO volume `maintidoc-s1_objects`:** before, 8224/8224 entries owned `0:0`, 673.6 MB. Ran `chown -R 1000:1000` in a throwaway container from the pinned local postgres image (`--pull never`). After: 0 entries not `1000:1000`, 8224 entries, 673.6 MB. Ownership only; no object deleted or rewritten. MinIO then started under `user: "1000:1000"`. The S4 dev01 MinIO volume has the same fault and was not touched.
+- **Stores-up live run** (`-m live_stack`, `maintidoc-s1` Postgres/MinIO/Qdrant up): **64 passed, 1 failed, 24 skipped** in 1198.99 s.
+  - Passed: S1 29/29, S2 20/20, S3 15/16.
+  - Skipped: 22 S4 (opt-in `MAINTIDOC_S4_LIVE=1`) and 2 S4-harness-only.
+  - Evidence: `data/phase7/s2/p01/pytest-live-stack-stores-up-run2.xml`, SHA-256 `62fed23c…846eaa`. The earlier blocked run file is unchanged.
+- **FAILED:** `tests/test_s3_honeywell.py::test_acl_aba_context_rejected`. Expected `ACCESS_DENIED`, got `STORAGE_UNAVAILABLE`. The ACL changes A→B→A during a read. The read was still refused (fail-closed; no records returned to the reader), but with the wrong code.
+  - Mechanism: `IndexService.read` maps any non-`IngestionError` to `STORAGE_UNAVAILABLE`. An exception raised while the policy changed mid-read pre-empted the `policy_revision` comparison.
+  - Exact root cause not established; not reproduced in isolation (one 20-minute real-model run). The test passed in P1-S3 (CHG-0066) on an earlier revision. No assertion changed.
+- **P01 acceptance not recorded.** The owner's condition was a MinIO fix plus a stores-up run, and that run is not clean (1 failure). The stores-down result (CHG-0400) is unchanged: 1717 passed, 0 failed, 0 errors.
+- Containers stopped after the run; volumes kept. Application code modified: NO. No push, PR or merge. **P01 Awaiting Validation.**
+
+### CHG-0402 - Model root path replaced by the configured root (C:\models) - 2026-12-22
+
+Owner instruction, exact words: « Update anecessary files to replacd the old path of models with new one », following « Models are in C disk » (CHG-0401).
+
+- **Code and scripts (53 tracked files changed + new `scripts/ops/Resolve-ModelRoot.ps1`):** every live `D:\models` / `D:/models` model-weight path in Python scripts now resolves through `maintidoc.config.get_runtime_settings().model_root` (`MAINTIDOC_MODEL_ROOT`, default `DEFAULT_MODEL_ROOT` = `C:/models`). Standalone scripts get a small `src` path bootstrap. Model paths in user messages and docstrings are reworded.
+  - Benchmark scripts (`scripts/benchmarks/**`), `scripts/integration/validate_ai_pipeline.py`, phase 1/2/6 runners and the `scripts/phase7/recovery/*.py` tools are covered.
+- **PowerShell:** `Backup-LocalState.ps1` (`-ModelsPath` now defaults to the resolved root), `Run-R1Baseline.ps1` (field `d_models_reachable` replaced by `model_root` / `model_root_reachable`) and `Run-R4Remaining.ps1` use `Resolve-MaintidocModelRoot`. The helper resolves `C:\models` on this host. Parse check: 0 errors.
+- **Tests:** deliberately-absent model paths (S1/S2/S4), the prewarm redaction input and the `file:` outbound-refusal input derive from the configured root. No assertion changed.
+- **Current docs:**
+  - `AGENTS.md` "Local Model Storage Policy": new dated owner instruction; `D:\models` bullets marked historical/superseded, not deleted.
+  - `ARCHITECTURE.md`, `README.md`, workflow comment, `scripts/integration/README.md`, `scripts/phase1/{ASSISTANT,PRESENTATION}_README.md`, `scripts/phase5/THREAT_MODEL.md` and `scripts/phase7/recovery/RECOVERY_TEAM.md`.
+- **Intentionally not changed:**
+  - Historical records: CHANGELOG entries, sprint READMEs/reviews under `scripts/phase*/` and `PLAN.md` history lines; several are SHA-256-bound in approval records. `data/` evidence also stays.
+  - **Python code-dependency caches** (not model weights) still live only in `D:\models\cache` (`uv-maintidoc`, `e2e-python312`). So `data/phase1/s1/environment.json` `worker_pythonpath`, `scripts/phase1/prepare_s1.py`, `scripts/integration/e2e_corrective_revalidation.py` and the cache assertion in `validate_ai_pipeline.py` keep `D:`. Moving them requires copying the caches to `C:` (owner decision).
+  - Older benchmark candidates present only on `D:` (`rerankers/`, `sentence-transformers/`, `easyocr/`, …) are now looked up under `C:\models` and will report "missing" until copied.
+  - `Backup-LocalState.ps1` destination guard (`C:`/`D:` refused) unchanged.
+- **Verification:** all changed Python files compile. Full regression `.venv\Scripts\python.exe -m pytest tests/ --ignore=tests/test_s4_contracts.py`: **1717 passed, 90 skipped, 0 failed, 0 errors** (186.96 s); `data/phase7/s2/p01/pytest-full-model-root.xml`, SHA-256 `36722458…1823e4a6`. Benchmark scripts were not executed (they load models).
+- Application code (`src/`) modified: NO. No push, PR or merge.
+
+### CHG-0403 - Python code caches copied to C:\models\cache - 2026-12-22
+
+Owner decision, exact words: « Copy caches to C: », then « Copy anyway » after being told it would leave about 3.6 GB free on `C:`.
+
+- **Copy (robocopy, copy only; `D:` source kept untouched):**
+  - `D:\models\cache\uv-maintidoc` → `C:\models\cache\uv-maintidoc`: 46,264 files, 4,364,811,594 bytes.
+  - `D:\models\cache\e2e-python312` → `C:\models\cache\e2e-python312`: 1,699 files, 159,909,058 bytes.
+  - robocopy: 0 failed, 0 mismatch. File counts and byte totals identical on both drives. SHA-256 of 548 files (25 largest + 250 random per cache) identical, 0 mismatch.
+  - `C:` free space after copy: 3.61 GB.
+- **Runtime config:** `data/phase1/s1/environment.json` (git-ignored) `worker_pythonpath` now points to `C:/models/cache` (113 paths, all present). The previous file is kept unchanged as `data/phase1/s1/environment.pre-CHG-0403.json`. `scripts/phase1/manual_processing.py` hashes this file, so sessions saved before this change need regeneration.
+- **Scripts:** `scripts/phase1/prepare_s1.py`, `scripts/integration/e2e_corrective_revalidation.py` and the cache assertion in `scripts/integration/validate_ai_pipeline.py` resolve the caches under `maintidoc.config` model root instead of `D:`. In `prepare_s1.py`, the "skip torch from the user uv cache" rule no longer keys on the `C:` drive letter (which would now also exclude the project cache); it uses an explicit project-cache flag. No `D:\models` path remains in `src/`, `scripts/` or `tests/` code.
+- **Docs:** `AGENTS.md` model storage policy names `<model root>\cache` for code caches; `scripts/integration/README.md` updated. Historical entries unchanged.
+- **Verification:** the worker interpreter, with the new `worker_pythonpath` and `-I`, imports torch 2.14.1+cu132 (CUDA available), torchvision, sentence_transformers, doctr and transformers, all from `C:\models\cache`. Full regression `pytest tests/ --ignore=tests/test_s4_contracts.py` with `PYTHONPATH=src;.;scripts/phase1`: **1717 passed, 90 skipped, 0 failed, 0 errors** (155.46 s); `data/phase7/s2/p01/pytest-full-code-caches-run2.xml`, SHA-256 `5f1feb23…eb9da71e`. A first attempt without `PYTHONPATH` stopped at collection (4 `No module named 'maintidoc'` errors, environment only); its file `pytest-full-code-caches.xml` is kept. No model inference, benchmark or live-stack run was executed for this change.
+- **Not changed:** older benchmark candidate models present only on `D:` (`rerankers/`, `sentence-transformers/`, `easyocr/`, …) were not copied (no room on `C:`). Application code (`src/`) modified: NO. No push, PR or merge.
+
+### CHG-0404 - P7-S2 P01: A→B→A live failure traced to a Qdrant client timeout during change_access; idempotent resend - 2026-12-22
+
+Owner task: find why `tests/test_s3_honeywell.py::test_acl_aba_context_rejected` returned `STORAGE_UNAVAILABLE` instead of `ACCESS_DENIED` in the CHG-0401 stores-up run, fix the cause, keep every refusal fail-closed.
+
+- **Reproduction:** the failure is intermittent. On this revision before the fix, the test passed alone (earlier session file `pytest-s3-aba-alone-repro.xml`, 1/1), in the rollback→admin→ABA subset (`pytest-s3-subset-aba-diag-run3.xml`, 3/3), in full S3 order (`pytest-s3-order-aba-diag-run4.xml`, 16/16) and in a full S1/S2/S3 session (`pytest-live-s123-diag-run5.xml`, 65/65). A first ordered attempt (`pytest-s3-order-aba-diag-run2.log`, empty) was cut when Docker Desktop stopped mid-run; Docker Desktop and the three `maintidoc-s1` containers were restarted. These runs used a temporary test-local pytest plugin outside the repository that logged the exception hidden by `from None`; it never fired for this test because the test passed.
+- **Root cause (from the CHG-0401 Qdrant container log):** the failing test ran 03:08:32–03:08:51 UTC. Its last Qdrant request, `POST /collections/maintidoc_text_chunks/points/payload?wait=true`, issued by `IndexService._change_access` in the nested ACL change, started about 03:08:35.9 and returned **200 after 18.24 s** (03:08:54), past the 15 s `QdrantClient` timeout in `VectorStore`. qdrant-client raises `qdrant_client.http.exceptions.ResponseHandlingException` with `source=httpx.ReadTimeout` (shape confirmed with a local slow HTTP server). `_change_access` mapped it to `STORAGE_UNAVAILABLE`, and since the test calls `change_access` inside the patched `vectors.read`, that `IngestionError` left `read()` unchanged, before its `policy_revision` check. Over all 379 logged `set_payload` calls in that container: p50 0.06 s, p95 1.40 s, p99 7.20 s, max 18.24 s; 7 took more than 5 s, 5 of them during the CHG-0401 session. Why Qdrant was slow then is not established (segment optimisation under accumulated points is a hypothesis, not verified). No code change introduced the failure: `git log` shows no change to the `change_access` Qdrant call since the initial import; CHG-0066 passed under lower latency.
+- **Fix (smallest):** new `VectorStore.set_payload(kind, payload, filter)` sends the same filtered `wait=True` payload once more when the first attempt fails with a client-side transport error (`httpx.TransportError`/`OSError`, bare or wrapped in `ResponseHandlingException`). Any other error, or a second failure, propagates and `change_access` still reports `STORAGE_UNAVAILABLE` with the document left blocked. Resending is idempotent (same payload); ACTIVE/RETIRED runs are then re-verified by `_records`, counts and MinIO as before. `_change_access` now calls it instead of `client.set_payload`. No error-code mapping changed; a stale read is refused by the unchanged `policy_revision` check; the test assertion is unchanged.
+- **Regression test (store-free):** `tests/test_index_access_projection_timeout.py`, 4 tests: first timeout then success → change applied and unblocked; two timeouts → `STORAGE_UNAVAILABLE`, document still blocked; `RuntimeError` and a non-transport `ResponseHandlingException` → not retried, `STORAGE_UNAVAILABLE`, still blocked. Before the fix: 2 failed, 2 passed (`pytest-unit-projection-timeout-before-fix.xml`, SHA-256 `fbee9785…2663b8f`); after: 4 passed (`pytest-unit-projection-timeout-after-fix.xml`, `142ec0bc…8a064`).
+- **Evidence after the fix** (`PYTHONPATH=src;.;scripts/phase1`, `-m live_stack`, `MAINTIDOC_REQUIRE_LIVE_STACK=1`, outputs under `data/phase7/s2/p01/live-out-fix-*` so `data/phase1/s2` is not overwritten):
+  - ABA alone: 1 passed, 82.39 s (`pytest-live-fix-aba-alone.xml`, `1dec53be…db7408cb`).
+  - S3 file in order: 16 passed, 564.01 s (`pytest-live-fix-s3-order.xml`, `ffb043d3…3d10`).
+  - S1/S2/S3: 65 passed, 0 failed (S1 29/29, S2 20/20, S3 16/16), 835.45 s (`pytest-live-fix-s123.xml`, `84cfe831…ca5ce8bb3`).
+  - Stores down, `pytest tests/ --ignore=tests/test_s4_contracts.py`: **1721 passed, 90 skipped, 0 failed, 0 errors**, 238.82 s (`pytest-full-stores-down-aba-fix.xml`, `8e1d6cdd…751fc1`).
+- **Not verified:** a live run where the resend actually fired (Qdrant latency stayed low; container logs after the Docker restart are not retrievable). The same unretried pattern remains in `recovery/service.py` (S4 restore `set_payload`) and in `VectorStore.read`, whose retry catches `httpx.TransportError` only and so never fires on qdrant-client timeouts; both left unchanged (outside this case, owner decision). S4 volumes untouched.
+- Containers stopped afterwards; volumes kept. Earlier JUnit/log files unchanged. Application code modified: YES (`src/maintidoc/indexing/vectors.py`, `src/maintidoc/indexing/service.py`). No push, PR or merge. **P01 Awaiting Validation.**
+
+### CHG-0405 - P7-S2 P01 accepted by the owner - 2026-12-22
+
+**OWNER INSTRUCTION / MANDATORY.** Exact words: « Accepter P01 », in answer to « Accepter P01 (régression P7-S2) ? » after the CHG-0404 report.
+
+- **P01 ACCEPTED** in the scope of CHG-0400 to CHG-0404: stores-down regression 1721 passed, 90 skipped, 0 failed, 0 errors; live S1/S2/S3 65 passed (S1 29/29, S2 20/20, S3 16/16); A→B→A failure traced to a Qdrant client timeout and fixed by an idempotent resend (commit `a2abbfd`).
+- Accepted limits kept: resend path not yet observed firing in a live run; `recovery/service.py` `set_payload` and the `VectorStore.read` retry left unchanged (owner decision pending); cause of the 18.24 s Qdrant latency not established; S4 live tests (opt-in) not run and the S4 MinIO volume ownership not fixed.
+- Decision bound to code and evidence hashes in `data/phase7/s2/p01/acceptance-approval.json` (local, git-ignored), reviewed commit `a2abbfd1`.
+- Not implied: no P7-S2 sprint closure, no next item or sprint opened. Application code modified: NO. Tests/models re-run for this acceptance: NO. No push, PR or merge.

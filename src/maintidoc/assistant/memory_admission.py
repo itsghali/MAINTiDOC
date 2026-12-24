@@ -87,6 +87,36 @@ def read_system_memory():
         return None
 
 
+
+class ProcessMemoryCounters(ctypes.Structure):
+    _fields_ = [("cb", wintypes.DWORD), ("PageFaultCount", wintypes.DWORD)] + [
+        (name, ctypes.c_size_t) for name in (
+            "PeakWorkingSetSize", "WorkingSetSize", "QuotaPeakPagedPoolUsage",
+            "QuotaPagedPoolUsage", "QuotaPeakNonPagedPoolUsage", "QuotaNonPagedPoolUsage",
+            "PagefileUsage", "PeakPagefileUsage", "PrivateUsage",
+        )]
+
+
+def read_process_memory():
+    """Current worker only; cumulative page faults are not necessarily disk I/O."""
+    if sys.platform != "win32":
+        return {}
+    try:
+        info = ProcessMemoryCounters()
+        info.cb = ctypes.sizeof(info)
+        handle = ctypes.WinDLL("kernel32").GetCurrentProcess
+        handle.restype = wintypes.HANDLE
+        query = ctypes.WinDLL("psapi").GetProcessMemoryInfo
+        query.argtypes = [wintypes.HANDLE, ctypes.POINTER(ProcessMemoryCounters), wintypes.DWORD]
+        query.restype = wintypes.BOOL
+        if not query(handle(), ctypes.byref(info), info.cb):
+            return {}
+        return dict(worker_private_bytes=info.PrivateUsage, worker_working_set_bytes=info.WorkingSetSize,
+                    worker_peak_commit_bytes=info.PeakPagefileUsage, worker_page_fault_count=info.PageFaultCount)
+    except (OSError, ValueError, AttributeError):
+        return {}
+
+
 def read_commit_memory():
     """Backward-compatible name: Windows commit counters, or None."""
     return read_system_memory()
@@ -142,6 +172,11 @@ MEASURED_COSTS_MIB = {
     "bge": (3392, 64, 64),
     "reranker": (2496, 64, 256),
     "clip_text": (640, 512, 64),
+    # R10: fp16 reranker on CUDA inside the text worker. WDDM charges device
+    # allocations to system commit (R9-B: lean loader 4.6 GB host private for a
+    # whole process incl. ~1.5 GB torch runtime). Increment over torch_runtime,
+    # including the CUDA context, rounded up. Recalibrate with the costs file.
+    "reranker_cuda": (3200, 256, 256),
     # External Ollama llama-server runner (Qwen): WDDM backs device
     # allocations with system commit although the weights live in VRAM.
     # Live R1-B run: 7751 MiB idle-resident, 8351 MiB peak during generation.

@@ -1,4 +1,9 @@
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import json
 import time
@@ -35,8 +40,8 @@ CANDIDATES = [
         "resolution": 224,
         "similarity": "Cosine",
         "type": "multilingual_clip",
-        "text_path": r"D:\models\huggingface\hub\models--sentence-transformers--clip-ViT-B-32-multilingual-v1\snapshots\58edf8cada9e398793dca955574a48cbb7f18be2",
-        "vision_path": r"D:\models\visual_encoders\clip-vit-base-patch32"
+        "text_path": str(MODEL_ROOT / "huggingface/hub/models--sentence-transformers--clip-ViT-B-32-multilingual-v1/snapshots/58edf8cada9e398793dca955574a48cbb7f18be2"),
+        "vision_path": str(MODEL_ROOT / "visual_encoders/clip-vit-base-patch32")
     },
     {
         "id": "clip-vit-base-patch32",
@@ -46,7 +51,7 @@ CANDIDATES = [
         "resolution": 224,
         "similarity": "Cosine",
         "type": "openai_clip",
-        "model_path": r"D:\models\visual_encoders\clip-vit-base-patch32"
+        "model_path": str(MODEL_ROOT / "visual_encoders/clip-vit-base-patch32")
     },
     {
         "id": "siglip-base-patch16-256",
@@ -56,7 +61,7 @@ CANDIDATES = [
         "resolution": 256,
         "similarity": "Cosine",
         "type": "siglip",
-        "model_path": r"D:\models\visual_encoders\siglip-base-patch16-256"
+        "model_path": str(MODEL_ROOT / "visual_encoders/siglip-base-patch16-256")
     },
     {
         "id": "siglip-base-patch16-384",
@@ -66,7 +71,7 @@ CANDIDATES = [
         "resolution": 384,
         "similarity": "Cosine",
         "type": "siglip",
-        "model_path": r"D:\models\visual_encoders\siglip-base-patch16-384"
+        "model_path": str(MODEL_ROOT / "visual_encoders/siglip-base-patch16-384")
     }
 ]
 

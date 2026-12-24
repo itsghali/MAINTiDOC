@@ -48,5 +48,5 @@ jobs:
           "hosted-portable: $passed passed, $skipped skipped (requires_local_assets), 0 failures, 0 errors (total $tests / $expectedTotal)." >> $env:GITHUB_STEP_SUMMARY
 
 # The full local-reference run (zero skips on the reference suite, zero failures on the full local suite)
-# requires the owner's local manuals, catalogues, exports, D:\models, Docker, and CUDA.
+# requires the owner's local manuals, catalogues, exports, the configured model root (MAINTIDOC_MODEL_ROOT), Docker, and CUDA.
 # See scripts/phase6/LOCAL_REFERENCE_RUN.md for the exact command and data/ XML + SHA-256 recording.

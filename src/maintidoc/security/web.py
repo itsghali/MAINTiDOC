@@ -15,6 +15,22 @@ from .governance import Governance,Policy
 
 PREWARM_RETRY_SECONDS=120
 PLAN_STATUS={'full':'ready','unmeasured':'ready','staged':'degraded','unavailable':'unavailable'}
+PREWARM_FAILURE_REASONS=frozenset({
+    'MODEL_UNAVAILABLE','STORAGE_UNAVAILABLE','INVALID_CONFIG',
+    'RESOURCE_LIMIT','EXECUTION_CANCELLED','MEMORY_ADMISSION_REFUSED',
+})
+
+
+def prewarm_failure_detail(error):
+    """Map a prewarm exception to a closed (status, detail) pair without paths or secrets."""
+    from maintidoc.ingestion.model import IngestionError
+    if isinstance(error, IngestionError):
+        if error.reason=='MEMORY_ADMISSION_REFUSED':
+            return 'unavailable',{'reason':'MEMORY_ADMISSION_REFUSED'}
+        for candidate in (error.reason,error.code):
+            if candidate in PREWARM_FAILURE_REASONS:
+                return 'degraded',{'reason':candidate}
+    return 'degraded',{'reason':'PREWARM_FAILED'}
 
 
 def prewarm_min_commit_bytes():
@@ -34,10 +50,10 @@ def measured_admission_enabled():
     return value=='measured'
 
 
-def retry_would_improve(status,residents=()):
+def retry_would_improve(status,residents=(),wanted=('torch_runtime','bge','reranker','clip_text')):
     """Cheap counters-only check (no allocation): retry only if the plan now improves the state."""
     from maintidoc.assistant.memory_admission import plan_residency,read_system_memory
-    plan=plan_residency(read_system_memory(),('torch_runtime','bge','reranker','clip_text'),residents=residents)
+    plan=plan_residency(read_system_memory(),wanted,residents=residents)
     target=PLAN_STATUS.get(plan.mode,'degraded')
     rank={'unavailable':0,'degraded':1,'ready':2}
     return rank.get(target,0)>rank.get(status,0)
@@ -47,11 +63,14 @@ def from_environment():
     profile=os.getenv('MAINTIDOC_NETWORK_PROFILE','local-v1')
     if profile not in {'local-v1','production-v1'}:raise ValueError('Invalid network profile')
     os.environ['MAINTIDOC_NETWORK_PROFILE']=profile
+    obs_mode=os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off')
     if profile=='production-v1':
         if os.getenv('MAINTIDOC_WEB_LOOPBACK_HTTP')=='1':raise ValueError('Loopback HTTP forbidden in production-v1')
-        if os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off') not in {'off','local'}:raise ValueError('Remote export not enabled')
-    elif os.getenv('MAINTIDOC_OBSERVABILITY_MODE','off') not in {'off','local'}:
-        raise ValueError('Remote export outside local network profile')
+        if obs_mode not in {'off','local'}:raise ValueError('Remote export not enabled')
+    elif obs_mode not in {'off','local'}:
+        eu_endpoint=os.getenv('LANGSMITH_ENDPOINT','').rstrip('/')=='https://eu.api.smith.langchain.com'
+        if not (obs_mode=='langsmith' and eu_endpoint):
+            raise ValueError('Remote export outside local network profile')
     from maintidoc.assistant.documentary_profile import resolve_documentary_profile, require_documentary_profile
     inference = resolve_documentary_profile(default="interactive")
     inference.apply()
@@ -83,7 +102,7 @@ def from_environment():
     startup_prewarm=os.getenv('MAINTIDOC_STARTUP_PREWARM','0')=='1'
     measured=measured_admission_enabled()
     from .readiness import RuntimeReadiness
-    readiness=RuntimeReadiness(prewarm_enabled=startup_prewarm)
+    readiness=RuntimeReadiness(prewarm_enabled=startup_prewarm, resident_probe=base.current_text_residency)
     jobs.readiness=readiness
     health_state={'readiness':readiness}
     def purge():governance.purge();photos.purge_expired();sessions.purge_expired();conv_store.purge_expired()
@@ -108,22 +127,19 @@ def from_environment():
             from .artifacts import private_execution
             with private_execution():
                 if measured:
-                    outcome=base.prewarm_local(verify_corpus=True, full_cpu=True, memory_plan=True)
+                    outcome=base.prewarm_local(verify_corpus=True, full_cpu=True, memory_plan=True, text_only=True)
                     status=PLAN_STATUS.get(outcome['mode'],'degraded')
                     detail={'reason':None if status=='ready' else 'MEMORY_HEADROOM_'+outcome['mode'].upper(),
                             'residency':outcome}
                 else:
-                    base.prewarm_local(verify_corpus=True, full_cpu=True)
+                    base.prewarm_local(verify_corpus=True, full_cpu=True, text_only=True)
                     status,detail='ready',{}
         except IngestionError as error:
-            log.warning('startup_prewarm_failed')
-            if error.reason=='MEMORY_ADMISSION_REFUSED':
-                status,detail='unavailable',{'reason':'MEMORY_ADMISSION_REFUSED'}
-            else:
-                status,detail='degraded',{'reason':'PREWARM_FAILED'}
-        except Exception:
-            log.warning('startup_prewarm_failed')
-            status,detail='degraded',{'reason':'PREWARM_FAILED'}
+            status,detail=prewarm_failure_detail(error)
+            log.warning('startup_prewarm_failed code=%s reason=%s',error.code,detail.get('reason'))
+        except Exception as error:
+            status,detail=prewarm_failure_detail(error)
+            log.warning('startup_prewarm_failed type=%s',type(error).__name__)
         finally:
             readiness.end_prewarm(status,**detail)
     def retry_prewarm():
@@ -134,14 +150,13 @@ def from_environment():
         if measured:
             residents=tuple(((readiness.snapshot().get('residency') or {}).get('resident')) or ())
             try:
-                if not retry_would_improve(readiness.status,residents):return
+                if not retry_would_improve(readiness.status,residents,wanted=base.text_cpu_components()):return
             except ValueError:
                 return
         threading.Thread(target=run_prewarm,kwargs={'retry':True},name='maintidoc-prewarm-retry',daemon=True).start()
     if startup_prewarm:health_state['retry']=retry_prewarm
     @asynccontextmanager
     async def lifespan(app):
-        await anyio.to_thread.run_sync(purge)
         async def periodic():
             import logging
             log=logging.getLogger('maintidoc.security')
@@ -150,16 +165,20 @@ def from_environment():
                 try:await anyio.to_thread.run_sync(purge)
                 except Exception:
                     log.warning('periodic_purge_failed')  # Expiry checks remain fail-closed at reads.
-        async with anyio.create_task_group() as group:
-            group.start_soon(periodic)
-            if startup_prewarm:
-                group.start_soon(lambda: anyio.to_thread.run_sync(run_prewarm))
-            else:
-                readiness.set_status('ready')
-            try:yield
-            finally:
-                await anyio.to_thread.run_sync(jobs.close)
-                group.cancel_scope.cancel()
+        try:
+            await anyio.to_thread.run_sync(purge)
+            async with anyio.create_task_group() as group:
+                group.start_soon(periodic)
+                if startup_prewarm:
+                    group.start_soon(lambda: anyio.to_thread.run_sync(run_prewarm))
+                else:
+                    readiness.set_status('degraded', reason='RESIDENCY_LOST')
+                try:yield
+                finally:
+                    await anyio.to_thread.run_sync(jobs.close)
+                    group.cancel_scope.cancel()
+        finally:
+            await anyio.to_thread.run_sync(sessions.close)
     app=create_app(settings,sessions=sessions,documentary=documentary,governance=governance,jobs=jobs,conversations=conversations,health_state=health_state,runtime_identity=runtime_identity,runtime_base=base)
     app.router.lifespan_context=lifespan
     return app

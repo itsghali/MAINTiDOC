@@ -11,13 +11,14 @@ import uuid
 
 import pytest
 import pymupdf
+from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion import Config, IngestionError, Principal, Request, IngestionService
 from maintidoc.ingestion.storage import Objects, Postgres
 
 ROOT=Path(__file__).resolve().parents[1]
 DATA=ROOT/'data/phase1/s1'
 
-pytestmark = pytest.mark.requires_local_assets(kind="live_stack")
+pytestmark = [pytest.mark.requires_local_assets(kind="live_stack", services=("postgres", "minio")), pytest.mark.live_stack]
 OUT=Path(os.environ.get('MAINTIDOC_S1_OUTPUT', DATA))
 PROJECT=os.environ.get('MAINTIDOC_S1_PROJECT', 'maintidoc-s1')
 
@@ -168,7 +169,7 @@ def test_explicit_limits(setup):
 
 
 def test_missing_local_weights_no_download(setup):
-    config=replace(setup.config,model_dir='D:/models/nonexistent-s1-weights')
+    config=replace(setup.config,model_dir=(get_runtime_settings().model_root/'nonexistent-s1-weights').as_posix())
     svc=IngestionService(setup.database,setup.objects,setup.principals,setup.known_groups,setup.families,config)
     assert_error('MODEL_UNAVAILABLE',lambda:svc.ingest('writer',req(),fixture('scan.pdf')))
     assert not Path(config.model_dir).exists()

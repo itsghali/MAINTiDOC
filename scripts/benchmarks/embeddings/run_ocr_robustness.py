@@ -1,4 +1,9 @@
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import json
 import numpy as np
@@ -26,7 +31,7 @@ CANDIDATES = [
     {
         "slug": "bge-m3",
         "name": "BAAI/bge-m3",
-        "path": r"D:\models\embeddings\bge-m3",
+        "path": str(MODEL_ROOT / "embeddings/bge-m3"),
         "dim": 1024,
         "query_prefix": "",
         "doc_prefix": "",
@@ -34,7 +39,7 @@ CANDIDATES = [
     {
         "slug": "multilingual-e5-base",
         "name": "intfloat/multilingual-e5-base",
-        "path": r"D:\models\embeddings\multilingual-e5-base",
+        "path": str(MODEL_ROOT / "embeddings/multilingual-e5-base"),
         "dim": 768,
         "query_prefix": "query: ",
         "doc_prefix": "passage: ",
@@ -42,7 +47,7 @@ CANDIDATES = [
     {
         "slug": "paraphrase-multilingual-mpnet-base-v2",
         "name": "sentence-transformers/paraphrase-multilingual-mpnet-base-v2",
-        "path": r"D:\models\embeddings\paraphrase-multilingual-mpnet-base-v2",
+        "path": str(MODEL_ROOT / "embeddings/paraphrase-multilingual-mpnet-base-v2"),
         "dim": 768,
         "query_prefix": "",
         "doc_prefix": "",
@@ -50,7 +55,7 @@ CANDIDATES = [
     {
         "slug": "paraphrase-multilingual-MiniLM-L12-v2",
         "name": "sentence-transformers/paraphrase-multilingual-MiniLM-L12-v2",
-        "path": r"D:\models\embeddings\paraphrase-multilingual-MiniLM-L12-v2",
+        "path": str(MODEL_ROOT / "embeddings/paraphrase-multilingual-MiniLM-L12-v2"),
         "dim": 384,
         "query_prefix": "",
         "doc_prefix": "",

@@ -3,7 +3,7 @@
 scripts/benchmarks/ocr/run_easyocr.py
 
 Executes EasyOCR 1.7.2 with GPU acceleration (RTX 3070 8GB) on all 44 MAINTiDOC samples.
-Model weights are loaded from: D:\models\ocr\easyocr
+Model weights are loaded from: <model root>\ocr\easyocr (maintidoc.config, MAINTIDOC_MODEL_ROOT)
 Captures:
 - Extracted text
 - Word and line bounding boxes
@@ -15,6 +15,11 @@ Outputs saved to: data/benchmarks/ocr/outputs/easyocr/<sample_id>.json
 """
 
 import os
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[3] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 import sys
 import time
 import json
@@ -24,7 +29,7 @@ import easyocr
 
 ANNOTATIONS_FILE = "data/benchmarks/ocr/ground_truth/annotations.jsonl"
 OUTPUT_DIR = "data/benchmarks/ocr/outputs/easyocr"
-MODEL_DIR = r"D:\models\ocr\easyocr"
+MODEL_DIR = str(MODEL_ROOT / "ocr/easyocr")
 
 def run_benchmark():
     os.makedirs(OUTPUT_DIR, exist_ok=True)

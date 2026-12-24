@@ -46,3 +46,15 @@ def reranker_text(element, model_manifest, profile=None):
         + "\nPASSAGE ORIGINAL:\n"
         + raw
     )
+
+
+def generic_reranker_text(payload, question, page_banners):
+    """Bound cross-encoder padding while retaining the strongest matching span."""
+    from maintidoc.assistant.context_packing import evidence_excerpt
+    from maintidoc.assistant.generic_ranking import terms
+
+    raw = payload["text"]
+    banner = page_banners.get((payload.get("index_id"), payload.get("page")))
+    prefix = f"[{banner[:96]}]\n" if banner and banner not in raw else ""
+    return prefix + evidence_excerpt(raw, 280 - len(prefix), terms(question),
+                                     table=payload.get("element_type") == "table")

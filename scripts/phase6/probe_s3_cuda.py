@@ -1,6 +1,11 @@
 """Run one reranker-head optimization step on a synthetic pair in the offline CUDA worker."""
 
 from contextlib import redirect_stdout
+import sys as _sys
+from pathlib import Path as _Path
+_sys.path.insert(0, str(_Path(__file__).resolve().parents[2] / "src"))
+from maintidoc.config import get_runtime_settings as _runtime_settings  # noqa: E402
+MODEL_ROOT = _runtime_settings().model_root  # configured model root (MAINTIDOC_MODEL_ROOT)
 from importlib.metadata import version
 import json
 from pathlib import Path
@@ -13,7 +18,7 @@ def probe(request):
     import torch
     from transformers import AutoModelForSequenceClassification, AutoTokenizer
 
-    root = Path("D:/models").resolve(strict=True)
+    root = MODEL_ROOT.resolve(strict=True)
     model_path = Path(request["path"]).resolve(strict=True)
     if not model_path.is_relative_to(root) or any(version(k) != v for k, v in request["versions"].items()):
         raise ValueError("Unexpected model location or worker version")

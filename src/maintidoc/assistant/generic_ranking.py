@@ -9,6 +9,7 @@ from collections import Counter
 from math import isfinite, log
 import re
 from maintidoc.assistant.candidate_ranking import lexical_tokens, weighted_rrf
+from maintidoc.assistant.query_intent import identifier_matches, understand
 from maintidoc.ingestion.model import IngestionError
 
 # Language function words, not equipment aliases or answer vocabulary.
@@ -26,6 +27,22 @@ _COMPLEX = frozenset("compare versus comparison comparer comparaison difference 
 MAX_DEEP = 12
 MAX_NORMAL = 6
 MAX_NARROW = 3
+GENERIC_DEPTH_VARIABLE = 'MAINTIDOC_GENERIC_RERANK_DEPTH'
+GENERIC_DEPTHS = (12, 24, 40)
+
+
+def deep_depth(environ=None):
+    """Deep-route neural prefix. R10: 40 once the reranker runs on CUDA FP16.
+
+    Only the conservative deep route widens; fast, narrow and normal routes keep
+    their calibrated bounds.
+    """
+    import os
+    env = os.environ if environ is None else environ
+    value = env.get(GENERIC_DEPTH_VARIABLE) or str(MAX_DEEP)
+    if value not in {str(depth) for depth in GENERIC_DEPTHS}:
+        raise IngestionError('INVALID_CONFIG')
+    return int(value)
 
 
 def terms(text):
@@ -49,6 +66,7 @@ def plan(question, candidates, retrieved, owners, *, page_banners=None):
         raise IngestionError('CONSISTENCY_FAILED')
     if not by_id:
         return [], 0, 'empty_pool'
+    intent = understand(question)
     q = terms(question)
     vocab = {cid: terms(r.payload['text']) for cid, r in by_id.items()}
     banner_terms = {}
@@ -72,12 +90,19 @@ def plan(question, candidates, retrieved, owners, *, page_banners=None):
                 if denominator else 0.0 for cid, tokens in vocab_match.items()}
     dense = {}
     hybrid = []
+    sparse = {}
+    named = set()
     seen = set()
     for source, found in retrieved:
         iid = source['job']['index_id']
         if iid in seen:
             raise IngestionError('CONSISTENCY_FAILED')
         seen.add(iid)
+        profile = source.get('profile', {})
+        label = re.sub(r'[_]+', ' ', profile.get('title', ''))
+        label += ' ' + profile.get('description', '')
+        if any(any(c.isdigit() for c in ref) for ref in identifier_matches(label, intent.identifiers)):
+            named.add(iid)
         local = {str(r.id) for r in found['candidates']}
         trace = found.get('trace', {}).get('candidate', {})
         for item in trace.get('dense_ranked', []):
@@ -92,23 +117,78 @@ def plan(question, candidates, retrieved, owners, *, page_banners=None):
                or owners[cid]['job']['index_id'] != iid for cid in head):
             raise IngestionError('CONSISTENCY_FAILED')
         hybrid.extend(head)
+        for name in ('raw', 'normalized', 'bilingual', 'identifiers'):
+            ranking = trace.get('channels', {}).get(name, [])
+            if any(cid not in local or cid not in by_id or owners[cid]['job']['index_id'] != iid
+                   for cid in ranking):
+                raise IngestionError('CONSISTENCY_FAILED')
+            if ranking:
+                sparse.setdefault(name, []).append(ranking)
     dense_order = sorted(dense, key=lambda cid: (-dense[cid], cid))
     lexical = sorted((cid for cid in by_id if coverage[cid] > 0),
                      key=lambda cid: (-coverage[cid], -dense.get(cid, -2), cid))
     channels = {k: v for k, v in [('dense', dense_order), ('lexical', lexical)] if v}
-    fused = weighted_rrf(channels, dict.fromkeys(channels, 1)) if channels else []
+    # Per-index BM25 scores are incomparable. Interleave ranks, breaking ties
+    # with local passage coverage, then fuse each channel once across manuals.
+    for name, rankings in sparse.items():
+        best = {}
+        for ranking in rankings:
+            for rank, cid in enumerate(ranking):
+                best[cid] = min(rank, best.get(cid, rank))
+        channels[name] = sorted(best, key=lambda cid: (best[cid], -coverage[cid], cid))
+    weights = {name: {'dense': 1.5, 'lexical': 1, 'bilingual': 0.5}.get(name, 0.25)
+               for name in channels}
+    fused = weighted_rrf(channels, weights) if channels else []
     # Retain per-index hybrid leaders and all other authorized candidates.
     ordered = list(dict.fromkeys([*fused, *sorted(hybrid), *sorted(by_id)]))
     # Reserve channel leaders before the bounded neural prefix, especially
     # for cross-language questions whose lexical coverage is weak.
-    ordered = list(dict.fromkeys([*fused[:2], *dense_order[:2], *lexical[:2], *ordered]))
+    # Page-diverse dense leaders prevent a cluster of Q&A/index rows on one page
+    # from crowding out a high-scoring dense hit on another page.
+    dense_diverse = []
+    seen_dense_pages = set()
+    for cid in dense_order[:10]:
+        payload = by_id[cid].payload
+        pkey = (payload.get('index_id'), payload.get('page')) if payload.get('page') is not None else (cid,)
+        if pkey not in seen_dense_pages:
+            seen_dense_pages.add(pkey)
+            dense_diverse.append(cid)
+            if len(dense_diverse) >= 4:
+                break
+    bilingual_heads = (channels.get('bilingual') or [])[:2]
+    ordered = list(dict.fromkeys([*fused[:2], *dense_diverse, *bilingual_heads, *lexical[:2], *ordered]))
     from maintidoc.assistant.corpus import _is_header_banner
+    def _is_question_row(payload):
+        txt = payload.get('text', '')
+        return '|' in txt and '?' in txt
+    factual = [cid for cid in ordered if not _is_header_banner(by_id[cid].payload) and not _is_question_row(by_id[cid].payload)]
     substantive = [cid for cid in ordered if not _is_header_banner(by_id[cid].payload)]
-    if substantive:
+    if factual:
+        qrows = [cid for cid in ordered if not _is_header_banner(by_id[cid].payload) and _is_question_row(by_id[cid].payload)]
+        banners = [cid for cid in ordered if _is_header_banner(by_id[cid].payload)]
+        ordered = [*factual, *qrows, *banners]
+    elif substantive:
         banners = [cid for cid in ordered if _is_header_banner(by_id[cid].payload)]
         ordered = [*substantive, *banners]
+    # Preserve exact identifiers (including alphanumeric codes and quoted/status phrases).
+    refs = tuple(ref for ref in intent.identifiers if any(c.isdigit() for c in ref) or ' ' in ref)
+    if refs:
+        exact = [cid for cid in ordered if identifier_matches(by_id[cid].payload['text'], refs)
+                 and not _is_header_banner(by_id[cid].payload)]
+        scoped = [cid for cid in ordered if owners[cid]['job']['index_id'] in named
+                  and coverage[cid] > 0 and not _is_header_banner(by_id[cid].payload)]
+        # Keep global leaders and defer all remaining candidates in original order.
+        preferred = scoped[:2] + exact[:2] if len(named) == 1 else exact[:2]
+        ordered = list(dict.fromkeys([*preferred, *ordered]))
+    if intent.kind == 'comparison':
+        heads = {}
+        for cid in substantive or ordered:
+            iid = owners[cid]['job']['index_id']
+            if len(named) < 2 or iid in named:
+                heads.setdefault(iid, cid)
+        ordered = list(dict.fromkeys([*list(heads.values())[:4], *ordered]))
     if not q or not dense_order or not lexical:
-        return ordered, min(MAX_DEEP, len(ordered)), 'insufficient_independent_signals'
+        return ordered, min(deep_depth(), len(ordered)), 'insufficient_independent_signals'
     leader = dense_order[0]
     leader_is_banner = bool(substantive) and _is_header_banner(by_id[leader].payload)
     # Dense tie-breaking must not manufacture independent lexical agreement.
@@ -117,14 +197,15 @@ def plan(question, candidates, retrieved, owners, *, page_banners=None):
     other_owner = any(coverage[cid] >= coverage[leader] and
                       owners[cid]['job']['index_id'] != owners[leader]['job']['index_id']
                       for cid in lexical)
-    complex_question = bool(_COMPLEX.intersection(lexical_tokens(question)))
+    complex_question = intent.extended or intent.visual or bool(_COMPLEX.intersection(lexical_tokens(question)))
     # Strict agreement and full lexical coverage are merely a conservative
     # shortcut hypothesis; all downstream verification remains mandatory.
-    if (not leader_is_banner and independent and len(q) >= 3 and q.issubset(vocab[leader])
+    if (ordered[0] == leader and not leader_is_banner and independent and len(q) >= 3 and q.issubset(vocab[leader])
             and not other_owner and not complex_question):
         return [leader] + [cid for cid in ordered if cid != leader], 0, 'independent_heads_full_coverage'
-    if not leader_is_banner and independent and coverage[leader] >= 0.75 and not other_owner and not complex_question:
+    if (ordered[0] == leader and not leader_is_banner and independent and coverage[leader] >= 0.75
+            and not other_owner and not complex_question):
         return ordered, min(MAX_NARROW, len(ordered)), 'agreement_partial_coverage'
     if complex_question or other_owner or coverage[lexical[0]] < 0.5:
-        return ordered, min(MAX_DEEP, len(ordered)), 'complex_or_competing_or_weak_evidence'
+        return ordered, min(deep_depth(), len(ordered)), 'complex_or_competing_or_weak_evidence'
     return ordered, min(MAX_NORMAL, len(ordered)), 'bounded_neural_ranking'

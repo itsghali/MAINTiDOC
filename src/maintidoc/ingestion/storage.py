@@ -8,6 +8,7 @@ from psycopg.types.json import Jsonb
 from minio import Minio
 from minio.error import S3Error
 from urllib3 import PoolManager, Timeout
+from maintidoc.observability import observed, span
 from .model import IngestionError, canonical, digest
 
 
@@ -44,6 +45,7 @@ class Postgres:
         self._dsn = dsn
         self._read_transaction = ContextVar('maintidoc_postgres_read_transaction', default=None)
 
+    @observed('storage.postgres_connect')
     def connection(self):
         from maintidoc.security.outbound import postgres
         postgres(self._dsn)
@@ -130,6 +132,7 @@ class Postgres:
         with self.connection() as c:
             c.execute("UPDATE s1_generations SET status='FAILED' WHERE generation_id=%s AND status!='EXTRACTED'",(generation,))
 
+    @observed('storage.generation_permission')
     def authorized(self, generation, groups):
         # Authoritative database filter BEFORE metadata or object retrieval.
         with self.read_connection() as c:
@@ -182,14 +185,28 @@ class Objects:
             self.client.make_bucket(self.bucket)
 
     def get(self, key, sha):
+        data,_=self.verify_object(key,sha)
+        return data
+
+    def verify_object(self, key, sha, *, version=None):
+        if version is not None:
+            with span('storage.minio_stat'):
+                current=self.client.stat_object(self.bucket,key).version_id
+            if current==version:
+                return None,version
+        with span('storage.minio_get'):
+            return self._get_verified(key,sha)
+
+    def _get_verified(self, key, sha):
         response=self.client.get_object(self.bucket,key)
         try:
             data=response.read()
+            version=response.headers.get('x-amz-version-id')
         finally:
             response.close(); response.release_conn()
         if digest(data)!=sha:
             raise IngestionError("CONSISTENCY_FAILED")
-        return data
+        return data,version if version and version!='null' else None
 
     def put(self, key, data):
         sha=digest(data)

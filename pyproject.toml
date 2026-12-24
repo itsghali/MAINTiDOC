@@ -38,5 +38,6 @@ build-backend = "uv_build"
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 markers = [
-    "requires_local_assets: tests requiring local manuals, catalogues, exports, data/, D:\\models, Docker, or CUDA (auto-skipped only when assets are unavailable)",
+    "requires_local_assets: tests requiring local manuals, catalogues, exports, data/, the configured model root, Docker, or CUDA (auto-skipped only when assets are unavailable)",
+    "live_stack: tests needing the local Docker stores/daemon; skipped with a reason when unreachable unless MAINTIDOC_REQUIRE_LIVE_STACK=1",
 ]

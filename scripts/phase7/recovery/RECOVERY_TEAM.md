@@ -3,7 +3,7 @@
 ## Mission and authority
 
 Repository: `C:\Users\ghali\Desktop\Lab_ALAMI\src\lab_alami\MAINTiDOC`.
-Local model assets: `D:\models` (reuse verified assets; no replacement or download without a separate decision).
+Local model assets: `C:\models` since 2026-12-22, resolved via `maintidoc.config` (formerly `D:\models`; reuse verified assets; no replacement or download without a separate decision).
 Current branch: `feat/p7-s2-latency-quality`.
 
 Use ENGINE Deliver First. Read `AGENTS.md`, `CHANGELOG.md` (latest entries), `RECOVERY_STATUS.md`, `R1_BASELINE.md`, `R1B_STABILIZATION.md`, `R2_PLAN.md`, and the latest referenced raw evidence. The latest recorded explicit owner instructions govern. Do not use Notion for this recovery. R1/R1-B are historical evidence, not quality passes. The authorized accelerated R2–R8 implementation sequence does not waive final human acceptance, security, or qualification. R9/model changes and P7-S3 remain outside scope unless separately authorized.

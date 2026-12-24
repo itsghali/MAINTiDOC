@@ -19,9 +19,12 @@ from maintidoc.config import get_runtime_settings
 from maintidoc.ingestion.model import IngestionError
 
 MODEL_ROOT = get_runtime_settings().model_root
-GPU_LOCK = Path('D:/models/locks/maintidoc-gpu.lock')
+GPU_LOCK = get_runtime_settings().gpu_lock
 CACHE = {}
 STAMP = None
+# Set only by the persistent text worker (cpu_worker); the CUDA photo worker
+# keeps its own move-to-GPU-per-call reranker and never uses fp16 residency.
+TEXT_WORKER = False
 ERROR_CODES = frozenset({'MODEL_UNAVAILABLE', 'INVALID_REQUEST', 'ENCODING_FAILED', 'RESOURCE_LIMIT'})
 EXCEPTION_CLASSES = frozenset({
     'AttributeError', 'KeyError', 'TypeError', 'ValueError', 'RuntimeError', 'OSError',
@@ -254,6 +257,13 @@ def load_asset(kind, paths):
         return model.eval()
     if kind == 'reranker':
         from sentence_transformers import CrossEncoder
+        global PLANNED_RERANK_DEVICE
+        device = PLANNED_RERANK_DEVICE or reranker_cuda_device()
+        PLANNED_RERANK_DEVICE = None
+        if device == 'cuda':
+            # R9: fp16 on CUDA keeps the fp32 CPU ranking (top-1 17/17) at x21-35 speed.
+            # R9-B lean path: fp16 weights straight to CUDA, no CPU fp32 copy.
+            return LeanCudaReranker(Path(paths[kind]))
         model = CrossEncoder(
             paths[kind],
             device='cpu',
@@ -270,6 +280,107 @@ def load_asset(kind, paths):
         return model
     from transformers import CLIPProcessor
     return CLIPProcessor.from_pretrained(paths['clip'], local_files_only=True)
+
+
+PLANNED_RERANK_DEVICE = None
+
+
+class LeanCudaReranker:
+    """bge-reranker-v2-m3 resident on CUDA in fp16 (R9-B loader, in memory only).
+
+    ``predict`` mirrors ``CrossEncoder.predict`` for a single-logit model: one
+    sigmoid score per (question, passage) pair, in input order.
+    """
+
+    def __init__(self, path):
+        import torch
+        from safetensors import safe_open
+        from transformers import AutoConfig, AutoModelForSequenceClassification, AutoTokenizer
+        torch.backends.cudnn.enabled = False  # encoder-only transformer; avoids cuDNN host commit
+        weights = path / 'model.safetensors'
+        if not weights.is_file():
+            raise ValueError('MODEL_UNAVAILABLE')
+        config = AutoConfig.from_pretrained(path, local_files_only=True)
+        if getattr(config, 'num_labels', 1) != 1:
+            raise ValueError('MODEL_UNAVAILABLE')
+        with torch.device('meta'):
+            network = AutoModelForSequenceClassification.from_config(config)
+        state = {}
+        with safe_open(str(weights), framework='pt', device='cpu') as handle:
+            for key in handle.keys():
+                state[key] = handle.get_tensor(key).to('cuda', dtype=torch.float16)
+        network.load_state_dict(state, strict=True, assign=True)
+        del state
+        for name, buffer in list(network.named_buffers()):
+            if buffer.is_meta:  # non-persistent buffers are absent from the checkpoint
+                owner, attr = name.rsplit('.', 1)
+                if attr == 'position_ids':
+                    value = torch.arange(config.max_position_embeddings, device='cuda').expand((1, -1))
+                elif attr == 'token_type_ids':
+                    value = torch.zeros((1, config.max_position_embeddings), dtype=torch.long, device='cuda')
+                else:
+                    raise ValueError('MODEL_UNAVAILABLE')
+                network.get_submodule(owner).register_buffer(attr, value, persistent=False)
+        self.model = network.eval()
+        self.tokenizer = AutoTokenizer.from_pretrained(path, local_files_only=True)
+        self._torch = torch
+        gc.collect()
+        torch.cuda.empty_cache()
+
+    def predict(self, pairs, batch_size=4):
+        torch = self._torch
+        scores = []
+        with torch.inference_mode():
+            for start in range(0, len(pairs), batch_size):
+                batch = pairs[start:start + batch_size]
+                encoded = self.tokenizer([q for q, _ in batch], [t for _, t in batch], padding=True,
+                                         truncation=True, max_length=1024, return_tensors='pt').to('cuda')
+                scores.extend(torch.sigmoid(self.model(**encoded).logits.view(-1).float()).tolist())
+        return scores
+
+
+def reranker_network(model):
+    network = getattr(model, 'model', None)
+    return network if network is not None else model
+
+
+def reranker_cuda_device():
+    """Return 'cuda' when the fp16 GPU reranker is configured and fits, else 'cpu'.
+
+    The query encoder never leaves the CPU. If VRAM is short (photo turn, other
+    GPU tenant) the reranker loads as the validated CPU FP32 copy instead of
+    failing the request; the caller records the fallback.
+    """
+    from maintidoc.config import RERANK_CUDA_MIN_FREE_BYTES, get_rerank_device
+    if not TEXT_WORKER or get_rerank_device() != 'cuda_fp16':
+        return 'cpu'
+    try:
+        import torch
+        if not torch.cuda.is_available():
+            return 'cpu'
+        free, _total = torch.cuda.mem_get_info()
+    except (RuntimeError, OSError, AttributeError):
+        return 'cpu'
+    if free < RERANK_CUDA_MIN_FREE_BYTES:
+        return 'cpu'
+    # WDDM backs VRAM with system commit: the GPU copy must also pass admission.
+    try:
+        from maintidoc.assistant.memory_admission import ALLOCATION_GATE, admit, read_system_memory
+        with ALLOCATION_GATE:
+            decision = admit('reranker_cuda', 'load', read_system_memory())
+    except (ValueError, OSError, ImportError):
+        return 'cpu'
+    return 'cuda' if decision.admitted else 'cpu'
+
+
+def reranker_placement(model):
+    """Observed placement of a loaded reranker: 'cuda_fp16' or 'cpu_fp32'."""
+    if isinstance(model, LeanCudaReranker):
+        return 'cuda_fp16'
+    parameters = getattr(reranker_network(model), 'parameters', None)
+    for parameter in (parameters() if callable(parameters) else ()):
+        return 'cuda_fp16' if parameter.device.type == 'cuda' else 'cpu_fp32'
+    return 'cpu_fp32'
 
 
 def asset(kind, paths, measurements):

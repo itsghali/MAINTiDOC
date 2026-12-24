@@ -44,6 +44,7 @@ export interface VerifiedAnswer {
   budget: Record<string, unknown>;
   calculation?: CalculationPresentation | null;
   partial_answer?: boolean | null;
+  decision_category?: string | null;
   retrieval_degraded?: boolean | null;
 }
 
@@ -120,6 +121,27 @@ export interface SavedSessionEntry {
 
 export interface HealthStatus {
   status: 'starting' | 'warming' | 'ready' | 'degraded' | 'unavailable';
+}
+
+export interface ReadinessSummary {
+  status?: HealthStatus['status'] | null;
+  reason?: string | null;
+  mode?: string | null;
+  resident?: string[] | null;
+  qwen_resident?: boolean | null;
+  refused?: string[] | null;
+  plan?: {
+    mode?: string;
+    available_mib?: number;
+    headroom_mib?: number;
+    required_full_mib?: number;
+    full_deficit_mib?: number;
+  } | null;
+}
+
+export interface RuntimeStatus {
+  status?: string;
+  readiness?: ReadinessSummary;
 }
 
 export interface EquipmentHistory {
